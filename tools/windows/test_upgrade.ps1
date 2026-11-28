@@ -20,11 +20,11 @@ if (Test-Path -LiteralPath $registry) { throw "Upgrade runner is not clean." }
 $scratch = Join-Path $env:RUNNER_TEMP ("geostudio-upgrade-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $folder = Join-Path $scratch "existing installation"
-$old = Join-Path $scratch "GeoStudio2-Setup-2.0.108-x64.exe"
-# The exact already published 108 asset; check its independently recorded digest.
-Invoke-WebRequest -Uri "https://github.com/wskakuj/GeoStudio/releases/download/v2.0.108/GeoStudio2-Setup-2.0.108-x64.exe" -OutFile $old -TimeoutSec 180
-if ((Get-FileHash -Algorithm SHA256 $old).Hash -ine "6b00e79780735df19f99189d428f987ba580533647625b3b8d39e2d85e4871d1") {
-    throw "The published 108 installer changed; refusing to execute."
+$old = Join-Path $scratch "GeoStudio2-Setup-2.0.109-x64.exe"
+# The exact already published 109 asset; check its independently recorded digest.
+Invoke-WebRequest -Uri "https://github.com/wskakuj/GeoStudio/releases/download/v2.0.109/GeoStudio2-Setup-2.0.109-x64.exe" -OutFile $old -TimeoutSec 180
+if ((Get-FileHash -Algorithm SHA256 $old).Hash -ine "2516344dd8c3342a776afe8af86f9bdd8d9ba7fdeefd0347f4dc971a3c21ac5b") {
+    throw "The published 109 installer changed; refusing to execute."
 }
 function Invoke-CheckedProcess {
     param([string]$Path, [string[]]$Arguments, [int]$TimeoutSeconds = 180)
@@ -54,7 +54,8 @@ $dirArg = '/DIR="' + $folder + '"'
 $oldLog = '/LOG="' + (Join-Path $scratch "old-install.log") + '"'
 $newLog = '/LOG="' + (Join-Path $scratch "upgrade.log") + '"'
 Invoke-CheckedProcess -Path $old -Arguments ($silent + @($dirArg, $oldLog))
-Assert-Installation "2.0.108"
+Assert-Installation "2.0.109"
+Invoke-CheckedProcess -Path (Join-Path $folder "GeoStudio2.exe") -Arguments @("--selftest-release", "2.0.109")
 # A synthetic untracked work file must survive upgrading the existing folder.
 $sentinel = Join-Path $folder "ci-preserve-user-file.txt"
 Set-Content -LiteralPath $sentinel -Encoding ascii "geostudio-upgrade-test"
@@ -67,4 +68,4 @@ if ((Get-Content -LiteralPath $sentinel -Raw).Trim() -cne "geostudio-upgrade-tes
 $exe = Join-Path $folder "GeoStudio2.exe"
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest-release", $Version)
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest") -TimeoutSeconds 300
-Write-Host "Verified in-place upgrade from 2.0.108 to $Version, with configured login, invitations and offline support."
+Write-Host "Verified in-place upgrade from 2.0.109 to $Version, with configured login, invitations and offline support."

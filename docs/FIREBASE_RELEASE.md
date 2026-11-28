@@ -38,3 +38,12 @@ Updater chronionego klienta pozostaje wyłączony, dopóki nie przygotujemy
 weryfikowanego kanału aktualizacji 109 → następne wersje. Nie należy
 udostępniać starszych niezabezpieczonych wersji jako nowych wydań.
 Stare kopie EXE nie zostają zdalnie zablokowane przez publikację 109.
+
+## Wydanie 2.0.110
+
+Wersja 110 zawiera podzielone pola kodu zaproszenia. Workflow używa teraz
+release_tag=v2.0.110 i sprawdza aktualizację istniejącej instalacji 109,
+w tym konfigurację spakowanej aplikacji przed i po instalacji. Wersja
+109 ma wyłączony aktualizator, więc instalator 110 należy uruchomić
+ręcznie w tej samej lokalizacji, jeśli w międzyczasie nie powstanie
+odrębny, zweryfikowany kanał aktualizacji. Nie publikuj ponownie tagu 109.
