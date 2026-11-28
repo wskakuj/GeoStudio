@@ -160,7 +160,7 @@ def test_registration_switches_to_verification_and_reuses_session(root):
     assert not dialog.busy
     assert dialog.notice.winfo_ismapped() or dialog.notice.winfo_manager()
     dialog.password.set("synthetic-password")
-    dialog.code.set("GS-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
+    dialog.code_field.set("GS-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
     dialog.primary.invoke()
     assert dialog.busy
     pump(root, lambda: dialog.page == "verify" and not dialog.busy)
@@ -169,7 +169,7 @@ def test_registration_switches_to_verification_and_reuses_session(root):
     assert dialog.verify.winfo_ismapped()
     assert dialog.shell.step_label.cget("text") == "KROK 2 Z 2"
     assert dialog.recipient.get() == "test@example.invalid"
-    assert dialog.password.get() == "" and dialog.code.get() == ""
+    assert dialog.password.get() == "" and dialog.code_field.get() == ""
     assert dialog.resend.winfo_ismapped()
     assert not dialog.resend.instate(["disabled"])
     dialog.resend.invoke()
@@ -192,7 +192,7 @@ def test_registration_close_clears_session_and_returns_resume_hint(root):
     client = FakeClient()
     dialog = RegistrationWindow(root, client, "test@example.invalid")
     dialog.password.set("synthetic-password")
-    dialog.code.set("GS-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
+    dialog.code_field.set("GS-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
     dialog.primary.invoke()
     pump(root, lambda: dialog.page == "verify" and not dialog.busy)
     dialog.close()
@@ -255,7 +255,7 @@ def test_registration_idle_has_no_polling(root):
     root.update()
     assert dialog.poll_id is None and dialog.resend_id is None
     dialog.password.set("synthetic-password")
-    dialog.code.set("GS-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
+    dialog.code_field.set("GS-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA")
     dialog.primary.invoke()
     pump(root,lambda:dialog.page=="verify" and not dialog.busy)
     assert dialog.poll_id is None
@@ -300,3 +300,116 @@ def test_status_updates_do_not_enter_nested_event_loop(root,monkeypatch):
         root.update()
         assert login.shell._width==width
     login.close()
+
+
+
+def test_invite_code_split_matches_worker_format():
+    from geostudio.web_app.invite_code_ui import split_code
+    groups = ("1234", "ABCD", "0000", "FFFF", "9876", "BEEF", "A1B2", "C3D4")
+    canonical = "GS-" + "-".join(groups)
+    for code in (canonical, canonical.lower(), "".join(groups),
+                 "  gs " + " ".join(groups).lower() + "\n", "GS" + "".join(groups)):
+        assert split_code(code) == groups
+    for code in ("", "GS-1234", canonical+"A", canonical.replace("A", "Z"),
+                 canonical.replace("-", "/"), "GZ-" + "-".join(groups)):
+        assert split_code(code) is None
+
+
+def test_invite_code_typing_focus_and_backspace(root, monkeypatch):
+    from geostudio.web_app import auth_ui
+    root.deiconify()
+    dialog = RegistrationWindow(root, FakeClient(), "test@example.invalid")
+    root.update()
+    field = dialog.code_field
+    assert field.prefix_entry.get() == "GS"
+    assert str(field.prefix_entry.cget("state")) == "readonly"
+    assert len(field.entries) == 8
+    assert all(entry.winfo_ismapped() for entry in field.entries)
+    assert field.entries[0].winfo_rooty() < field.entries[4].winfo_rooty()
+    assert field.entries[0].winfo_rootx() == field.entries[4].winfo_rootx()
+    field.entries[0].focus_force()
+    root.update()
+    size = dialog.shell._size
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Typing invite codes must not allocate new images")
+    monkeypatch.setattr(auth_ui.ImageTk, "PhotoImage", forbidden)
+    for char in "a1b2":
+        field.entries[0].event_generate("<KeyPress>", keysym=char)
+        root.update()
+    assert field.entries[0].get() == "A1B2"
+    assert root.focus_get() == field.entries[1]
+    field.entries[1].event_generate("<KeyPress>", keysym="z")
+    root.update()
+    assert field.entries[1].get() == ""
+    field.entries[1].event_generate("<BackSpace>")
+    root.update()
+    assert root.focus_get() == field.entries[0]
+    assert field.entries[0].get() == "A1B"
+    field.entries[0].event_generate("<KeyPress>", keysym="2")
+    root.update()
+    assert field.entries[0].get() == "A1B2"
+    assert root.focus_get() == field.entries[1]
+    field.entries[1].insert(0, "12345")
+    assert not field.entries[1].get()
+    field.entries[1].insert(0, "ZZ")
+    assert not field.entries[1].get()
+    assert dialog.shell._size == size
+    assert dialog.poll_id is None and dialog.resend_id is None
+    dialog.close()
+
+
+def test_invite_code_full_paste_from_any_group_and_submit(root):
+    root.deiconify()
+    client = FakeClient()
+    dialog = RegistrationWindow(root, client, "test@example.invalid")
+    root.update()
+    field = dialog.code_field
+    code = "GS-1234-ABCD-0000-FFFF-9876-BEEF-A1B2-C3D4"
+    root.clipboard_clear()
+    root.clipboard_append(code.lower())
+    field.entries[5].focus_force()
+    root.update()
+    field.entries[5].event_generate("<<Paste>>")
+    root.update()
+    assert field.get() == code
+    assert [entry.get() for entry in field.entries] == code.split("-")[1:]
+    root.clipboard_clear()
+    root.clipboard_append(code + "Z")
+    field.paste_button.invoke()
+    assert field.get() == code
+    root.clipboard_clear()
+    root.clipboard_append("babe")
+    field.entries[2].event_generate("<<Paste>>")
+    root.update()
+    corrected = code.replace("0000", "BABE")
+    assert field.get() == corrected
+    field.set_enabled(False)
+    root.clipboard_clear()
+    root.clipboard_append(code)
+    assert not field.paste(0)
+    assert field.get() == corrected
+    assert all(str(entry.cget("state")) == "disabled" for entry in field.entries)
+    field.set_enabled(True)
+    field.paste_button.invoke()
+    assert field.get() == code
+    dialog.password.set("synthetic-password")
+    dialog.primary.invoke()
+    pump(root, lambda: dialog.page == "verify" and not dialog.busy)
+    assert client.session.code == code
+    assert field.get() == ""
+    assert all(entry.get() == "" for entry in field.entries)
+    dialog.close()
+
+
+def test_incomplete_invite_never_reaches_network(root):
+    root.deiconify()
+    client = FakeClient()
+    dialog = RegistrationWindow(root, client, "test@example.invalid")
+    dialog.password.set("synthetic-password")
+    dialog.code_field.entries[0].insert(0, "1234")
+    dialog.primary.invoke()
+    assert not dialog.busy and not client.calls
+    assert "osiem" in dialog.notice.text.cget("text")
+    assert dialog.password.get() == "synthetic-password"
+    dialog.close()

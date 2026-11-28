@@ -13,6 +13,7 @@ class RegistrationWindow:
         import tkinter as tk
         from tkinter import ttk
         from .auth_ui import CARD, FIELD, BORDER, LINK, MUTED, Field, Notice, Progress, Surface, Shell
+        from .invite_code_ui import InviteCodeField
 
         self.client = client
         self.win = win = tk.Toplevel(root)
@@ -24,7 +25,6 @@ class RegistrationWindow:
         self.shell.heading("Utwórz konto", "Wprowadź dane i kod otrzymany od administratora.", 1)
         self.email = tk.StringVar(master=win, value=initial_email)
         self.password = tk.StringVar(master=win)
-        self.code = tk.StringVar(master=win)
         self.recipient = tk.StringVar(master=win)
         self.busy = False
         self.page = "form"
@@ -48,8 +48,7 @@ class RegistrationWindow:
         self.password_field.pack(fill="x",pady=(0,t.dp(4)))
         t.label(self.form,"Co najmniej 12 znaków",size=9,fg=MUTED).pack(
             fill="x",pady=(0,t.dp(13)))
-        self.code_field = Field(self.form,t,"Kod zaproszenia",self.code,
-                                icon="key",placeholder="Wklej otrzymany kod")
+        self.code_field = InviteCodeField(self.form,t)
         self.code_field.pack(fill="x",pady=(0,t.dp(18)))
         self.fields = (self.email_field,self.password_field,self.code_field)
 
@@ -124,7 +123,11 @@ class RegistrationWindow:
         if self.busy:
             return
         if action=="begin":
-            address,secret,invitation=self.email.get(),self.password.get(),self.code.get()
+            address,secret,invitation=self.email.get(),self.password.get(),self.code_field.get()
+            if address.strip() and secret and not invitation:
+                self.show_notice("Uzupełnij wszystkie osiem części kodu zaproszenia.","error")
+                self.code_field.focus()
+                return
             try:
                 self.client._registration_input(address,secret,invitation)
             except AuthError as error:
@@ -162,7 +165,7 @@ class RegistrationWindow:
         self.verify.pack(fill="x")
         self.shell.heading("Potwierdź e-mail","Ostatni krok przed rozpoczęciem pracy w GeoStudio.",2)
         self.recipient.set(self.session.email)
-        self.code.set("")
+        self.code_field.clear()
         self.primary.configure(text="Potwierdziłem e-mail")
         self.resend.pack(fill="x",pady=(self.shell.theme.dp(5),0),before=self.back)
         if self.session.email_verified:
@@ -222,7 +225,7 @@ class RegistrationWindow:
             self.session.clear()
             self.session=None
         self.password.set("")
-        self.code.set("")
+        self.code_field.clear()
         self.progress.stop()
         if self.poll_id is not None:
             self.win.after_cancel(self.poll_id)

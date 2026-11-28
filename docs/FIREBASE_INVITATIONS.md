@@ -17,6 +17,9 @@
 5. Utwórz jednorazowe zaproszenie testowe, skopiuj pełny kod (widoczny
    tylko raz). W innym oknie logowania użyj przycisku Utwórz konto z kodem,
    wprowadź e-mail, hasło (12–128 znaków) i kod. Hasło można podejrzeć.
+   Prefiks GS jest uzupełniony, a osiem grup po cztery znaki można
+   wpisywać osobno. Po czwartej cyfrze lub literze kursor przechodzi
+   dalej. Wklej kod (lub Ctrl+V w dowolnej grupie) uzupełnia wszystkie pola.
    Kliknij Utwórz konto. Na drugim ekranie sprawdź pocztę, w tym spam.
    Po kliknięciu linku wybierz Potwierdziłem e-mail. Nie wpisuj ponownie
    hasła ani kodu w otwartej sesji rejestracji. Jeśli wiadomość nie dotarła,
