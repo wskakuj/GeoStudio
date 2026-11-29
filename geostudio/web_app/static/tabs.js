@@ -166,14 +166,14 @@
     svg.replaceChildren();
     const parts=row.preview;
     if(parts){
-      const all=[...parts.reference,...parts.candidate].flat();
+      const all=[...parts.reference,...parts.candidates.flat()].flat();
       if(all.length){
         const xs=all.map(p=>p[0]),ys=all.map(p=>p[1]);
         const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
         const scale=Math.min(292/Math.max(.001,xmax-xmin),192/Math.max(.001,ymax-ymin));
         const X=x=>160+(x-(xmin+xmax)/2)*scale;
         const Y=y=>110+(y-(ymin+ymax)/2)*scale;
-        for(const [rings,cls] of [[parts.reference,"ref"],[parts.candidate,"cand"]]){
+        for(const [rings,cls] of [[parts.reference,"ref"],...parts.candidates.map(rings=>[rings,"cand"])]){
           const path=document.createElementNS("http://www.w3.org/2000/svg","path");
           path.setAttribute("class","compare-outline "+cls);
           path.setAttribute("d",rings.map(r=>r.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(2)+" "+Y(p[1]).toFixed(2)).join(" ")+" Z").join(" "));
@@ -190,7 +190,7 @@
       " · Punkty konturu: "+row.referenceVertices+" / "+(row.candidateVertices??"—")+
       " · Odległość granic (dyskretny Hausdorff): "+cmpNum(row.boundaryDistance,3)+" m"+
       (row.a1Status?" · "+a1[row.a1Status]:"")+
-      (row.status==="review"?" · Brak jednoznacznego dopasowania; możliwy podział, scalenie lub przesunięcie.":"")+
+      (row.status==="review"?" · Brak jednoznacznego dopasowania; możliwy podział, scalenie lub przesunięcie. Obiekty przecinające wzorzec: "+row.overlapCount+" (podgląd maks. 8 największych przecięć).":"")+
       (!parts?" · Podgląd zbyt złożony; metryki pozostają dostępne.":"");
   }
   function renderComparison(report){

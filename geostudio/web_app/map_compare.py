@@ -109,21 +109,27 @@ def _summary(snap, records, excluded):
             "withA1": sum(bool(r.a1) for r in records)}
 
 
-def _preview(first, second=None):
+def _preview(first, candidates=()):
     """Bound the illustration only; all metrics use original geometry."""
-    shapes = [first] + ([second] if second is not None else [])
-    bounds = unary_union([s.envelope for s in shapes]).bounds
-    span = max(bounds[2]-bounds[0], bounds[3]-bounds[1], .001)
+    selected = list(candidates[:8])
+    shapes = [first, *selected]
+    bounds = [shape.bounds for shape in shapes]
+    span = max(max(b[2] for b in bounds)-min(b[0] for b in bounds),
+               max(b[3] for b in bounds)-min(b[1] for b in bounds), .001)
+    budget = max(40, 1000//len(shapes))
     result = []
     for shape in shapes:
         parts = shape_parts(shape)
-        if sum(map(len, parts)) > 800:
-            parts = shape_parts(shape.simplify(span/500, preserve_topology=True))
-        if sum(map(len, parts)) > 800:
+        for divisor in (500, 200, 80):
+            if sum(map(len, parts)) <= budget:
+                break
+            parts = shape_parts(shape.simplify(span/divisor, preserve_topology=True))
+        if sum(map(len, parts)) > budget:
             return None
         result.append(parts)
-    return {"reference": result[0], "candidate": result[1] if len(result) > 1 else []}
-
+    # Each candidate stays a separate set of rings, so overlapping
+    # candidates cannot cancel each other through the SVG even-odd rule.
+    return {"reference": result[0], "candidates": result[1:]}
 
 def _a1_status(ref, cand):
     if not ref.a1:
@@ -153,6 +159,7 @@ def compare(reference, candidate, *, code="5310"):
     ref_links = [[] for _ in refs]
     cand_links = [[] for _ in cands]
     covered = []
+    overlap_links = [[] for _ in refs]
     any_overlap = set()
     pairs = 0
 
@@ -171,6 +178,7 @@ def compare(reference, candidate, *, code="5310"):
                 continue
             any_overlap.add(j)
             intersections.append(overlap)
+            overlap_links[i].append((j, area))
             if area >= MIN_LINK * min(ref.shape.area, cand.shape.area):
                 iou = area/(ref.shape.area + cand.shape.area - area)
                 ref_links[i].append((j, iou, area))
@@ -194,7 +202,8 @@ def compare(reference, candidate, *, code="5310"):
             "referenceA1": ref.a1, "referenceArea": round(ref_area, 4),
             "referenceVertices": ref.vertices, "coverage": min(1., covered[i]/ref_area),
             "uncoveredArea": round(max(0., ref_area-covered[i]), 4),
-            "links": len(links), "candidateId": None, "candidateA1": None,
+            "links": len(links), "overlapCount": len(overlap_links[i]),
+            "candidateId": None, "candidateA1": None,
             "candidateArea": None, "candidateVertices": None, "iou": None,
             "areaDelta": None, "boundaryDistance": None, "a1Status": None,
         }
@@ -214,15 +223,17 @@ def compare(reference, candidate, *, code="5310"):
                        areaDelta=round(cand.shape.area-ref_area, 4),
                        boundaryDistance=round(distance, 4) if distance is not None and isfinite(distance) else None,
                        a1Status=a1)
-        rows.append((row, ref, cand))
+        preview_indices = ([j] if matched else [idx for idx, _ in sorted(
+            overlap_links[i], key=lambda item: (-item[1], item[0]))[:8]])
+        rows.append((row, ref, preview_indices))
 
     # Missing and uncertain references first, then worst accepted matches.
     rank = {"missing": 0, "review": 1, "matched": 2}
     rows.sort(key=lambda t: (rank[t[0]["status"]],
                              t[0]["iou"] if t[0]["iou"] is not None else t[0]["coverage"]))
     displayed = []
-    for row, ref, cand in rows[:MAX_ROWS]:
-        row["preview"] = _preview(ref.shape, cand.shape if cand else None)
+    for row, ref, indices in rows[:MAX_ROWS]:
+        row["preview"] = _preview(ref.shape, [cands[idx].shape for idx in indices])
         displayed.append(row)
     total_area = sum(r.shape.area for r in refs)
     return {

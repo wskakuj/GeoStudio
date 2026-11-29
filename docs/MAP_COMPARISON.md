@@ -23,8 +23,10 @@ współrzędnych; przy nieznanym układzie pojawia się ostrzeżenie.
   liczba punktów konturu bez powtórzonego punktu zamknięcia oraz dyskretny
   Hausdorff granic. Ostatni wskaźnik jest odległością obliczoną dyskretnie,
   nie gwarancją maksymalnej dokładności geodezyjnej.
-- Zaznaczenie wyniku pokazuje obrysy w jednakowej skali. Podgląd może
-  zostać uproszczony; obliczenia nie używają uproszczenia.
+- Zaznaczenie wyniku pokazuje obrysy w jednakowej skali. W niejednoznacznych
+  przypadkach widoczne jest do 8 obiektów o największym przecięciu ze wzorcem,
+  bez sugerowania poprawnego dopasowania. Podgląd może zostać uproszczony;
+  obliczenia nie używają uproszczenia.
 
 Limity na mapę: 5000 obiektów wybranego kodu, 250 000 punktów P.
 Otwarte, niepoprawne i mające ponad 5000 punktów P obiekty są pomijane

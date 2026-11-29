@@ -37,7 +37,7 @@ def test_partial_reference_different_ids_and_missing_a1():
     assert report["candidateOutsideReference"] == 1
     assert report["rows"][0]["candidateId"] == "auto"
     assert report["rows"][0]["boundaryDistance"] == 0
-    assert report["rows"][0]["preview"]["candidate"]
+    assert report["rows"][0]["preview"]["candidates"]
 
 
 def test_shift_has_expected_area_coverage_and_iou():
@@ -59,6 +59,9 @@ def test_split_merge_and_duplicate_never_look_like_unique_match():
     result = map_compare.compare(snap(ref), snap(split))
     assert result["review"] == 1 and result["matched"] == 0
     assert result["coverage"] == pytest.approx(1)
+    row = result["rows"][0]
+    assert row["overlapCount"] == 2 and row["candidateId"] is None
+    assert len(row["preview"]["candidates"]) == 2
     result = map_compare.compare(snap(split), snap(ref))
     assert result["review"] == 2 and result["matched"] == 0
     duplicates = source(("a","",square(0,0,10,10)),
