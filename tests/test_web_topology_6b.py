@@ -200,8 +200,6 @@ def test_stage_6b_browser_and_native_picker_hooks_present():
 
 
 def test_native_baked_save_reopens_with_reversible_original(tmp_path,monkeypatch):
-    import sys
-    from types import SimpleNamespace
     from geostudio.web_app.native_picker import NativeMapPicker
     fields={"A1":"b","A2":"dom"}
     raw=(MapBuilder()
@@ -211,14 +209,10 @@ def test_native_baked_save_reopens_with_reversible_original(tmp_path,monkeypatch
     ws=workspace(raw)
     move(ws,["f1"],1,0)
     destination=tmp_path/"WIEŚ_GeoStudio2_wyciecia.MAP"
-    class Root:
-        def withdraw(self):pass
-        def attributes(self,*a):pass
-        def update(self):pass
-        def destroy(self):pass
-    fake=SimpleNamespace(Tk=Root,
-        filedialog=SimpleNamespace(asksaveasfilename=lambda **k:str(destination)))
-    monkeypatch.setitem(sys.modules,"tkinter",fake)
+    def choose(operation, **kwargs):
+        assert operation == "save"
+        return str(destination)
+    monkeypatch.setattr("geostudio.web_app.native_picker.run_dialog", choose)
     picker=NativeMapPicker(ws,settings=tmp_path/"settings.json")
     saved=picker.save_baked_map()
     assert saved["nativeCutouts"] is True
@@ -238,20 +232,14 @@ def test_native_baked_save_reopens_with_reversible_original(tmp_path,monkeypatch
 
 
 def test_native_baked_save_cleans_companion_if_map_commit_fails(tmp_path,monkeypatch):
-    import sys
-    from types import SimpleNamespace
     import geostudio.web_app.native_picker as picker_module
     from geostudio.web_app.native_picker import NativeMapPicker
     ws=workspace(source(None,[(20,0),(20,10),(30,10),(30,0)]))
     destination=tmp_path/"out.MAP"
-    class Root:
-        def withdraw(self):pass
-        def attributes(self,*a):pass
-        def update(self):pass
-        def destroy(self):pass
-    monkeypatch.setitem(sys.modules,"tkinter",SimpleNamespace(
-        Tk=Root, filedialog=SimpleNamespace(
-            asksaveasfilename=lambda **kwargs:str(destination))))
+    def choose(operation, **kwargs):
+        assert operation == "save"
+        return str(destination)
+    monkeypatch.setattr(picker_module,"run_dialog",choose)
     real_replace=picker_module.os.replace
     def deny_map_commit(src,dst):
         if str(dst)==str(destination):

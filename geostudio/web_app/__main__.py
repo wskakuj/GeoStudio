@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import socket
 import sys
@@ -156,6 +157,14 @@ def _selftest(workspace) -> int:
             from .auth_ui import selftest_widgets
             if not selftest_widgets():
                 return 1
+            gc.collect()
+            # Run the real frozen helper from a background worker, after
+            # destroying the login UI. No display interaction or credentials.
+            from concurrent.futures import ThreadPoolExecutor
+            from .native_dialog import run_dialog
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                if pool.submit(run_dialog, "probe").result(timeout=115) is not True:
+                    return 1
             from tempfile import TemporaryDirectory
             from .firebase_vault import WindowsSessionVault
             with TemporaryDirectory() as directory:
@@ -278,6 +287,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="GeoStudio 2.0 — testowy interfejs GIS (edycja kopii w pamięci)"
     )
+    parser.add_argument("--native-dialog", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--browser", action="store_true",
                         help="Otwórz interfejs w przeglądarce zamiast pywebview")
     parser.add_argument("--map", type=Path,
@@ -294,6 +304,10 @@ def main(argv=None):
                         help="Pomiń zapamiętaną sesję i pokaż okno logowania")
     args = parser.parse_args(argv)
 
+    if args.native_dialog is not None:
+        from .native_dialog import handle_request
+        return handle_request(args.native_dialog)
+
     if args.selftest_update_key is not None:
         return _selftest_update_key(args.selftest_update_key)
 
@@ -306,6 +320,10 @@ def main(argv=None):
 
     from .firebase_login import run_login
     gate = run_login(force_prompt=args.login)
+    # Tk widgets, photos and StringVars can form reference cycles. Release
+    # unreachable objects on the login interpreter's owning thread BEFORE
+    # starting the API, WebView2 or update-check workers.
+    gc.collect()
     if gate is None:
         return 0
     workspace = PreviewWorkspace()
@@ -396,8 +414,8 @@ def main(argv=None):
             address, width=1480, height=940, min_size=(960, 640),
             background_color="#101A2B", js_api=native_picker,
         )
-        # Crucially, the JS bridge keeps NO reference to the pywebview
-        # Window: dialogs open independently through Tk on the worker thread.
+        # The JS bridge holds no pywebview Window or Tcl interpreter.
+        # Dialogs are displayed by a separate local process.
         webview.start()
     except RuntimeError as exc:
         if os.name == "nt" and _is_pythonnet_loader_error(exc):

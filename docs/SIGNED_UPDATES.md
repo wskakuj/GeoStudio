@@ -25,10 +25,12 @@ uruchamianym workflow wydania. Nie jest częścią programu ani instalatora.
 ## Publikacja i użycie
 
 Po zaliczonych testach scal zmiany z main. Uruchom Build GeoStudio Windows
-release from main z source_ref=main, release_tag=v2.0.110. Najpierw można
+release from main z source_ref=main i tagiem bieżącej wersji (v2.0.111 dla
+poprawki awarii Tcl/Tk). Najpierw można
 zbudować kandydat bez zaznaczenia publish. Publikacja wymaga poprawnego
 klucza publicznego w spakowanym EXE oraz pasującego prywatnego klucza.
-Po teście aktualizacji 109 → 110 workflow podpisuje dokładny, już testowany
+Po teście aktualizacji poprzedniej opublikowanej wersji (110 → 111)
+workflow podpisuje dokładny, już testowany
 instalator i publikuje komplet trzech plików: EXE, SHA256SUMS.txt,
 GeoStudio2-update.json. Weryfikuj ustawienia wydania, zanim zaznaczysz publish.
 

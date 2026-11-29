@@ -20,11 +20,11 @@ if (Test-Path -LiteralPath $registry) { throw "Upgrade runner is not clean." }
 $scratch = Join-Path $env:RUNNER_TEMP ("geostudio-upgrade-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $folder = Join-Path $scratch "existing installation"
-$old = Join-Path $scratch "GeoStudio2-Setup-2.0.109-x64.exe"
-# The exact already published 109 asset; check its independently recorded digest.
-Invoke-WebRequest -Uri "https://github.com/wskakuj/GeoStudio/releases/download/v2.0.109/GeoStudio2-Setup-2.0.109-x64.exe" -OutFile $old -TimeoutSec 180
-if ((Get-FileHash -Algorithm SHA256 $old).Hash -ine "2516344dd8c3342a776afe8af86f9bdd8d9ba7fdeefd0347f4dc971a3c21ac5b") {
-    throw "The published 109 installer changed; refusing to execute."
+$old = Join-Path $scratch "GeoStudio2-Setup-2.0.110-x64.exe"
+# The exact already published 110 asset; check its independently recorded digest.
+Invoke-WebRequest -Uri "https://github.com/wskakuj/GeoStudio/releases/download/v2.0.110/GeoStudio2-Setup-2.0.110-x64.exe" -OutFile $old -TimeoutSec 180
+if ((Get-FileHash -Algorithm SHA256 $old).Hash -ine "490ecf81b128d5e52d1d7a1225573b3aea9655142c679933b95251ba5d30ea10") {
+    throw "The published 110 installer changed; refusing to execute."
 }
 function Invoke-CheckedProcess {
     param([string]$Path, [string[]]$Arguments, [int]$TimeoutSeconds = 180)
@@ -54,12 +54,14 @@ $dirArg = '/DIR="' + $folder + '"'
 $oldLog = '/LOG="' + (Join-Path $scratch "old-install.log") + '"'
 $newLog = '/LOG="' + (Join-Path $scratch "upgrade.log") + '"'
 Invoke-CheckedProcess -Path $old -Arguments ($silent + @($dirArg, $oldLog))
-Assert-Installation "2.0.109"
-Invoke-CheckedProcess -Path (Join-Path $folder "GeoStudio2.exe") -Arguments @("--selftest-release", "2.0.109")
+Assert-Installation "2.0.110"
+Invoke-CheckedProcess -Path (Join-Path $folder "GeoStudio2.exe") -Arguments @("--selftest-release", "2.0.110")
+if (-not $env:GEOSTUDIO_UPDATE_PUBLIC_KEY) { throw "Missing public update key." }
+Invoke-CheckedProcess -Path (Join-Path $folder "GeoStudio2.exe") -Arguments @("--selftest-update-key=$env:GEOSTUDIO_UPDATE_PUBLIC_KEY")
 # A synthetic untracked work file must survive upgrading the existing folder.
 $sentinel = Join-Path $folder "ci-preserve-user-file.txt"
 Set-Content -LiteralPath $sentinel -Encoding ascii "geostudio-upgrade-test"
-# Deliberately omit /DIR for the new installer, just as the old updater does.
+# Verify that a normal in-place installer upgrade retains the registered directory.
 Invoke-CheckedProcess -Path $installer.FullName -Arguments ($silent + @($newLog))
 Assert-Installation $Version
 if ((Get-Content -LiteralPath $sentinel -Raw).Trim() -cne "geostudio-upgrade-test") {
@@ -70,4 +72,4 @@ Invoke-CheckedProcess -Path $exe -Arguments @("--selftest-release", $Version)
 if (-not $env:GEOSTUDIO_UPDATE_PUBLIC_KEY) { throw "Missing public update key." }
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest-update-key=$env:GEOSTUDIO_UPDATE_PUBLIC_KEY")
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest") -TimeoutSeconds 300
-Write-Host "Verified in-place upgrade from 2.0.109 to $Version, with configured login, invitations and offline support."
+Write-Host "Verified in-place upgrade from 2.0.110 to $Version, with configured login, invitations and offline support."

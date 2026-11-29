@@ -1,8 +1,6 @@
 """Object operations stage 5B: copy, delete, create, history and MAP safety."""
 from __future__ import annotations
 
-import sys
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -152,14 +150,10 @@ def test_http_object_preview_apply_auth_and_checksum():
 
 def test_native_save_as_writes_to_explicit_path(tmp_path,monkeypatch,ws):
     destination=tmp_path/"MOKRA WIEŚ_GeoStudio2_kopia.MAP"
-    class Root:
-        def withdraw(self): pass
-        def attributes(self,*args): pass
-        def update(self): pass
-        def destroy(self): pass
-    fake=SimpleNamespace(Tk=Root,filedialog=SimpleNamespace(
-        asksaveasfilename=lambda **kwargs: str(destination)))
-    monkeypatch.setitem(sys.modules,"tkinter",fake)
+    def choose(operation, **kwargs):
+        assert operation == "save"
+        return str(destination)
+    monkeypatch.setattr("geostudio.web_app.native_picker.run_dialog", choose)
     picker=NativeMapPicker(ws,settings=tmp_path/"settings.json")
     result=picker.save_map()
     assert not result["cancelled"] and result["path"]==str(destination)

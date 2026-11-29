@@ -9,9 +9,9 @@ on:
         default: main
         type: string
       release_tag:
-        description: GitHub release tag (np. v2.0.110)
+        description: GitHub release tag (np. v2.0.111)
         required: true
-        default: v2.0.110
+        default: v2.0.111
         type: string
       publish:
         description: Publish a public release after all installer tests
@@ -95,7 +95,7 @@ jobs:
           retention-days: 7
 
   upgrade_test:
-    name: Test existing 2.0.109 installation upgrade
+    name: Test existing 2.0.110 installation upgrade
     needs: build
     runs-on: windows-latest
     timeout-minutes: 20
@@ -170,8 +170,8 @@ jobs:
           asset="GeoStudio2-Setup-${RELEASE_TAG#v}-x64.exe"
           test -f "$asset"
           cat > notes.txt <<EOF
-          Ulepszony formularz rejestracji: kod zaproszenia GS i osiem grup po cztery znaki.
-          Automatyczne przechodzenie między polami, obsługa wklejania całego kodu.
+          Naprawa awarii Tcl/Tk podczas otwierania plików MAP w wersji 2.0.110.
+          Natywne okna otwierania i zapisywania plików działają w oddzielnym procesie.
           Logowanie Firebase, panel administratora, limity komputerów i licencje offline bez zmian.
           Instalator aktualizuje istniejącą instalację GeoStudio 2.0.
 

@@ -76,7 +76,8 @@ class LoginWindow:
                 self.restored_state = vault.load_state() or {}
                 if self.restored_state:
                     self.remember.set(True)
-                    self._launch("restore", lambda: client.restore(self.restored_state), True)
+                    restored_state = dict(self.restored_state)
+                    self._launch("restore", lambda: client.restore(restored_state), True)
             except (OSError, ValueError):
                 self._notice("Nie udało się odczytać zapamiętanej sesji. Zaloguj się ponownie.",
                              "warning")
@@ -109,13 +110,16 @@ class LoginWindow:
         self._set_busy(True, action)
         self.shell.request_fit()
 
+        # The background thread owns data and a queue, never a Tk widget,
+        # controller or root. The user can close the window mid-request.
+        pending = self.pending
         def worker():
             try:
-                self.pending.put((action, task(), None, keep_session))
+                pending.put((action, task(), None, keep_session))
             except AuthError as error:
-                self.pending.put((action, None, error, keep_session))
+                pending.put((action, None, error.with_traceback(None), keep_session))
             except Exception:
-                self.pending.put((action, None, AuthError("Nie udało się sprawdzić dostępu."), keep_session))
+                pending.put((action, None, AuthError("Nie udało się sprawdzić dostępu."), keep_session))
         threading.Thread(target=worker, daemon=True, name="GeoStudioSignIn").start()
         self.poll_id = self.root.after(40, self._poll)
 
@@ -163,7 +167,8 @@ class LoginWindow:
             return
         self.password.set("")
         self.password_field.mask()
-        self._launch("login", lambda: self.client.login(address, secret), keep_session)
+        client = self.client
+        self._launch("login", lambda: client.login(address, secret), keep_session)
 
     def reset_password(self):
         if self.busy:
@@ -173,7 +178,8 @@ class LoginWindow:
             self._notice("Wpisz adres e-mail, aby otrzymać link do zmiany hasła.", "info")
             self.email_field.focus()
             return
-        self._launch("reset", lambda: self.client.reset_password(address))
+        client = self.client
+        self._launch("reset", lambda: client.reset_password(address))
 
     def show_registration(self):
         if self.busy:
