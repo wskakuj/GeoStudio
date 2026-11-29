@@ -44,8 +44,37 @@ def test_source_pixel_scale_and_native_axes():
     error = np.linalg.norm(np.vstack(result["overlay"])-2*expected,axis=1)
     assert error.max() < 5
     assert result["agreement"] > .9
+    assert "clippedSide" not in result
     assert len(result["points"]) == 4
     assert "rmse" not in result
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_one_clipped_edge_recovers_known_source_transform(rotate):
+    image,rings,expected,_ = synthetic_sheet()
+    # Trim only the left margin and a narrow strip of the parcel footprint.
+    image = image[:,155:].copy()
+    expected = expected - [155,0]
+    side = "left"
+    if rotate:
+        image = cv.rotate(image,cv.ROTATE_180)
+        expected = np.array(image.shape[::-1])-expected
+        side = "right"
+    result = estimate_calibration(image,rings,tuple(image.shape[::-1]))
+    assert result["clippedSide"] == side
+    assert result["agreement"] >= .95
+    assert .85 <= result["visibleFraction"] < 1
+    assert .75 <= result["visibleOutlineFraction"] < 1
+    error = np.linalg.norm(np.vstack(result["overlay"])-expected,axis=1)
+    assert error.max() < 5
+    assert "rmse" not in result
+
+
+def test_severe_crop_is_not_accepted_as_partial_calibration():
+    image,rings,_,_ = synthetic_sheet()
+    image = image[:,260:].copy()
+    with pytest.raises(ValueError):
+        estimate_calibration(image,rings,tuple(image.shape[::-1]))
 
 
 def test_blank_and_symmetric_sheets_abstain():
