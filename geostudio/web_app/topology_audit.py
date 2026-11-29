@@ -6,8 +6,9 @@ overlap or touch and must not be auto-corrected together.
 """
 from __future__ import annotations
 
-from collections import defaultdict
-from math import hypot
+from collections import Counter, defaultdict
+from functools import lru_cache
+from math import floor, hypot
 from shapely.geometry import Point, box
 from shapely.strtree import STRtree
 from shapely.errors import GEOSException
@@ -23,6 +24,12 @@ MIN_OVERLAP_AREA = .002
 MAX_AUDIT_OBJECTS = 25000
 MAX_PAIR_CHECKS = 150000
 MAX_ISSUES = 600
+MAX_NODE_TESTS = 1000000
+MAX_HOLE_VERTICES = 200000
+ISSUE_KINDS = frozenset({
+    "open", "invalid", "duplicate", "overlap", "gap", "node",
+    "missing_a1", "repeated_a1", "missing_id", "duplicate_id", "repeated_vertex",
+})
 
 
 def _point_location(native_x: float, native_y: float) -> dict:
@@ -41,8 +48,24 @@ def _bounds(entry, other=None) -> list:
     ]
 
 
+def _vertex_grid(vertices):
+    cells = defaultdict(list)
+    for x, y in vertices:
+        cells[(floor(x / NODE_TOLERANCE), floor(y / NODE_TOLERANCE))].append((x, y))
+    return cells
+
+
+def _has_node(grid, x, y):
+    i, j = floor(x / NODE_TOLERANCE), floor(y / NODE_TOLERANCE)
+    return any(hypot(x-vx, y-vy) <= NODE_TOLERANCE
+               for a in range(i-1, i+2) for b in range(j-1, j+2)
+               for vx, vy in grid.get((a,b), ()))
+
+
 def inspect_topology(entries, *, document_token: str, revision: int,
-                     limit: int = MAX_ISSUES) -> dict:
+                     limit: int = MAX_ISSUES, kind: str = "all",
+                     attributes: bool = False, repeated_a1: bool = False,
+                     uid_counts=None) -> dict:
     """Survey the current in-memory revision without changing it.
 
     Results are intentionally *suspicions*, not cadastral corrections:
@@ -51,21 +74,47 @@ def inspect_topology(entries, *, document_token: str, revision: int,
     """
     if type(limit) is not int or not 1 <= limit <= MAX_ISSUES:
         raise ValueError("Limit błędów musi być w zakresie 1–600.")
+    if kind != "all" and kind not in ISSUE_KINDS:
+        raise ValueError("Nieznany rodzaj problemu.")
+    if type(attributes) is not bool or type(repeated_a1) is not bool:
+        raise ValueError("Nieprawidłowe opcje kontroli.")
     total = len(entries)
     included = entries[:MAX_AUDIT_OBJECTS]
     skipped = total-len(included)
     issues = []
     counts = defaultdict(int)
-    truncated = False
+    severity_counts = defaultdict(int)
+    code_counts = defaultdict(int)
+    matching = 0
+    partial_reasons = set()
+    if skipped:
+        partial_reasons.add("object_limit")
     pair_checks = 0
+    node_tests = 0
     by_code = defaultdict(list)
+    # Build node grids only for touching pairs and keep memory bounded.
+    node_grid = lru_cache(maxsize=256)(_vertex_grid)
+    repeated_values = Counter(
+        str(entry.obj.fields.get("A1", "") or "").strip().casefold()
+        for entry in included
+        if repeated_a1 and attributes and entry.obj.code == "5310"
+        and entry.obj.is_closed
+    )
+    if uid_counts is None:
+        uid_counts = Counter(entry.obj.uid for entry in entries if entry.obj.uid)
+
+    requested_kind = kind
 
     def append(kind, severity, title, description, entry, other=None,
                *, location=None, area=None, can_delete_duplicate=False):
-        nonlocal truncated
+        nonlocal matching
         counts[kind] += 1
+        severity_counts[severity] += 1
+        code_counts[entry.obj.code] += 1
+        if requested_kind != "all" and kind != requested_kind:
+            return
+        matching += 1
         if len(issues) >= limit:
-            truncated = True
             return
         source = entry.bbox
         bounds = _bounds(entry, other) if entry else None
@@ -79,6 +128,8 @@ def inspect_topology(entries, *, document_token: str, revision: int,
             "description": description,
             "ids": [entry.fid] + ([other.fid] if other else []),
             "code": entry.obj.code,
+            "nativeIds": [str(entry.obj.uid or "")[:160]] + ([str(other.obj.uid or "")[:160]] if other else []),
+            "a1": [str(entry.obj.fields.get("A1", "") or "")[:160]] + ([str(other.obj.fields.get("A1", "") or "")[:160]] if other else []),
             "bounds": bounds, "location": location,
             "canDeleteDuplicate": can_delete_duplicate,
         }
@@ -92,7 +143,35 @@ def inspect_topology(entries, *, document_token: str, revision: int,
         obj = entry.obj
         if obj.code not in POLYGON_CODES:
             continue
-        if not obj.is_closed:
+        closed = obj.is_closed
+        if attributes and (closed or len(obj.points) >= 3):
+            if not obj.uid:
+                append("missing_id", "high", "Brak identyfikatora :ID",
+                       "Obiekt nie ma identyfikatora. Bez niego edycja może być niemożliwa.", entry)
+            elif uid_counts.get(obj.uid, 0) > 1:
+                append("duplicate_id", "high", "Niejednoznaczny identyfikator :ID",
+                       "Ten sam identyfikator występuje w więcej niż jednym obiekcie. "
+                       "Sprawdź dane przed edycją. Nie zmieniaj ID automatycznie.", entry)
+            if closed and obj.code == "5310":
+                a1 = str(obj.fields.get("A1", "") or "").strip()
+                if not a1:
+                    append("missing_a1", "medium", "Brak A1 wydzielenia",
+                           "Zamknięte wydzielenie 5310 nie ma numeru A1. "
+                           "Uzupełnij go po sprawdzeniu mapy źródłowej.", entry)
+                elif repeated_values.get(a1.casefold(), 0) > 1:
+                    append("repeated_a1", "info", "Powtarzający się A1",
+                           "Ten sam A1 występuje w kilku wydzieleniach 5310. "
+                           "To może być prawidłowe; sprawdź tylko w razie potrzeby.", entry)
+            for part in obj.display_parts:
+                repeated = next((a for a, b in zip(part, part[1:])
+                                 if a.x == b.x and a.y == b.y), None)
+                if repeated is not None:
+                    append("repeated_vertex", "medium", "Powtórzony punkt P",
+                           "Dwa kolejne punkty konturu mają identyczne współrzędne. "
+                           "Sprawdź zbędny węzeł; nie usuwamy go automatycznie.", entry,
+                           location=_point_location(repeated.x, repeated.y))
+                    break
+        if not closed:
             if len(obj.points) >= 3 and obj.code in {"5216", "5220", "5230", "5310"}:
                 append("open", "high", "Niezamknięty obrys",
                        "Obiekt o kodzie poligonowym nie ma zamkniętego konturu P. "
@@ -111,8 +190,9 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                    "Poligon ma zerową powierzchnię lub nieprawidłowy obrys.",
                    entry)
             continue
-        vertices = tuple((round(p.x, 4), round(p.y, 4))
-                         for p in obj.points[:-1] if p.point_type != 0)
+        # Display parts omit the structural closing P0/P1 records. Use
+        # actual vertices of every contour, including holes and islands.
+        vertices = tuple((p.x, p.y) for part in obj.display_parts for p in part[:-1])
         by_code[obj.code].append((entry, shape, vertices))
 
     # Independent per-code STRtrees: compare only genuine same-code peers.
@@ -123,7 +203,7 @@ def inspect_topology(entries, *, document_token: str, revision: int,
         tree = STRtree(geoms)
         for first, (entry, shape, vertices) in enumerate(records):
             if pair_checks >= MAX_PAIR_CHECKS:
-                truncated = True
+                partial_reasons.add("pair_limit")
                 break
             # Query a slightly expanded bounding box to catch narrow slits
             # even when polygons are disjoint but almost adjacent.
@@ -134,21 +214,21 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                 second = int(raw_index)
                 if second <= first:
                     continue
-                pair_checks += 1
-                if pair_checks > MAX_PAIR_CHECKS:
-                    truncated = True
+                if pair_checks >= MAX_PAIR_CHECKS:
+                    partial_reasons.add("pair_limit")
                     break
+                pair_checks += 1
                 other, neighbor, neighbor_vertices = records[second]
                 try:
                     intersects = shape.intersects(neighbor)
                     if intersects:
                         common = shape.intersection(neighbor)
                         overlap = common.area if not common.is_empty else 0.
-                        if overlap > MIN_OVERLAP_AREA:
+                        duplicated = overlap > 0 and shape.equals(neighbor)
+                        if duplicated or overlap > MIN_OVERLAP_AREA:
                             # Same geometry is suspicious even with distinct
-                            # attributes. Automatic deletion is permitted
-                            # ONLY if ALL attributes match exactly.
-                            duplicated = shape.equals(neighbor)
+                            # attributes, even for very small polygons.
+                            # Offer deletion only for matching native attributes.
                             # :ID is the identity, not a semantic
                             # cadastral attribute. Naturally two distinct
                             # records cannot share the same :ID. Ignore
@@ -165,7 +245,9 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                             safe_delete = (
                                 duplicated and fields_a == fields_b and
                                 entry.obj.style == other.obj.style and
-                                bool(entry.obj.uid) and bool(other.obj.uid)
+                                bool(entry.obj.uid) and bool(other.obj.uid) and
+                                uid_counts.get(entry.obj.uid) == 1 and
+                                uid_counts.get(other.obj.uid) == 1
                             )
                             center = common.representative_point()
                             append(
@@ -206,18 +288,27 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                     # T-junction: a vertex of one same-code polygon lies
                     # on the other's edge without an explicit native P.
                     # Do not require FOREIGN-CODE shared nodes.
-                    if (shape.distance(neighbor) <= NODE_TOLERANCE and
-                            len(vertices) <= 1500 and
-                            len(neighbor_vertices) <= 1500):
+                    if shape.distance(neighbor) <= NODE_TOLERANCE:
+                        if len(vertices) > 1500 or len(neighbor_vertices) > 1500:
+                            partial_reasons.add("complex_nodes")
+                            continue
+                        if node_tests + len(vertices) + len(neighbor_vertices) > MAX_NODE_TESTS:
+                            partial_reasons.add("node_limit")
+                            continue
+                        node_tests += len(vertices) + len(neighbor_vertices)
+                        grid, neighbor_grid = node_grid(vertices), node_grid(neighbor_vertices)
                         found = None
                         for src, dst, edge in (
-                                (vertices, neighbor_vertices, neighbor.boundary),
-                                (neighbor_vertices, vertices, shape.boundary)):
+                                (vertices, neighbor_grid, neighbor.boundary),
+                                (neighbor_vertices, grid, shape.boundary)):
                             if found is not None:
                                 break
+                            lowx, lowy, highx, highy = edge.bounds
                             for vx, vy in src:
-                                if any(hypot(vx-wx, vy-wy) <= NODE_TOLERANCE
-                                       for wx, wy in dst):
+                                if not (lowx-NODE_TOLERANCE <= vx <= highx+NODE_TOLERANCE
+                                        and lowy-NODE_TOLERANCE <= vy <= highy+NODE_TOLERANCE):
+                                    continue
+                                if _has_node(dst, vx, vy):
                                     continue
                                 if edge.distance(Point(vx, vy)) <= NODE_TOLERANCE:
                                     found = (vx, vy)
@@ -235,19 +326,26 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                 except (ValueError, ArithmeticError, GEOSException):
                     # The invalid single-object geometry was already warned
                     # about above. One pair must not kill the entire scan.
+                    partial_reasons.add("geometry_error")
                     continue
-            if pair_checks > MAX_PAIR_CHECKS:
+            if "pair_limit" in partial_reasons:
                 break
+        if "pair_limit" in partial_reasons:
+            break
 
     # Detect *small enclosed* holes in an otherwise joined parcel/use
     # mosaic. Never invent a missing surrounding parcel outside the map.
     # Not a blanket "any empty map is a gap" check.
-    for code in ("5216", "5220", "5230"):
+    for code in sorted(POLYGON_CODES):
         group = by_code.get(code, [])
-        if not 2 <= len(group) <= 1800 or truncated:
+        if len(group) < 2:
+            continue
+        if (len(group) > 1800 or sum(len(record[2]) for record in group) > MAX_HOLE_VERTICES
+                or "pair_limit" in partial_reasons):
+            partial_reasons.add("enclosed_gap_limit")
             continue
         try:
-            shapes = [g for _, g, _ in group]
+            shapes = [record[1] for record in group]
             coverage = unary_union(shapes)
             edges = unary_union([g.boundary for g in shapes])
             detected = 0
@@ -272,9 +370,10 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                 )
                 detected += 1
                 if detected >= 40:
-                    truncated = True
+                    partial_reasons.add("enclosed_gap_limit")
                     break
-        except (ValueError, ArithmeticError):
+        except (ValueError, ArithmeticError, GEOSException):
+            partial_reasons.add("geometry_error")
             continue
 
     return {
@@ -282,11 +381,21 @@ def inspect_topology(entries, *, document_token: str, revision: int,
         "revision": revision,
         "issues": issues,
         "counts": dict(counts),
+        "severityCounts": dict(severity_counts),
+        "codeCounts": dict(code_counts),
+        "checkedByCode": dict(Counter(entry.obj.code for entry in included)),
+        "kind": requested_kind,
+        "attributes": attributes,
+        "repeatedA1": repeated_a1 and attributes,
+        "matching": matching,
+        "omittedResults": matching-len(issues),
+        "analysisComplete": not partial_reasons,
+        "partialReasons": sorted(partial_reasons),
         "detected": sum(counts.values()),
         "returned": len(issues),
         "checked": len(included),
         "totalObjects": total,
-        "truncated": truncated,
+        "truncated": bool(partial_reasons or matching > len(issues)),
         "skippedObjects": skipped,
         "pairChecks": pair_checks,
         "thresholds": {

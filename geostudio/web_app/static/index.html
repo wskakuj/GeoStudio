@@ -80,7 +80,7 @@
 <button type="button" role="tab" id="ribbon-tab-cartography" data-ribbon-tab="cartography" aria-controls="ribbon-panel-cartography" aria-selected="false" tabindex="-1" class="ribbon-tab" title="Opisy i style mapy">Kartografia</button>
 <button type="button" role="tab" id="ribbon-tab-underlay" data-ribbon-tab="underlay" aria-controls="ribbon-panel-underlay" aria-selected="false" tabindex="-1" class="ribbon-tab" title="WMS, raster i układy">Podkłady</button>
 <button type="button" role="tab" class="ribbon-tab" id="ribbon-tab-insert" data-ribbon-tab="insert" aria-controls="ribbon-panel-insert" aria-selected="false" tabindex="-1">Wstawianie</button>
-<button type="button" role="tab" id="ribbon-tab-topology" data-ribbon-tab="topology" aria-controls="ribbon-panel-topology" aria-selected="false" tabindex="-1" class="ribbon-tab" title="Kontrola błędów geometrii i topologii">Kontrola mapy</button>
+<button type="button" role="tab" id="ribbon-tab-topology" data-ribbon-tab="topology" aria-controls="ribbon-panel-topology" aria-selected="false" tabindex="-1" class="ribbon-tab" title="Centrum kontroli geometrii, topologii i atrybutów">Kontrola mapy</button>
       </div>
       <div class="ribbon-panels"><div id="ribbon-panel-start" class="ribbon-panel active" data-ribbon-panel="start" role="tabpanel" aria-labelledby="ribbon-tab-start" >
 <section class="ribbon-group" aria-label="PLIKI"><span class="section-label">PLIKI</span><div class="tool-row"><button class="tool-button" id="tool-open"><span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-7" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd37a"/><stop offset=".55" stop-color="#c88b20"/><stop offset="1" stop-color="#91600e"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#91600e"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-7)" stroke="#91600e" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 7h16l3 3-3 10H3Z"/></g></g></svg></span>Otwórz</button>
@@ -183,14 +183,13 @@
     <span class="section-label">GEOMETRIA I TOPOLOGIA</span>
     <div class="tool-row">
       <button class="tool-button" id="tool-topology-scan" type="button"
-        title="Przeanalizuj aktualną mapę bez zmiany jej danych">
-        <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-44" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b7a0fa"/><stop offset=".55" stop-color="#8051d2"/><stop offset="1" stop-color="#51339d"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#51339d"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-44)" stroke="#51339d" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 6v6c0 5-4 8-9 10-5-2-9-5-9-10V6ZM7 12l3 3 7-7"/></g></g></svg></span>Kontrola poligonów
+        title="Kontrola poligonów i atrybutów aktualnej mapy bez zmiany jej danych">
+        <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-44" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b7a0fa"/><stop offset=".55" stop-color="#8051d2"/><stop offset="1" stop-color="#51339d"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#51339d"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-44)" stroke="#51339d" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 6v6c0 5-4 8-9 10-5-2-9-5-9-10V6ZM7 12l3 3 7-7"/></g></g></svg></span>Centrum kontroli
       </button>
       
     </div>
   </section>
-  <p class="ribbon-help">Kod 5310: duplikaty, nakładki, szczeliny, błędne kontury i węzły.
-    Analiza nie modyfikuje pliku MAP.</p>
+  <p class="ribbon-help">Działki, użytki i wydzielenia (5216, 5220, 5230, 5310): geometria, topologia, A1 i ID. Analiza nie modyfikuje mapy.</p>
 </div></div>
     </div>
 
@@ -284,19 +283,34 @@
               aria-label="Kontrola poprawności mapy">
           <header class="topology-head">
             <div>
-              <div class="eyebrow">KONTROLA KODU 5310</div>
-              <h2>Kontrola mapy</h2>
+              <div class="eyebrow">JAKOŚĆ DANYCH · GEO-MAP</div>
+              <h2>Centrum kontroli mapy</h2>
             </div>
             <button type="button" id="topology-close" class="topology-close"
               aria-label="Zamknij kontrolę mapy" title="Zamknij panel"><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-46" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a8b9ce"/><stop offset=".55" stop-color="#62788f"/><stop offset="1" stop-color="#3e526a"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#3e526a"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-46)" stroke="#3e526a" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></g></g></svg></button>
           </header>
           <div class="topology-body">
-            <p class="topology-explain">Analiza obejmuje wyłącznie obiekty kodu 5310. Wyniki są wskazówkami do sprawdzenia.
-              Nakładki i luki mogą być zamierzone. Różne kody GEO-MAP nie są
-              automatycznie ze sobą łączone.</p>
+            <div class="quality-scope">
+              <label for="topology-scope">Zakres</label>
+              <select id="topology-scope">
+                <option value="all" selected>Wszystkie obsługiwane kody</option>
+                <option value="5310">5310 · Wydzielenia</option>
+                <option value="5216">5216 · Działki</option>
+                <option value="5220">5220 · Użytki</option>
+                <option value="5230">5230 · Użytki</option>
+              </select>
+              <label class="quality-repeat" title="Powtarzający się A1 nie musi być błędem. Kontrola jest informacyjna.">
+                <input type="checkbox" id="topology-repeat-a1"> Sprawdź również powtarzające się A1
+              </label>
+            </div>
             <div class="topology-metrics">
               <div><strong id="topology-found">—</strong><small>Zgłoszenia</small></div>
               <div><strong id="topology-checked">—</strong><small>Sprawdzono</small></div>
+            </div>
+            <div class="quality-severity" aria-label="Liczba zgłoszeń według ważności">
+              <span class="quality-high"><i></i><b id="topology-high">—</b> Pilne</span>
+              <span class="quality-medium"><i></i><b id="topology-medium">—</b> Do sprawdzenia</span>
+              <span class="quality-info"><i></i><b id="topology-info">—</b> Informacje</span>
             </div>
             <p id="topology-status" class="topology-status" role="status"
                aria-live="polite">Uruchom „Sprawdź mapę”, aby wyszukać problemy.</p>
@@ -310,9 +324,22 @@
                 <option value="open">Niezamknięte obrysy</option>
                 <option value="invalid">Błędne geometrie</option>
                 <option value="node">Niezgodne węzły</option>
+                <option value="missing_a1">Brak A1</option>
+                <option value="repeated_a1">Powtarzający się A1</option>
+                <option value="missing_id">Brak :ID</option>
+                <option value="duplicate_id">Powtórzony :ID</option>
+                <option value="repeated_vertex">Powtórzony punkt P</option>
               </select>
               <button type="button" id="topology-rescan" class="topology-refresh"
                 title="Uruchom analizę dla aktualnej wersji mapy"><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-47" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b7a0fa"/><stop offset=".55" stop-color="#8051d2"/><stop offset="1" stop-color="#51339d"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#51339d"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-47)" stroke="#51339d" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8a9 9 0 1 0 1 7M20 3v6h-6"/></g></g></svg></button>
+            </div>
+            <div class="quality-list-tools">
+              <input id="topology-search" type="search" placeholder="Szukaj A1, ID, opisu…" aria-label="Szukaj w wyświetlonych wynikach">
+              <span id="topology-result-count" aria-live="polite">—</span>
+            </div>
+            <div class="quality-navigation">
+              <button type="button" class="button ghost" id="topology-prev" disabled>‹ Poprzedni</button>
+              <button type="button" class="button ghost" id="topology-next" disabled>Następny ›</button>
             </div>
             <div id="topology-issues" class="topology-issues" aria-live="polite">
               <p class="topology-empty">Lista pojawi się po sprawdzeniu mapy.</p>
@@ -323,7 +350,7 @@
               i zaznaczyć powiązany obiekt.</p>
             <div class="topology-action-buttons">
               <button type="button" id="topology-edit" class="button ghost"
-                disabled><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-48" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc477"/><stop offset=".55" stop-color="#cf791a"/><stop offset="1" stop-color="#9e4b0c"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#9e4b0c"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-48)" stroke="#9e4b0c" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18 8 5l13 4-4 12Z"/><rect x="2.2" y="16.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/><rect x="6.2" y="3.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/><rect x="19.2" y="7.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/><rect x="15.2" y="19.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/></g></g></svg>Edytuj węzły</button>
+                disabled><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-48" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc477"/><stop offset=".55" stop-color="#cf791a"/><stop offset="1" stop-color="#9e4b0c"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#9e4b0c"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-48)" stroke="#9e4b0c" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18 8 5l13 4-4 12Z"/><rect x="2.2" y="16.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/><rect x="6.2" y="3.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/><rect x="19.2" y="7.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/><rect x="15.2" y="19.2" width="3.6" height="3.6" rx=".55" fill="#fff" stroke="none"/></g></g></svg><span id="topology-edit-label">Edytuj węzły</span></button>
               <button type="button" id="topology-delete-duplicate"
                 class="button ghost topology-destructive" hidden
                 title="Usuwa wyłącznie drugi, wskazany duplikat; Ctrl+Z przywraca"><svg class="soft3d-icon " viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-49" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9b9e"/><stop offset=".55" stop-color="#d94d5f"/><stop offset="1" stop-color="#a52538"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#a52538"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-49)" stroke="#a52538" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></g></g></svg>
