@@ -443,11 +443,14 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
 
     @app.get("/api/topology/audit")
     async def topology_audit(documentToken: str, revision: int,
-                             limit: int = 600):
+                             limit: int = 600, code: str = "5310",
+                             kind: str = "all", attributes: bool = False,
+                             repeatedA1: bool = False):
         """Inspect native GEO-MAP P records without modifying the map."""
         try:
             return await run_in_threadpool(
-                state.topology_audit, documentToken, revision, limit, code="5310")
+                state.topology_audit, documentToken, revision, limit, code=code,
+                kind=kind, attributes=attributes, repeated_a1=repeatedA1)
         except RuntimeError as exc:
             raise HTTPException(409,str(exc)) from exc
         except ValueError as exc:

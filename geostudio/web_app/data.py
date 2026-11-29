@@ -1405,9 +1405,13 @@ class PreviewWorkspace:
             return self._editing_status()
 
     def topology_audit(self, document_token: str, revision: int,
-                       limit: int = 600, *, code: str | None = None) -> dict:
+                       limit: int = 600, *, code: str | None = None,
+                       kind: str = "all", attributes: bool = False,
+                       repeated_a1: bool = False) -> dict:
         """Read-only, revision-bound audit of the current working MAP."""
-        from .topology_audit import inspect_topology
+        from .topology_audit import inspect_topology, POLYGON_CODES
+        if code not in (None, "all") and code not in POLYGON_CODES:
+            raise ValueError("Wybierz obsługiwany kod poligonowy.")
         with self._lock:
             if self._doc is None:
                 raise ValueError("Najpierw otwórz mapę.")
@@ -1416,11 +1420,13 @@ class PreviewWorkspace:
                 raise RuntimeError("Mapa zmieniła się. Uruchom analizę ponownie.")
             # All geometries belong to the same snapshot; no routine here
             # can mutate native P coordinates, styles or history.
-            return inspect_topology(
-                (self._entries if code is None else tuple(
-                    entry for entry in self._entries if entry.obj.code == code)),
-                document_token=self._document_token,
-                revision=self._revision, limit=limit)
+            entries = (self._entries if code is None else tuple(
+                entry for entry in self._entries
+                if entry.obj.code == code or (code == "all" and entry.obj.code in POLYGON_CODES)))
+            report = inspect_topology(entries, document_token=self._document_token,
+                revision=self._revision, limit=limit, kind=kind, attributes=attributes,
+                repeated_a1=repeated_a1, uid_counts=self._uid_counts)
+            return {**report, "scope": code or "all"}
 
 
     def edit_fields(self, fid: str, changes: dict, *,
