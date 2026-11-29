@@ -38,6 +38,34 @@
 </div>
 <main id="editors" aria-label="Obszar roboczy"></main>
 <div id="tab-error" role="alert" hidden></div>
+<dialog id="update-dialog" class="update-card" aria-labelledby="update-title">
+  <header class="update-heading">
+    <div class="update-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+    </div>
+    <div><small>GEOSTUDIO · AKTUALIZACJA</small><h2 id="update-title">Dostępna nowa wersja</h2></div>
+  </header>
+  <div class="update-versions">
+    <div><span>Obecna wersja</span><strong id="update-from">—</strong></div>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
+    <div><span>Nowa wersja</span><strong id="update-to">—</strong></div>
+  </div>
+  <p id="update-description" class="update-description">Program pobierze i zweryfikuje aktualizację, zamknie się, zainstaluje nową wersję i uruchomi ponownie.</p>
+  <section id="update-progress-area" class="update-progress-area" hidden>
+    <div class="update-progress-caption"><span id="update-phase" role="status" aria-live="polite">Łączenie…</span><strong id="update-percent">—</strong></div>
+    <progress id="update-progress" max="100" aria-label="Postęp pobierania aktualizacji"></progress>
+    <div class="update-progress-detail"><span id="update-bytes">—</span><span id="update-size">—</span></div>
+  </section>
+  <div id="update-notice" class="update-notice" role="status" hidden></div>
+  <footer class="update-footer">
+    <span class="update-security"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 3 8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6l8-3Zm-4 9 3 3 5-6"/></svg>Podpisana aktualizacja</span>
+    <div class="update-actions">
+      <button type="button" class="update-later" id="update-later">Nie teraz</button>
+      <button type="button" class="update-install" id="update-install">Pobierz i zainstaluj</button>
+    </div>
+  </footer>
+</dialog>
 <dialog id="admin-dialog" aria-labelledby="admin-title">
   <header class="admin-heading">
     <div><small>GEOSTUDIO · ADMINISTRACJA</small><h2 id="admin-title">Zarządzanie dostępem</h2>

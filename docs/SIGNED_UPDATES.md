@@ -37,9 +37,18 @@ GeoStudio2-update.json. Weryfikuj ustawienia wydania, zanim zaznaczysz publish.
 109 ma wyłączony aktualizator, więc 110 instalujemy ręcznie, bez odinstalowania
 starej wersji. Od 110 edytor sprawdza nowsze podpisane wydania przy starcie
 oraz po kliknięciu numeru wersji. Pobiera instalator po zgodzie użytkownika
-i kontroli niezapisanych map. Po pobraniu trzeba zwyczajnie zamknąć wszystkie
-okna GeoStudio w ciągu 10 minut. Instalacja ruszy sama, bez wymuszania
-zakończenia procesu. Po sukcesie uruchomi tę samą instalację.
+i kontroli niezapisanych map. Od wersji 2.0.112 jedno automatyczne
+sprawdzenie odbywa się po starcie, a spóźniona odpowiedź nie przerywa pracy
+(pozostaje żółty znacznik wersji). Ręczne sprawdzenie jest nadal możliwe.
+Okno aktualizacji pokazuje rzeczywisty postęp bajtowy i etap weryfikacji.
+Po potwierdzeniu program blokuje nowe operacje zapisu/edycji, a po pobraniu
+zweryfikowanego instalatora zwyczajnie zamyka swoje okno. Dopiero po
+zakończeniu pętli GUI uruchamia pomocnika instalacji. Inne uruchomione
+instancje nie są zamykane siłą — pomocnik informuje o konieczności zapisania
+i zamknięcia ich w ciągu 10 minut. Po sukcesie uruchomi tę samą instalację.
+Anulowanie lub błąd pobierania usuwa pliki tymczasowe i odblokowuje edytor.
+Przy aktualizacji ze starszej wersji 110/111 obowiązuje jeszcze poprzednie
+okno aktualizacji i ręczne zamknięcie programu.
 
 ## Zakres ochrony
 

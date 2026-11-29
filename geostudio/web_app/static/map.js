@@ -69,6 +69,7 @@
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:""
   };
+  let activeTrace=null;
   const floatingWindows={};
   let drawingAttributeEpoch=0,drawingInspectionDrag=null,attributeSave=null;
   // While A1 is being entered the map is still usable as a reference.
@@ -356,6 +357,11 @@
   function editorStatus(){
     return {name:state.meta?.name||"Nowa mapa",loaded:!!state.meta,
       dirty:!!state.edit?.dirty,theme:state.appTheme,
+      // Draft geometry / attributes may not yet be a dirty server revision.
+      // The updater must not close a tab containing unfinished manual work.
+      unfinished:!!(state.drawPoints.length||state.vertexDrag||state.moveGhost||
+        state.labelDrag||state.isDragging||activeTrace||
+        !$("inspector-edit").hidden),
       busy:pickerBusy||nativePending>0||state.editBusy||recoveryBusy||state.auditBusy||
         !$("loading-overlay").hidden||
         !!document.querySelector("dialog[open]"),
@@ -3300,7 +3306,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(item.boundEPSG!==state.mapEPSG)return false;
     return !item.epsg||item.epsg===Number(state.mapEPSG);
   }
-  let activeTrace=null;
   function startRasterTracing(){
     if(activeTrace){activeTrace.close();return;}
     const picker=$("trace-raster-choice");

@@ -35,10 +35,14 @@ class DocumentRegistry:
     def __init__(self, initial=None):
         self._lock = RLock()
         self._sessions = {}
+        self._operations = 0
+        self._update_frozen = False
         self.initial_id = self.create(initial)
 
     def create(self, workspace=None):
         with self._lock:
+            if self._update_frozen:
+                raise ValueError("Trwa aktualizacja GeoStudio.")
             if len(self._sessions) >= MAX_DOCUMENTS:
                 raise ValueError(f"Można otworzyć maksymalnie {MAX_DOCUMENTS} mapy naraz.")
             key = token_hex(16)
@@ -58,12 +62,42 @@ class DocumentRegistry:
 
     def close(self, key, *, discard=False):
         with self._lock:
+            if self._update_frozen:
+                raise ValueError("Trwa aktualizacja GeoStudio.")
             session = self.get(key)
             if session.workspace.editing_status().get("dirty") and not discard:
                 raise ValueError("Mapa ma niezapisane zmiany.")
             del self._sessions[key]
             # Any in-flight request holds its own reference to this isolated
             # session; it can never modify a different tab.
+
+
+    def begin_operation(self):
+        """Track all native and mutating HTTP operations across every tab."""
+        with self._lock:
+            if self._update_frozen:
+                return False
+            self._operations += 1
+            return True
+
+    def end_operation(self):
+        with self._lock:
+            self._operations -= 1
+
+    def freeze_for_update(self):
+        # No new mutation may enter between the last dirty check and shutdown.
+        # Fail fast instead of waiting for a long-running save or import.
+        with self._lock:
+            if self._update_frozen or self._operations:
+                return False
+            if any(s.workspace.editing_status().get("dirty") for s in self._sessions.values()):
+                return False
+            self._update_frozen = True
+            return True
+
+    def unfreeze_update(self):
+        with self._lock:
+            self._update_frozen = False
 
 
 class DocumentNativeBridge:
@@ -73,21 +107,31 @@ class DocumentNativeBridge:
                           "save_base_map", "save_baked_map", "save_tiled_export",
                           "save_generated_export"})
 
-    def __init__(self, registry, access_gate=None, auto_check=True):
+    def __init__(self, registry, access_gate=None, auto_check=True, close_window=None):
         self._registry = registry
         self._access_gate = access_gate
         self._auto_check = auto_check
+        self._auto_checked = False
+        self._close_window = close_window
         self._update_lock = threading.Lock()
-        self._update_process = None
+        self._progress_lock = threading.Lock()
+        self._cancel_download = threading.Event()
+        self._progress = {"phase": "idle", "received": 0, "total": 0}
+        self._prepared_update = None
 
     def document_call(self, document_id, operation, args):
         if operation not in self._ALLOWED or not isinstance(args, list):
             raise ValueError("Nieprawidłowa operacja natywna.")
-        session = self._registry.get(document_id)
-        with session.native_lock:
-            if self._access_gate is not None and not self._access_gate.allows_native(operation):
-                raise PermissionError("Brak aktywnego dostępu. Zapisz otwarte mapy.")
-            return getattr(session.native, operation)(*args)
+        if not self._registry.begin_operation():
+            raise RuntimeError("Trwa aktualizacja GeoStudio.")
+        try:
+            session = self._registry.get(document_id)
+            with session.native_lock:
+                if self._access_gate is not None and not self._access_gate.allows_native(operation):
+                    raise PermissionError("Brak aktywnego dostępu. Zapisz otwarte mapy.")
+                return getattr(session.native, operation)(*args)
+        finally:
+            self._registry.end_operation()
 
     def change_account(self) -> dict:
         """Open a fresh login without killing this potentially dirty workspace."""
@@ -122,8 +166,11 @@ class DocumentNativeBridge:
     def check_update(self, automatic=False) -> dict:
         from . import updater, secure_update
         current = updater.current_version()
-        if automatic and not self._auto_check:
-            return {"available": False, "current": current}
+        if automatic:
+            with self._progress_lock:
+                if not self._auto_check or self._auto_checked:
+                    return {"available": False, "current": current}
+                self._auto_checked = True
         if not self._update_ready():
             return {"available": False, "current": current,
                     "reason": "Aktualizacje wymagają aktywnego konta i zainstalowanej wersji z kluczem."}
@@ -134,34 +181,135 @@ class DocumentNativeBridge:
         if not info:
             return {"available": False, "current": current}
         # Never pass the signed envelope or arbitrary URL to the webview.
-        return {"available": True, "current": current, "version": info["version"]}
+        return {"available": True, "current": current, "version": info["version"],
+                "size": info.get("size", 0)}
+
+    def update_progress(self) -> dict:
+        """Read only local byte counts; never poll GitHub from the progress UI."""
+        with self._progress_lock:
+            return dict(self._progress)
+
+    def _report_progress(self, phase, received, total):
+        from .secure_update import UpdateError
+        with self._progress_lock:
+            if self._cancel_download.is_set():
+                raise UpdateError("Anulowano pobieranie aktualizacji.")
+            self._progress = {"phase": phase, "received": received, "total": total}
+
+    def cancel_update(self) -> dict:
+        from .secure_update import discard_prepared
+        with self._progress_lock:
+            phase = self._progress["phase"]
+            if phase in ("checking", "downloading", "verifying"):
+                self._cancel_download.set()
+                return {"cancelled": True}
+            if phase != "ready":
+                return {"cancelled": False}
+            prepared, self._prepared_update = self._prepared_update, None
+            self._progress = {"phase": "idle", "received": 0, "total": 0}
+        discard_prepared(prepared)
+        self._registry.unfreeze_update()
+        return {"cancelled": True}
+
+    def _allow_window_close(self):
+        # Native X / Alt+F4 cannot interrupt the protected staging operation.
+        # Closing is allowed once the user cancels or verified staging succeeds.
+        with self._progress_lock:
+            return self._progress["phase"] not in ("checking", "downloading", "verifying", "ready", "finalizing")
 
     def install_update(self, expected_version=None) -> dict:
         from . import secure_update
         if not self._update_lock.acquire(blocking=False):
             return {"started": False, "reason": "Aktualizacja jest już pobierana."}
+        frozen = False
+        prepared = None
+        keep = False
         try:
-            if self._update_process is not None and self._update_process.poll() is None:
-                return {"started": False, "reason": "Aktualizacja oczekuje na zamknięcie GeoStudio."}
-            if not self._update_ready():
-                return {"started": False, "reason": "Aktualizacje nie są dostępne."}
-            if not self._maps_clean():
-                return {"started": False, "reason": "Zapisz wszystkie otwarte mapy przed aktualizacją."}
+            with self._progress_lock:
+                if self._prepared_update is not None or self._progress["phase"] in ("finalizing", "closing"):
+                    return {"started": False, "reason": "Aktualizacja jest już przygotowana."}
+                self._cancel_download.clear()
+                self._progress = {"phase": "checking", "received": 0, "total": 0}
+            if not self._update_ready() or self._close_window is None:
+                raise secure_update.UpdateError("Aktualizacje nie są dostępne.")
+            if not self._maps_clean() or not self._registry.freeze_for_update():
+                raise secure_update.UpdateError("Zapisz wszystkie mapy i poczekaj na zakończenie operacji.")
+            frozen = True
             info = secure_update.check()
             if not info or info["version"] != expected_version:
-                return {"started": False, "reason": "Wersja zmieniła się. Sprawdź aktualizacje ponownie."}
+                raise secure_update.UpdateError("Wersja zmieniła się. Sprawdź aktualizacje ponownie.")
+            self._report_progress("checking", 0, info["size"])
             exe = secure_update.installed_executable()
             if exe is None:
-                return {"started": False, "reason": "Nie znaleziono instalacji GeoStudio."}
-            self._update_process = secure_update.schedule(
-                info, exe, lambda: self._maps_clean() and self._update_ready())
-            return {"started": True, "reason": "Pobrano i zweryfikowano instalator. Zapisz pracę i zamknij wszystkie okna GeoStudio w ciągu 10 minut. Aktualizacja uruchomi się automatycznie."}
+                raise secure_update.UpdateError("Nie znaleziono instalacji GeoStudio.")
+            prepared = secure_update.prepare_update(
+                info, exe, lambda: self._maps_clean() and self._update_ready(),
+                progress=self._report_progress)
+            with self._progress_lock:
+                if self._cancel_download.is_set():
+                    raise secure_update.UpdateError("Anulowano pobieranie aktualizacji.")
+                self._prepared_update = prepared
+                self._progress = {"phase": "ready", "received": prepared.size, "total": prepared.size}
+                keep = True
+            return {"started": True, "version": prepared.version}
         except secure_update.UpdateError as error:
             return {"started": False, "reason": str(error)}
-        except (OSError, KeyError, ValueError):
+        except Exception:
             return {"started": False, "reason": "Nie udało się przygotować aktualizacji."}
         finally:
+            if not keep:
+                secure_update.discard_prepared(prepared)
+                if frozen:
+                    self._registry.unfreeze_update()
+                with self._progress_lock:
+                    if self._prepared_update is None and self._progress["phase"] not in ("finalizing", "closing"):
+                        self._progress = {"phase": "idle", "received": 0, "total": 0}
             self._update_lock.release()
+
+    def finish_update(self, expected_version=None) -> dict:
+        """Request a normal GUI close only for the already verified update."""
+        from . import secure_update
+        with self._progress_lock:
+            prepared = self._prepared_update
+            if (prepared is None or self._progress["phase"] != "ready"
+                    or prepared.version != expected_version):
+                return {"closing": False, "reason": "Brak przygotowanej aktualizacji."}
+            self._progress["phase"] = "finalizing"
+        try:
+            if not self._maps_clean() or not self._update_ready():
+                raise secure_update.UpdateError("Zapisz mapy i sprawdź dostęp przed aktualizacją.")
+            with self._progress_lock:
+                self._progress["phase"] = "closing"
+            if self._close_window():
+                return {"closing": True}
+            raise secure_update.UpdateError("Nie udało się zamknąć okna GeoStudio.")
+        except Exception as error:
+            with self._progress_lock:
+                # The main thread might already have consumed the prepared
+                # update after the native event loop returned.
+                if self._prepared_update is None:
+                    return {"closing": True}
+                self._prepared_update = None
+                self._progress = {"phase": "idle", "received": 0, "total": 0}
+            secure_update.discard_prepared(prepared)
+            self._registry.unfreeze_update()
+            return {"closing": False, "reason": str(error) if isinstance(error, secure_update.UpdateError)
+                    else "Nie udało się zamknąć okna GeoStudio. Spróbuj ponownie."}
+
+    def _take_prepared_update(self):
+        """Only main(), after a normal webview.start() return, calls this."""
+        with self._progress_lock:
+            if self._progress["phase"] != "closing":
+                return None
+            prepared, self._prepared_update = self._prepared_update, None
+            return prepared
+
+    def _discard_pending_update(self):
+        from . import secure_update
+        with self._progress_lock:
+            prepared, self._prepared_update = self._prepared_update, None
+            self._cancel_download.set()
+        secure_update.discard_prepared(prepared)
 
 
 class ScopedAttribute:

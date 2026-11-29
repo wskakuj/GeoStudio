@@ -5,6 +5,9 @@
   const token=document.querySelector('meta[name="api-token"]').content;
   const tabs=new Map();
   let active=null, limit=10, creating=false, errorTimer=null, ready=false, accessActive=true;
+  let startupUsed=false;
+  const markStartupUsed=()=>{startupUsed=true;};
+  for(const name of ["pointerdown","keydown","wheel"])window.addEventListener(name,markStartupUsed,{once:true,capture:true});
   async function request(path,options={}) {
     const response=await fetch(path,{...options,headers:{
       "X-GeoStudio-Token":token,...(options.headers||{})},cache:"no-store"});
@@ -87,7 +90,15 @@
     frame.id="editor-"+id;frame.title="Edytor mapy";frame.setAttribute("allow","fullscreen");
     const tab={id,node,select:pick,close,name,frame,status:{loaded:false,dirty:false,theme:document.documentElement.dataset.theme}};
     // Register before loading: the editor sends its status to its parent.
-    tab.loaded=new Promise(resolve=>frame.addEventListener("load",resolve,{once:true}));
+    tab.loaded=new Promise(resolve=>frame.addEventListener("load",()=>{
+      // Pointer/key events inside an iframe do not bubble into the host.
+      // Suppress a delayed startup offer if the user has begun working.
+      try{
+        for(const name of ["pointerdown","keydown","wheel"])
+          frame.contentDocument.addEventListener(name,markStartupUsed,{once:true,capture:true});
+      }catch(_){}
+      resolve();
+    },{once:true}));
     tabs.set(id,tab);
     frame.src="/document/"+encodeURIComponent(id);
     $("tab-list").append(node);$("editors").append(frame);
@@ -136,36 +147,159 @@
     }catch(e){error(e.message);tab.close.disabled=false;}
   }
 
-  // Kompaktowe okno aktualizacji: wersja + dwie akcje, bez ściany tekstu.
-  function showUpdatePrompt(current,version){
+  // A real modal (top layer) blocks pointer and keyboard access to editor
+  // iframes until the user declines, cancels, or finishes the update.
+  const updateBusy=()=>creating||[...tabs.values()].some(tab=>{
+    try{
+      const editor=tab.frame.contentWindow.GeoStudioDocument;
+      if(!editor)return true;
+      const snapshot=editor.status();
+      return !!(snapshot.dirty||snapshot.busy||snapshot.unfinished);
+    }catch(_){return true;}
+  })||!!$("admin-dialog").open;
+  const updateSize=n=>(Math.max(0,Number(n)||0)/1048576).toLocaleString("pl-PL",{
+    minimumFractionDigits:1,maximumFractionDigits:1})+" MB";
+  const updateDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  function updateNotice(message){
+    $("update-notice").textContent=message;
+    $("update-notice").hidden=!message;
+  }
+  function showUpdateStage(progress){
+    const phase=progress?.phase;
+    const total=Math.max(0,Number(progress?.total)||0);
+    const received=Math.max(0,Math.min(total,Number(progress?.received)||0));
+    const verified=phase==="ready"||phase==="closing";
+    const percent=total?Math.min(verified?100:99,Math.floor(received*100/total)):0;
+    const phaseText=({
+      checking:"Sprawdzanie podpisu i łączenie z GitHub…",
+      downloading:"Pobieranie aktualizacji…",
+      verifying:"Weryfikacja pobranego instalatora…",
+      ready:"Aktualizacja pobrana i zweryfikowana",
+      closing:"Zamykanie GeoStudio i uruchamianie instalatora…"
+    })[phase]||"Przygotowywanie aktualizacji…";
+    if($("update-phase").textContent!==phaseText)$("update-phase").textContent=phaseText;
+    $("update-percent").textContent=total?percent+"%":"—";
+    const bar=$("update-progress");
+    if(total)bar.value=percent;
+    else bar.removeAttribute("value");
+    $("update-bytes").textContent=total?updateSize(received)+" z "+updateSize(total):"Oczekiwanie na połączenie";
+    $("update-size").textContent=verified?"Sprawdzono podpis i SHA-256":"";
+  }
+  function askUpdateChoice(dialog){
     return new Promise(resolve=>{
-      const overlay=document.createElement("div");
-      overlay.className="update-overlay";
-      overlay.innerHTML=`
-        <div class="update-card" role="dialog" aria-modal="true" aria-labelledby="update-title">
-          <div class="update-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                 stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
-            </svg>
-          </div>
-          <h2 id="update-title">Dostępna nowa wersja</h2>
-          <p class="update-version">${version}</p>
-          <p class="update-current">Pobierz zweryfikowaną aktualizację. Masz ${current}. Instalacja rozpocznie się po zamknięciu wszystkich okien GeoStudio.</p>
-          <div class="update-actions">
-            <button type="button" class="update-later">Nie teraz</button>
-            <button type="button" class="update-install">Zainstaluj teraz</button>
-          </div>
-        </div>`;
-      const close=answer=>{overlay.remove();document.removeEventListener("keydown",onKey);resolve(answer);};
-      const onKey=event=>{if(event.key==="Escape")close(false);};
-      overlay.querySelector(".update-later").addEventListener("click",()=>close(false));
-      overlay.querySelector(".update-install").addEventListener("click",()=>close(true));
-      overlay.addEventListener("click",event=>{if(event.target===overlay)close(false);});
-      document.addEventListener("keydown",onKey);
-      document.body.append(overlay);
-      overlay.querySelector(".update-install").focus();
+      const later=$("update-later"),install=$("update-install");
+      const finish=accepted=>{
+        later.onclick=null;install.onclick=null;dialog.oncancel=null;
+        resolve(accepted);
+      };
+      later.onclick=()=>finish(false);
+      install.onclick=()=>finish(true);
+      dialog.oncancel=event=>{event.preventDefault();finish(false);};
     });
+  }
+  function dismissUpdate(dialog,message){
+    updateNotice(message);
+    const later=$("update-later");
+    $("update-install").hidden=true;
+    later.textContent="Zamknij";
+    later.disabled=false;
+    later.focus();
+    return new Promise(resolve=>{
+      const done=()=>{
+        later.onclick=null;dialog.oncancel=null;
+        dialog.close();resolve();
+      };
+      later.onclick=done;
+      dialog.oncancel=event=>{event.preventDefault();done();};
+    });
+  }
+  async function showUpdatePrompt(bridge,info){
+    const dialog=$("update-dialog"),later=$("update-later"),install=$("update-install");
+    $("update-title").textContent="Dostępna nowa wersja";
+    $("update-from").textContent="v"+info.current;
+    $("update-to").textContent="v"+info.version;
+    $("update-description").textContent=
+      "Program pobierze "+(info.size?updateSize(info.size)+" danych, ":"")+
+      "zweryfikuje instalator, zamknie się, zainstaluje nową wersję i uruchomi ponownie.";
+    $("update-progress-area").hidden=true;
+    updateNotice("");
+    later.textContent="Nie teraz";later.disabled=false;install.hidden=false;install.disabled=false;
+    dialog.showModal();
+    install.focus();
+    if(!await askUpdateChoice(dialog)){dialog.close();return;}
+    if(updateBusy()){
+      await dismissUpdate(dialog,"Zapisz wszystkie mapy, zakończ otwarte operacje i ponownie kliknij numer wersji.");
+      return;
+    }
+    $("update-title").textContent="Pobieranie aktualizacji";
+    $("update-description").textContent="GeoStudio pozostanie otwarte do pobrania i sprawdzenia całego instalatora. Nie musisz zamykać go ręcznie.";
+    $("update-progress-area").hidden=false;
+    install.hidden=true;later.textContent="Anuluj pobieranie";
+    showUpdateStage({phase:"checking",received:0,total:info.size});
+    let pending=true,cancelling=false,polling=null;
+    const requestCancel=async()=>{
+      if(!pending||cancelling)return;
+      cancelling=true;
+      later.disabled=true;
+      updateNotice("Anulowanie pobierania…");
+      try{
+        const result=await bridge.cancel_update();
+        if(!result?.cancelled){cancelling=false;later.disabled=false;updateNotice("");}
+      }catch(_){cancelling=false;later.disabled=false;updateNotice("Nie udało się anulować. Spróbuj ponownie.");}
+    };
+    later.onclick=requestCancel;
+    dialog.oncancel=event=>{event.preventDefault();requestCancel();};
+    const poll=async()=>{
+      if(!pending)return;
+      try{
+        const data=await bridge.update_progress();
+        if(pending&&data?.phase!=="idle"){
+          showUpdateStage(data);
+        }
+      }catch(_){}
+      if(pending)polling=setTimeout(poll,200);
+    };
+    try{
+      const task=bridge.install_update(info.version);
+      polling=setTimeout(poll,120);
+      const result=await task;
+      pending=false;clearTimeout(polling);
+      later.onclick=null;dialog.oncancel=event=>event.preventDefault();
+      if(!result?.started){
+        await dismissUpdate(dialog,result?.reason||"Nie udało się przygotować aktualizacji.");
+        return;
+      }
+      if(cancelling){
+        await bridge.cancel_update();
+        await dismissUpdate(dialog,"Anulowano aktualizację.");
+        return;
+      }
+      later.disabled=true;
+      updateNotice("");
+      $("update-title").textContent="Aktualizacja gotowa";
+      showUpdateStage({phase:"ready",received:info.size,total:info.size});
+      await updateDelay(400);
+      // The modal keeps the editor inert, but check again for a prior
+      // in-flight UI operation before authorizing normal native closure.
+      if(updateBusy()){
+        await bridge.cancel_update();
+        await dismissUpdate(dialog,"Zakończ operacje i ponownie sprawdź aktualizację.");
+        return;
+      }
+      $("update-title").textContent="Instalowanie aktualizacji";
+      showUpdateStage({phase:"closing",received:info.size,total:info.size});
+      const closing=await bridge.finish_update(info.version);
+      if(!closing?.closing){
+        await bridge.cancel_update();
+        await dismissUpdate(dialog,closing?.reason||"Nie udało się zamknąć programu.");
+      }
+    }catch(err){
+      pending=false;clearTimeout(polling);
+      try{await bridge.cancel_update();}catch(_){}
+      await dismissUpdate(dialog,"Aktualizacja: "+(err.message||err));
+    }finally{
+      pending=false;clearTimeout(polling);
+    }
   }
   function waitForBridge(timeout=4000){
     return new Promise(resolve=>{
@@ -182,20 +316,19 @@
   async function initVersionBadge(){
     const badge=$("app-version");
     if(!badge)return;
-    let version="",pending=null;
+    let version="";
     try{
       const data=await request("/version");
       version=data.version||"";
-      pending=data.update&&data.update.available?data.update:null;
     }catch(_){}
     badge.textContent="v"+(version||"—");
     badge.title="Wersja "+version+". Kliknij, aby sprawdzić aktualizacje.";
-    let checking=false, staged=false;
+    let checking=false;
     const runCheck=async(manual)=>{
-      if(checking||staged||badge.disabled)return;
+      if(checking||badge.disabled)return;
       checking=true;
-      let installing=false;
-      badge.classList.add("is-checking");badge.textContent="sprawdzam…";
+      badge.classList.add("is-checking");
+      if(manual)badge.textContent="sprawdzam…";
       try{
         const bridge=await waitForBridge();
         if(!bridge?.check_update)throw Error("Mostek aplikacji nie jest gotowy. Spróbuj ponownie za chwilę.");
@@ -205,38 +338,31 @@
         if(info.available){
           badge.classList.add("is-stale");
           badge.title="Dostępna wersja "+info.version+". Kliknij, aby zainstalować.";
-          if(await showUpdatePrompt(info.current,info.version)){
-            if([...tabs.values()].some(tab=>getStatus(tab).dirty||getStatus(tab).busy)){
-              error("Zapisz wszystkie mapy i poczekaj na zakończenie operacji.");
-              return;
-            }
-            installing=true;
-            badge.textContent="pobieram…";
-            const result=await bridge.install_update(info.version);
-            if(!result?.started)throw Error(result?.reason||"Nie udało się przygotować aktualizacji.");
-            staged=true;
-            badge.textContent="zamknij GeoStudio";
-            badge.title=result.reason;
-            error(result.reason);
+          // Only the single startup check may prompt automatically. If it
+          // completes after the user starts working, keep just the badge.
+          if(manual||(!startupUsed&&!updateBusy())){
+            await showUpdatePrompt(bridge,info);
           }
         }else{
           badge.classList.remove("is-stale");
           badge.title=info.reason||("Wersja "+(info.current||version)+" jest aktualna.");
-          if(manual&&info.reason)error(info.reason);
+          if(manual)error(info.reason||("Masz aktualną wersję "+(info.current||version)+"."));
         }
       }catch(err){
-        if(manual||installing)error("Aktualizacja: "+(err.message||err));
+        if(manual)error("Aktualizacja: "+(err.message||err));
       }finally{
         checking=false;
         badge.classList.remove("is-checking");
-        if(!staged)badge.textContent="v"+(version||"—");
+        badge.textContent="v"+(version||"—");
       }
     };
     badge.addEventListener("click",()=>runCheck(true));
-    // Wait until boot has created the document tabs and checked access.
-    setTimeout(()=>runCheck(false),1500);
+    // Exactly one automatic release check per application start, after
+    // authentication and the initial editor have initialized. No interval.
+    await Promise.all([...tabs.values()].map(tab=>tab.loaded));
+    await runCheck(false);
   }
-    window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style)};
+  window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style)};
   $("add-tab").addEventListener("click",()=>newTab());
   window.addEventListener("beforeunload",event=>{
     if([...tabs.values()].some(tab=>getStatus(tab).dirty)){
@@ -331,13 +457,12 @@
       const result=await request("/api/documents");
       limit=result.limit||10;
       ready=true;
-      // Token jest już znany, więc /version odpowie.
-      initVersionBadge();
       await syncAccess();
       setInterval(syncAccess,3000);
       for(const id of result.documents)append(id);
       if(tabs.size)select([...tabs.keys()][0]);else await newTab();
       updateControls();
+      initVersionBadge();
     }catch(e){error(e.message);}
   }
   boot();
