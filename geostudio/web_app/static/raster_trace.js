@@ -315,10 +315,11 @@ function traceNeutralFill(shade,solid,light,area){
     (shade>=area*.20&&shade>=light*.55&&solid>=area*.035));
 }
 // A few red edge pixels or isolated annotation strokes are not enough to
-// mass-save a predominantly paper-like enclosure. Retain the outline for
-// explicit review. Thresholds measure area and coherent 3x3 fill, not size.
+// mass-save a predominantly paper-like enclosure. Sparse solid colour
+// patches (including callout ink) are not substantial interior fill.
+// Retain the outline for explicit review, irrespective of OCR confidence.
 function traceDominantPaper(paperPixels,fillSolid,area){
-  return paperPixels>=area*.60&&fillSolid<area*.02;
+  return paperPixels>=area*.60&&fillSolid<area*.08;
 }
 function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5) {
   const size = width * height;
@@ -1276,7 +1277,7 @@ function openRasterTracing(item, view) {
       " · do sprawdzenia / uzupełnienia: "+counts.review+" · odrzucone obrysy: "+counts.rejected+
       " · zaznaczone do zapisu: "+counts.selected+"."+
       (batchSelectionStats?.outside?" Poza obszarem działek pominięto: "+batchSelectionStats.outside+".":"")+
-      (paperReview?" Przewaga tła papieru — pomijane w masowym zapisie bez A1: "+paperReview+".":"");
+      (paperReview?" Przewaga tła papieru — wymagają potwierdzenia obrysu: "+paperReview+".":"");
     batchSave.textContent="Zapisz zaznaczone ("+counts.selected+")";
     batchSave.disabled=busy||batchPending||batchWaiting||!counts.selected;
     const withoutA1Count=savableBatchItems(true).length;
@@ -1285,21 +1286,28 @@ function openRasterTracing(item, view) {
     batchCancel.disabled=busy;
     batchParcels.disabled=busy||batchPending;
     for(const entry of batchItems)if(entry.controls){
-      entry.controls.check.disabled=busy||batchPending||entry.status==="rejected"||!entry.a1.trim();
+      const paperPending=globalThis.GeoStudioRasterTraceBatch.requiresPaperReview(entry);
+      entry.controls.check.disabled=busy||batchPending||entry.status==="rejected"||!entry.a1.trim()||paperPending;
+      if(entry.controls.paperButton){
+        entry.controls.paperButton.disabled=busy||batchPending||entry.status==="rejected";
+        entry.controls.paperButton.textContent=entry.paperConfirmed?"Cofnij potwierdzenie obrysu":"Potwierdź obrys";
+      }
       entry.controls.input.disabled=busy||batchPending;
       for(const choice of entry.controls.choices||[])choice.disabled=busy||batchPending||entry.status==="rejected";
       if(entry.controls.choiceBox)entry.controls.choiceBox.hidden=!!(entry.manual||entry.confirmed);
-      entry.controls.check.checked=entry.chosen&&entry.status!=="rejected";
+      entry.controls.check.checked=entry.chosen&&entry.status!=="rejected"&&!paperPending;
       entry.controls.row.className="trace-batch-row"+(entry.id===batchFocus?" focused":"")+
-        (entry.status==="rejected"?" rejected":entry.a1Status==="ok"||entry.manual||entry.confirmed?" ready":" review");
+        (entry.status==="rejected"?" rejected":paperPending?" review":entry.a1Status==="ok"||entry.manual||entry.confirmed?" ready":" review");
       entry.controls.state.textContent=entry.status==="rejected"?entry.reason:
         entry.a1Reason==="multiple_field_numbers"?(entry.confirmed?"A1 potwierdzony. ":"")+"W tym obrysie wykryto różne numery. Sprawdź brakującą granicę.":
         entry.a1Reason==="unread_field_number"?(entry.confirmed?"A1 potwierdzony. ":"")+"W tym obrysie jest także nieczytelny numer w kółku. Sprawdź, czy nie brakuje granicy.":
         !entry.a1.trim()?"Wpisz A1; wtedy możesz zaznaczyć pole.":entry.manual?"A1 poprawiony ręcznie.":
         entry.confirmed?"A1 potwierdzony.":
         entry.a1Status==="ok"?"A1 odczytany z rastra.":"Sprawdź A1 i zaznacz kratkę, aby przyjąć.";
-      if(entry.status!=="rejected"&&globalThis.GeoStudioRasterTraceBatch.requiresPaperReview(entry))
-        entry.controls.state.textContent="Podejrzane tło papieru: pomijane bez ręcznego potwierdzenia. "+entry.controls.state.textContent;
+      if(entry.status!=="rejected"&&paperPending)
+        entry.controls.state.textContent="Podejrzane tło papieru. Sprawdź obrys i potwierdź go osobno — sam numer A1 nie wystarczy.";
+      else if(entry.status!=="rejected"&&entry.paperConfirmed)
+        entry.controls.state.textContent="Obrys potwierdzony ręcznie. "+entry.controls.state.textContent;
     }
   }
   function locateBatch(entry,zoom=true){
@@ -1322,7 +1330,8 @@ function openRasterTracing(item, view) {
       const locate=document.createElement("button"),state=document.createElement("small");
       check.type="checkbox";check.setAttribute("aria-label","Zapisz pole "+entry.id);
       check.checked=entry.chosen;check.onchange=()=>{
-        entry.chosen=check.checked&&entry.status!=="rejected"&&!!entry.a1.trim();entry.choiceManual=true;
+        entry.chosen=check.checked&&entry.status!=="rejected"&&!!entry.a1.trim()&&
+          !globalThis.GeoStudioRasterTraceBatch.requiresPaperReview(entry);entry.choiceManual=true;
         if(entry.chosen)entry.confirmed=true;
         draw();
       };
@@ -1333,9 +1342,23 @@ function openRasterTracing(item, view) {
       input.placeholder="A1";
       input.oninput=()=>{
         entry.a1=input.value.trim();entry.manual=true;entry.choiceManual=true;
-        entry.chosen=!!entry.a1&&entry.status!=="rejected";draw();
+        entry.chosen=!!entry.a1&&entry.status!=="rejected"&&
+          !globalThis.GeoStudioRasterTraceBatch.requiresPaperReview(entry);draw();
       };
       row.append(check,locate,input,state);
+      let paperButton=null;
+      if(entry.paperReview){
+        const paperBox=document.createElement("div");paperBox.className="trace-batch-alternatives";
+        paperButton=document.createElement("button");paperButton.type="button";paperButton.className="button ghost";
+        paperButton.setAttribute("aria-label","Potwierdź lub cofnij potwierdzenie obrysu pola "+entry.id);
+        paperButton.onclick=()=>{
+          if(disposed||busy||batchPending||batchWaiting||!batchActive||!batchItems.includes(entry)||entry.status==="rejected")return;
+          entry.paperConfirmed=!entry.paperConfirmed;
+          entry.chosen=entry.paperConfirmed&&!!entry.a1.trim()&&(entry.a1Status==="ok"||entry.manual||entry.confirmed);
+          entry.choiceManual=true;draw();
+        };
+        paperBox.append(paperButton);row.append(paperBox);
+      }
       const choices=[];let choiceBox=null;
       if(entry.a1Status!=="ok"&&entry.alternatives?.length){
         choiceBox=document.createElement("div");choiceBox.className="trace-batch-alternatives";
@@ -1351,7 +1374,7 @@ function openRasterTracing(item, view) {
         }
         row.append(choiceBox);
       }
-      entry.controls={row,check,input,state,choices,choiceBox};batchList.append(row);
+      entry.controls={row,check,input,state,choices,choiceBox,paperButton};batchList.append(row);
     }
     updateBatchSummary();
   }
@@ -1389,7 +1412,10 @@ function openRasterTracing(item, view) {
         if(!report)throw Error("Nie otrzymano wyniku dla wszystkich propozycji. Uruchom analizę ponownie.");
         const points=report.points?.length?report.points:entry.points;
         return {...entry,...report,a1:entry.a1,points,
-          chosen:entry.chosen&&report.status!=="rejected"&&!!entry.a1.trim(),
+          // A new fit can change the outline. Never carry geometry approval
+          // through a refit or a reanalysis; preserve the A1 draft separately.
+          paperConfirmed:false,
+          chosen:entry.chosen&&report.status!=="rejected"&&!!entry.a1.trim()&&!entry.paperReview,
           pixelPoints:points.map(([north,east])=>{const p=pixelAt(east,-north);return [p.x,p.y];})};
       });
       batchSelectionStats=selection;batchMessage=entries.length?"":
