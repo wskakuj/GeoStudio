@@ -255,7 +255,10 @@ def check_updates_on_start(interactive: bool = True) -> None:
     if not updater.is_frozen():
         return
     try:
-        info = updater.check_for_update()
+        from . import secure_update
+        if not secure_update.available_on_platform():
+            return
+        info = secure_update.check()
     except Exception:
         return
     if not info or not info.get("assetUrl"):
@@ -297,7 +300,7 @@ def main(argv=None):
     if args.map is not None:
         workspace.load_map(args.map.read_bytes(), args.map.name)
 
-    # The existing public updater must not install an unprotected release.
+    # Only the signed update path in DocumentNativeBridge may install releases.
     app = create_app(workspace, multi_document=True, access_gate=gate)
     stop_auth = threading.Event()
     auth_worker = threading.Thread(target=gate.run, args=(stop_auth,),
@@ -374,7 +377,8 @@ def main(argv=None):
         if not server.started:
             raise RuntimeError("Lokalny serwer nie wystartował.")
         from .documents import DocumentNativeBridge
-        native_picker = DocumentNativeBridge(app.state.documents, access_gate=gate)
+        native_picker = DocumentNativeBridge(app.state.documents, access_gate=gate,
+                                             auto_check=not args.no_update_check)
         webview.create_window(
             "GeoStudio 2.0",
             address, width=1480, height=940, min_size=(960, 640),

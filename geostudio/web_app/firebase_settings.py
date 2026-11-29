@@ -11,3 +11,6 @@ OFFLINE_URL = ""
 OFFLINE_PUBLIC_KEY = ""
 
 ADMIN_URL = ""
+
+# Separate release verification key, never the offline licence signing key.
+UPDATE_PUBLIC_KEY = ""

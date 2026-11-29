@@ -518,22 +518,12 @@ class NativeMapPicker:
         return self._save_map(burn_cutouts=None)
 
     def check_update(self) -> dict:
-        """Ręczne sprawdzenie aktualizacji z panelu programu."""
         from . import updater
-        info = updater.check_for_update()
-        if not info:
-            return {"available": False, "current": updater.current_version()}
-        return {"available": True, **info}
+        return {"available": False, "current": updater.current_version(),
+                "reason": "Aktualizacja dostępna tylko w chronionym edytorze wielozakładkowym."}
 
-    def install_update(self) -> dict:
-        """Pobiera i uruchamia instalator nowej wersji (zamyka program)."""
-        from . import updater
-        info = updater.check_for_update()
-        if not info or not info.get("assetUrl"):
-            return {"started": False, "reason": "Brak nowszej wersji."}
-        updater.start_update(info["assetUrl"], info["version"])
-        threading.Timer(0.6, lambda: os._exit(0)).start()
-        return {"started": True}
+    def install_update(self, *_args) -> dict:
+        return {"started": False, "reason": "Użyj aktualizatora chronionego edytora."}
 
     def save_over_source(self) -> dict:
         """Write the working copy back into the MAP the user opened.

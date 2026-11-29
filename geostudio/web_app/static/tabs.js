@@ -151,7 +151,7 @@
           </div>
           <h2 id="update-title">Dostępna nowa wersja</h2>
           <p class="update-version">${version}</p>
-          <p class="update-current">Zainstalować teraz? Masz ${current}.</p>
+          <p class="update-current">Pobierz zweryfikowaną aktualizację. Masz ${current}. Instalacja rozpocznie się po zamknięciu wszystkich okien GeoStudio.</p>
           <div class="update-actions">
             <button type="button" class="update-later">Nie teraz</button>
             <button type="button" class="update-install">Zainstaluj teraz</button>
@@ -190,51 +190,51 @@
     }catch(_){}
     badge.textContent="v"+(version||"—");
     badge.title="Wersja "+version+". Kliknij, aby sprawdzić aktualizacje.";
-    if(pending&&pending.version){
-      // Sprawdzenie przy starcie znalazło nowszą wersję: żółty znaczek i karta.
-      badge.classList.add("is-stale");
-      badge.title="Dostępna wersja "+pending.version+". Kliknij, aby zainstalować.";
-      setTimeout(async()=>{
-        if(await showUpdatePrompt(version,pending.version)){
-          badge.textContent="aktualizuję…";
-          try{
-            const bridge=await waitForBridge();
-            await bridge?.install_update?.();
-          }catch(_){}
-        }
-      },900);
-    }
-    badge.addEventListener("click",async()=>{
-      // pywebview wstrzykuje mostek asynchronicznie — daj mu chwilę.
-      const bridge=await waitForBridge();
-      if(!bridge?.check_update){
-        error("Mostek aplikacji nie jest gotowy. Spróbuj ponownie za chwilę.");
-        return;
-      }
+    let checking=false, staged=false;
+    const runCheck=async(manual)=>{
+      if(checking||staged||badge.disabled)return;
+      checking=true;
       badge.classList.add("is-checking");badge.textContent="sprawdzam…";
       try{
-        const info=await bridge.check_update();
+        const bridge=await waitForBridge();
+        if(!bridge?.check_update)throw Error("Mostek aplikacji nie jest gotowy. Spróbuj ponownie za chwilę.");
+        const info=await bridge.check_update(!manual);
         badge.classList.remove("is-checking");
         badge.textContent="v"+(info.current||version);
         if(info.available){
           badge.classList.add("is-stale");
           badge.title="Dostępna wersja "+info.version+". Kliknij, aby zainstalować.";
           if(await showUpdatePrompt(info.current,info.version)){
-            badge.textContent="aktualizuję…";
-            await bridge.install_update();
+            if([...tabs.values()].some(tab=>getStatus(tab).dirty||getStatus(tab).busy)){
+              error("Zapisz wszystkie mapy i poczekaj na zakończenie operacji.");
+              return;
+            }
+            badge.textContent="pobieram…";
+            const result=await bridge.install_update(info.version);
+            if(!result?.started)throw Error(result?.reason||"Nie udało się przygotować aktualizacji.");
+            staged=true;
+            badge.textContent="zamknij GeoStudio";
+            badge.title=result.reason;
+            error(result.reason);
           }
         }else{
           badge.classList.remove("is-stale");
-          badge.title="Wersja "+info.current+" jest aktualna.";
+          badge.title=info.reason||("Wersja "+(info.current||version)+" jest aktualna.");
+          if(manual&&info.reason)error(info.reason);
         }
       }catch(err){
+        if(manual)error("Aktualizacja: "+(err.message||err));
+      }finally{
+        checking=false;
         badge.classList.remove("is-checking");
-        badge.textContent="v"+(version||"—");
-        error("Nie udało się sprawdzić aktualizacji: "+(err.message||err));
+        if(!staged)badge.textContent="v"+(version||"—");
       }
-    });
+    };
+    badge.addEventListener("click",()=>runCheck(true));
+    // Wait until boot has created the document tabs and checked access.
+    setTimeout(()=>runCheck(false),1500);
   }
-  window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style)};
+    window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style)};
   $("add-tab").addEventListener("click",()=>newTab());
   window.addEventListener("beforeunload",event=>{
     if([...tabs.values()].some(tab=>getStatus(tab).dirty)){
