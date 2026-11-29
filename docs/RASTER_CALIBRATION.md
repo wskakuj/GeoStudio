@@ -112,3 +112,20 @@ geodezyjnej. Nadal wymagane jest zatwierdzenie. Niewyraźny brzeg, wiele
 uciętych krawędzi, duży brak powierzchni albo niejednoznaczna propozycja
 powodują odmowę. Rastery bez tego rodzaju marginesów zachowują poprzednią
 ścieżkę dopasowania.
+
+
+### Dopasowanie granic wewnętrznych i fragmentów (2.0.120)
+
+Po niepowodzeniu dotychczasowych metod, przy zachowaniu limitu czasu i kontroli
+geometrii MAP, dodatkowy wariant szuka orientacji i skali na podstawie układu
+oraz kierunków granic wewnętrznych. Może wykryć zwarty, gęsty fragment pośród
+rzadszych działek w większej mapie. Nie jest to dowolne wyszukiwanie małego
+wycinka: wymagane są co najmniej 40% próbek granic i rozkład na większości
+szerokości oraz wysokości obrazu, zgodność kierunków, brak bliskiej alternatywy
+o istotnie innym położeniu oraz dodatkowa kontrola na skali do 2000 pikseli.
+Przy niejednoznacznym pełnym dopasowaniu nadal odmawiamy. Propozycja pokazuje
+udział widocznych próbek, zgodność na skali 1000 i dokładniejszą kontrolę
+(odległość maksymalnie 3 piksele na skali 2000). Wynik z widocznością poniżej
+85% albo dokładniejszą zgodnością poniżej 93% jest oznaczony jako wstępny.
+Są to wskaźniki dopasowania linii, nie pomiar błędu geodezyjnego. Zawsze
+wymagane jest jawne zatwierdzenie podglądu; nie zmieniamy obrazu ani danych MAP.

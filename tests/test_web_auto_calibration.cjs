@@ -83,6 +83,26 @@ async function run(){
     f.resolve();await pending;
     assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
   }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    Object.assign(f.result,{detailMatch:true,approximate:true,visibleFraction:.483,fineAgreement:.978});
+    f.resolve();await pending;
+    assert.ok(f.gcpView.autoPreview);
+    assert.match(f.status(),/Kalibracja fragmentu obrębu/);
+    assert.match(f.status(),/Kontrola dokładniejsza: 97.8%/);
+    assert.match(f.status(),/48.3% próbek granic/);
+    assert.match(f.status(),/Wynik wstępny/);
+    assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.saves(),0);
+    f.controls.acceptAutoCalibration();
+    assert.equal(f.saves(),1);
+  }
+  for(const invalid of [{fineAgreement:NaN},{visibleFraction:.30},{approximate:false},{clippedSide:"left"}]){
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    Object.assign(f.result,{detailMatch:true,approximate:true,visibleFraction:.483,fineAgreement:.978},invalid);
+    f.resolve();await pending;
+    assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
+    assert.equal(f.raster.affine,f.oldAffine);
+  }
   for(const stale of ["revision","raster","close","cancel"]){
     const f=setup(),pending=f.controls.startAutoCalibration();
     if(stale==="revision")f.state.edit.revision++;
