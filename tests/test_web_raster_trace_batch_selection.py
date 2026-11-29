@@ -14,6 +14,7 @@ import pytest
     "native_geometry_and_calibrated_world_coordinates_drive_intersection",
     "boundary_contacts_are_kept_but_disjoint_geometry_is_filtered",
     "reliably_located_unread_or_conflicting_callouts_keep_white_fields_for_review",
+    "paper_dominance_requires_review_before_bulk_without_a1",
     "unassigned_unread_callouts_do_not_invent_white_field_proposals",
 ])
 def test_batch_footprint_intersection(scenario):
