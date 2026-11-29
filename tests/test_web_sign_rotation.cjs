@@ -57,7 +57,7 @@ function environment(){
     edit:{documentToken:'doc-one',revision:1,sheetItems:[{...base,angle:0}],sheetGroups:{one:['native-one']}}};
   const window={addEventListener(type,fn,capture=false){const a=listeners.get(type)||[];a.push({fn,capture:!!capture});listeners.set(type,a);}};
   const document={querySelector:()=>blocked?{}:null,querySelectorAll:()=>[],activeElement:null,addEventListener(){}};
-  const gcpView={open:false},raster={image:{},gcps:[],affine:null};
+  const gcpView={open:false,fitSerial:0},raster={image:{},gcps:[],affine:null};
   const context={window,document,canvas,state,$,gcpView,raster,GeoStudioSheet:Sheet,console,
     updateGcpUi(){},closeDrawingAttributes(){},floatingWindows:{calibration:{show(){}}},
     worldToScreen:identity,screenToWorld:identity,eventCoords:ev=>({x:ev.clientX,y:ev.clientY}),
@@ -81,7 +81,9 @@ function environment(){
   const update=js.slice(js.indexOf('  function updateEditState(status) {'),js.indexOf('  function scheduleRecovery() {'));
   const refresh=js.slice(js.indexOf('  async function refreshEditedDocument('),js.indexOf('  async function saveAttributeChanges('));
   const calibration=js.slice(js.indexOf('  function openVisualCalibration(){'),js.indexOf('  function closeVisualCalibration(){'));
-  vm.runInNewContext(update+refresh+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
+  const autoCleanup=js.slice(js.indexOf('  function clearAutoCalibration(){'),js.indexOf('  async function startAutoCalibration(){'));
+  assert.ok(autoCleanup.includes('gcpView.autoRun?.controller.abort()'));
+  vm.runInNewContext(update+refresh+autoCleanup+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
     select:id=>{selectedSheet=id;},draft:()=>sheetAngleDraft,rotating:()=>sheetRotate};`,context);
   context.test.select('one');
   function dispatch(type,extra={}){
