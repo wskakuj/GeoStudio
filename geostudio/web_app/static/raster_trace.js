@@ -306,6 +306,14 @@ function tracePaperTone(pixels,width,height){
   }
   return best<0?[255,255,255]:[0,1,2].map(k=>sums[best*3+k]/counts[best]);
 }
+// A field with dark print and blue callouts can have much less than 65%
+// visible grey interior. Count the remaining light pixels, but require a
+// substantial fraction of the full region and coherent 3x3 fill patches.
+// Neither route suggests a field without the local boundary contrast test.
+function traceNeutralFill(shade,solid,light,area){
+  return solid>=8&&(shade>area*.65||
+    (shade>=area*.20&&shade>=light*.55&&solid>=area*.035));
+}
 function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5) {
   const size = width * height;
   const paper=tracePaperTone(pixels,width,height);
@@ -321,10 +329,11 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
     red[i] = r-g > 22 && r-b > 18 && g-b < (r-g)*0.65;
     colored[i] = Math.max(r,g,b)-Math.min(r,g,b) > 17 && Math.min(r,g,b)>90;
     // Weak tint is measured relative to paper, not absolute RGB saturation.
-    // Bits record pastel, neutral shading and (below) solid 3x3 shading.
+    // Bits record pastel, neutral shading, solid 3x3 shading and light interior.
     const chroma=Math.max(r-paper[0],g-paper[1],b-paper[2])-Math.min(r-paper[0],g-paper[1],b-paper[2]);
     faint[i]=chroma>7&&chroma<=30&&Math.min(r,g,b)>140&&Math.max(r,g,b)<246?1:0;
     if(chroma<=18&&Math.min(r,g,b)>140&&Math.max(r,g,b)<paperLight-30)faint[i]|=2;
+    if(Math.min(r,g,b)>140)faint[i]|=8;
     // White interiors and black boundaries both belong to existing 5310.
     // Previously white mask pixels increased a region's "suggested" score,
     // which offered precisely the polygons that should have been excluded.
@@ -379,7 +388,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
   for(let start=0;start<size;start++){
     if(labels[start] || wall[start] || occupied[start])continue;
     const id=regions.length;
-    let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,ink=0;
+    let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,light=0,ink=0;
     let sumR=0,sumG=0,sumB=0,minX=width,minY=height,maxX=0,maxY=0;
     labels[start]=id;queue[0]=start;
     for(let head=0;head<tail;head++){
@@ -389,7 +398,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
       minY=Math.min(minY,y);maxY=Math.max(maxY,y);
       sumR+=pixels[4*i];sumG+=pixels[4*i+1];sumB+=pixels[4*i+2];
       tint+=colored[i];
-      pastel+=faint[i]&1;shade+=(faint[i]&2)?1:0;solid+=(faint[i]&4)?1:0;
+      pastel+=faint[i]&1;shade+=(faint[i]&2)?1:0;solid+=(faint[i]&4)?1:0;light+=(faint[i]&8)?1:0;
       for(const n of [x?i-1:-1,x+1<width?i+1:-1,i-width,i+width]){
         if(n<0||n>=size)continue;
         ink+=red[n];
@@ -397,7 +406,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
       }
     }
     regions.push({area:tail,ink,minX,minY,maxX,maxY,color:[sumR/tail,sumG/tail,sumB/tail],edge,speck:!edge && tail<36,
-      shaded:shade>tail*.65&&solid>=8,valid:!edge && tail>=36,suggested:tint>tail*.22||pastel>tail*.45||ink>=5});
+      shaded:traceNeutralFill(shade,solid,light,tail),valid:!edge && tail>=36,suggested:tint>tail*.22||pastel>tail*.45||ink>=5});
   }
   function extendLabels(freezeCoarse=false){
     let tail=0;
@@ -423,7 +432,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
     for(let start=0;start<size;start++){
       const coarse=labels[start];
       if(!coarse||!regions[coarse].edge||visited[start]||thinWall[start]||occupied[start])continue;
-      let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,ink=0;
+      let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,light=0,ink=0;
       let sumR=0,sumG=0,sumB=0,minX=width,minY=height,maxX=0,maxY=0;
       visited[start]=1;queue[0]=start;
       for(let head=0;head<tail;head++){
@@ -432,7 +441,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
         minX=Math.min(minX,x);maxX=Math.max(maxX,x);
         minY=Math.min(minY,y);maxY=Math.max(maxY,y);
         sumR+=pixels[4*i];sumG+=pixels[4*i+1];sumB+=pixels[4*i+2];
-        tint+=colored[i];pastel+=faint[i]&1;shade+=(faint[i]&2)?1:0;solid+=(faint[i]&4)?1:0;
+        tint+=colored[i];pastel+=faint[i]&1;shade+=(faint[i]&2)?1:0;solid+=(faint[i]&4)?1:0;light+=(faint[i]&8)?1:0;
         for(const n of [x?i-1:-1,x+1<width?i+1:-1,i-width,i+width]){
           if(n<0||n>=size)continue;
           ink+=red[n];
@@ -444,7 +453,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
       // Keep unmarked fine regions in the partition too: otherwise their ink
       // and printed counters would become false background holes in a field.
       regions.push({area:tail,ink,minX,minY,maxX,maxY,color:[sumR/tail,sumG/tail,sumB/tail],edge:false,
-        recovered:true,speck:tail<36,valid:tail>=36,shaded:shade>tail*.65&&solid>=8,suggested:tint>tail*.22||pastel>tail*.45});
+        recovered:true,speck:tail<36,valid:tail>=36,shaded:traceNeutralFill(shade,solid,light,tail),suggested:tint>tail*.22||pastel>tail*.45});
       for(let i=0;i<tail;i++)labels[queue[i]]=id;
     }
     for(let i=0;i<size;i++)if(regions[labels[i]]?.edge&&thinWall[i])labels[i]=0;
