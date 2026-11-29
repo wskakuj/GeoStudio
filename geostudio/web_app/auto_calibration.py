@@ -179,6 +179,19 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
         return {"points":points,"overlay":overlay,"agreement":agreement,
                 "outlineAgreement":outline,"parcels":len(rings),"repaired":repaired}
 
+    def detail_result():
+        # Keep the existing shared deadline and geometry validation. This
+        # independent fallback can recover a dense fragment of a larger MAP
+        # without requiring its full outline. Never bypass known ambiguity.
+        from .auto_calibration_detail import fit_detail
+        check_time()
+        detail = fit_detail(image,raw,bp,evidence,distance,fit,check_time)
+        if detail is None:
+            raise ValueError(fail)
+        M,t,metrics = detail
+        return {**format_result(M,t,metrics["agreement"],metrics["outlineAgreement"]),
+                **metrics}
+
     _,dmap=evidence(1000,line_filter=True)
     if not refined:
         clipped = _fit_clipped(clip_hulls,footprint,bp,internal,dmap,evidence,distance,fit,check_time)
@@ -189,7 +202,7 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
             clipped = _fit_paper_edge(image,footprint,bp,internal,evidence,distance,fit,check_time)
             paper_edge = clipped is not None
         if clipped is None:
-            raise ValueError(fail)
+            return detail_result()
         M,t,agreement,outline,visible_fraction,visible_outline,side = clipped
         result = format_result(M,t,agreement,outline)
         return {**result,"clippedSide":side,"visibleFraction":visible_fraction,
@@ -204,7 +217,9 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
         scored.append((a,fit_v,forward,backward))
     scored.sort(key=lambda r:r[0])
     loss,best,forward,backward=scored[0]
-    if loss>.28 or any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,_,_ in scored[1:]):
+    if loss>.28:
+        return detail_result()
+    if any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,_,_ in scored[1:]):
         raise ValueError("Dopasowanie rastra jest niepewne lub niejednoznaczne. Użyj kalibracji ręcznej.")
     M=best[:4].reshape(2,2);t=best[4:]
     for limit,delta in [(2000,4),(4200,2)]:
@@ -224,12 +239,12 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
     xy=((allp-origin)/extent)@M.T+t
     h,w=image.shape
     if np.any(xy.min(0)<-2) or np.any(xy.max(0)>[w+1,h+1]):
-        raise ValueError(fail)
+        return detail_result()
     s3,dist=evidence(1000,line_filter=True)
     d=distance(dist,(internal@M.T+t)*s3)
     agreement=float(np.mean(d<=4))
     if agreement<.75:
-        raise ValueError(fail)
+        return detail_result()
     return format_result(M,t,agreement,min(forward,backward))
 
 

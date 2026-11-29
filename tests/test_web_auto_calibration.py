@@ -108,6 +108,62 @@ def test_dark_skewed_paper_edge_keeps_original_raster_coordinates(rotate):
             assert d*u+e*v+f == pytest.approx(east,abs=1e-5)
 
 
+def synthetic_detail_sheet():
+    """Dense asymmetric cadastral core surrounded by sparse large parcels."""
+    rng = np.random.default_rng(42)
+    widths = rng.uniform(.5,1.5,124)
+    xs = np.r_[0,np.cumsum(widths)]
+    xs *= 400/xs[-1]
+    ys = np.array([0,47,105,188,255,320.])
+    grid = np.stack(np.meshgrid(xs,ys),axis=-1)
+    for j in range(len(ys)):
+        grid[j,:,0] += 10*np.sin(xs/75+j*.49)+j*4
+        grid[j,:,1] += 11*np.sin(xs/85+j*.82)+j*2
+    local = []
+    for j in range(len(ys)-1):
+        for i in range(len(xs)-1):
+            local.append([grid[j,i],grid[j,i+1],grid[j+1,i+1],grid[j+1,i],grid[j,i]])
+    tl,tr,bl,br = grid[0,0],grid[0,-1],grid[-1,0],grid[-1,-1]
+    local.extend([
+        [*grid[0],np.array([650,-240]),np.array([-180,-220]),tl],
+        [*grid[-1],np.array([610,490]),np.array([-160,540]),bl],
+        [*grid[:,0],np.array([-160,540]),np.array([-180,-220]),tl],
+        [*grid[:,-1],np.array([610,490]),np.array([650,-240]),tr],
+    ])
+    rings = [[(5840000-float(y),7520000+float(x)) for x,y in ring] for ring in local]
+    expected = [np.asarray(r)*5+np.array([100,100]) for r in local]
+    image = np.full((1900,2300),247,np.uint8)
+    for q in expected:
+        cv.polylines(image,[np.rint(q).astype(np.int32)],True,30,3,cv.LINE_AA)
+    return image,rings,np.vstack(expected)+.5
+
+
+def test_dense_fragment_recovers_original_pixel_coordinates():
+    image,rings,expected = synthetic_detail_sheet()
+    result = estimate_calibration(image,rings,tuple(image.shape[::-1]))
+    assert result["detailMatch"] is True
+    assert result["approximate"] is True
+    assert .40 <= result["visibleFraction"] < .85
+    assert result["agreement"] >= .95
+    assert result["fineAgreement"] >= .93
+    assert "rmse" not in result
+    assert np.linalg.norm(np.vstack(result["overlay"])-expected,axis=1).max() < 9
+    a,b,c,d,e,f = fit_gcp_payload(result["points"])["coefficients"]
+    for ring,pixels in zip(rings,result["overlay"]):
+        for (north,east),(u,v) in zip(ring,pixels):
+            assert a*u+b*v+c == pytest.approx(north,abs=1e-5)
+            assert d*u+e*v+f == pytest.approx(east,abs=1e-5)
+
+
+def test_detail_rejects_unrelated_or_blank_image():
+    image,rings,_ = synthetic_detail_sheet()
+    other,_,_,_ = synthetic_sheet()
+    other = cv.resize(other,(2300,1900),interpolation=cv.INTER_LINEAR)
+    for raster in (other,np.full_like(image,255)):
+        with pytest.raises(ValueError):
+            estimate_calibration(raster,rings,tuple(raster.shape[::-1]))
+
+
 def test_dark_frame_without_map_lines_abstains():
     image,rings,_,_ = synthetic_sheet()
     image = np.full((1864,1920),247,np.uint8)

@@ -3692,6 +3692,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function autoCalibrationSummary(result){
     const percent=value=>(Math.round(value*1000)/10)+"%";
+    if(result.detailMatch){
+      const mode=result.visibleFraction<.85?"Kalibracja fragmentu obrębu. ":"Dopasowanie granic wewnętrznych. ";
+      return mode+"Zgodność widocznych próbek linii: "+percent(result.agreement)+
+        ". Kontrola dokładniejsza: "+percent(result.fineAgreement)+
+        ". W obrębie obrazu: "+percent(result.visibleFraction)+" próbek granic."+
+        (result.approximate?" Wynik wstępny — sprawdź odległe fragmenty i w razie potrzeby skoryguj ręcznie.":"");
+    }
     if(!result.clippedSide)return "Zgodność próbek linii: "+percent(result.agreement)+".";
     const sides={left:"lewej",right:"prawej",top:"góry",bottom:"dołu"};
     return "Zgodność widocznych próbek linii: "+percent(result.agreement)+
@@ -3710,7 +3717,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       digest:raster.digest,documentToken:state.edit.documentToken,revision:state.edit.revision,
       epsg:state.mapEPSG,affine:raster.affine,gcps:raster.gcps,controller:new AbortController()};
     gcpView.autoRun=context;gcpView.waiting=false;gcpView.pending=null;
-    updateGcpUi("Szukam obrysu i dopasowuję granice działek 5216…");
+    updateGcpUi("Szukam obrysu i układu granic działek 5216…");
     try{
       const result=await api("/api/underlay/raster/auto-calibrate",{method:"POST",
         signal:context.controller.signal,headers:{"X-Map-Token":context.documentToken,
@@ -3724,6 +3731,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
          result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
          !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay)||
          !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
+         (result.detailMatch!==undefined&&typeof result.detailMatch!=="boolean")||
+         (result.detailMatch&&(result.clippedSide||result.paperEdge||
+           typeof result.approximate!=="boolean"||
+           ![result.visibleFraction,result.fineAgreement].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||
+           result.visibleFraction<.40||(!result.approximate&&(result.visibleFraction<.85||result.fineAgreement<.93))))||
          (result.paperEdge!==undefined&&typeof result.paperEdge!=="boolean")||
          (result.paperEdge&&!result.clippedSide)||
          (result.clippedSide&&(!["left","right","top","bottom"].includes(result.clippedSide)||
