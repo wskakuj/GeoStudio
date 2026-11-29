@@ -107,8 +107,9 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 @media(max-width:850px){#auth-account-label{max-width:90px}}
 
 /* Read-only map comparison in the common tab host. */
-#compare-maps{flex:none;padding:5px 9px;border:1px solid var(--edge);border-radius:7px;background:var(--card);color:var(--accent);font-size:12px}
-#compare-maps:disabled{opacity:.45;cursor:default}
+#compare-maps,#recover-maps{flex:none;padding:5px 9px;border:1px solid var(--edge);border-radius:7px;background:var(--card);color:var(--accent);font-size:12px;white-space:nowrap}
+#compare-maps:hover:not(:disabled),#recover-maps:hover:not(:disabled){background:var(--active)}
+#compare-maps:disabled,#recover-maps:disabled{opacity:.45;cursor:default}
 .compare-card{width:min(1020px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;border:1px solid var(--edge);border-radius:14px;background:var(--card);color:var(--ink);padding:22px;font:13px/1.5 "Segoe UI",system-ui,sans-serif}
 .compare-card::backdrop{background:#0b1220a6}
 .compare-card h2{margin:0;font-size:23px}
@@ -141,7 +142,6 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 @media(max-width:780px){.compare-content{grid-template-columns:1fr}.compare-options{grid-template-columns:1fr 1fr}.compare-summary{grid-template-columns:1fr 1fr}.compare-detail{max-width:380px}}
 
 /* Recovery picker shares the update dialog's native theme. */
-#recover-maps{flex-shrink:0;white-space:nowrap;}
 .recovery-list{display:block;width:100%;margin:8px 0 12px;padding:8px;border:1px solid var(--border,#57677c);border-radius:8px;background:var(--panel,#172437);color:var(--text,#e6eefb);font:inherit;}
 [data-theme="light"] .recovery-list{background:#fff;color:#152336;}
 .recovery-list option{padding:7px;}
