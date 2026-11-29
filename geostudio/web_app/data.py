@@ -1404,6 +1404,19 @@ class PreviewWorkspace:
         with self._lock:
             return self._editing_status()
 
+    def comparison_snapshot(self, code: str):
+        from .map_compare import snapshot
+        with self._lock:
+            if self._doc is None:
+                raise ValueError("Najpierw otwórz obie mapy.")
+            return snapshot(self._doc.objects, name=self._meta.get("name", self._doc.filename),
+                            epsg=self.map_epsg, token=self._document_token,
+                            revision=self._revision, code=code)
+
+    def comparison_identity(self):
+        with self._lock:
+            return self._document_token, self._revision, self.map_epsg
+
     def topology_audit(self, document_token: str, revision: int,
                        limit: int = 600, *, code: str | None = None,
                        kind: str = "all", attributes: bool = False,

@@ -12,6 +12,7 @@ from urllib.parse import unquote, quote
 from io import BytesIO
 from zipfile import ZipFile,ZIP_STORED
 import secrets
+from threading import Lock
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
@@ -43,6 +44,7 @@ UPLOAD_CHUNK = 1024 * 1024
 def create_app(workspace: PreviewWorkspace | None = None, *,
                multi_document: bool = False, access_gate=None) -> FastAPI:
     raster_a1_cache = RasterA1Cache()
+    comparison_lock = Lock()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -193,6 +195,43 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         if registry is None:
             raise HTTPException(404, "Zakładki niedostępne.")
         return {"documents": registry.ids(), "limit": MAX_DOCUMENTS}
+
+    @app.get("/api/documents/compare")
+    def compare_documents(reference: str, candidate: str, code: str = "5310"):
+        """Read-only comparison of two local, independent workspace snapshots."""
+        from .map_compare import compare
+        from shapely.errors import GEOSException
+        if registry is None:
+            raise HTTPException(404, "Zakładki niedostępne.")
+        if reference == candidate:
+            raise HTTPException(400, "Wybierz dwie różne mapy.")
+        if not comparison_lock.acquire(blocking=False):
+            raise HTTPException(409, "Trwa inne porównanie map.")
+        try:
+            if not registry.begin_operation():
+                raise HTTPException(409, "Trwa aktualizacja GeoStudio.")
+            try:
+                first = registry.get(reference).workspace
+                second = registry.get(candidate).workspace
+                ref = first.comparison_snapshot(code)
+                cand = second.comparison_snapshot(code)
+                report = compare(ref, cand, code=code)
+                if (registry.get(reference).workspace is not first or
+                        registry.get(candidate).workspace is not second or
+                        first.comparison_identity() != ref.identity or
+                        second.comparison_identity() != cand.identity):
+                    raise HTTPException(409, "Mapa zmieniła się podczas porównania. Ponów analizę.")
+                return report
+            except KeyError as exc:
+                raise HTTPException(404, "Zakładka mapy została zamknięta.") from exc
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except GEOSException as exc:
+                raise HTTPException(400, "Nie udało się bezpiecznie porównać geometrii.") from exc
+            finally:
+                registry.end_operation()
+        finally:
+            comparison_lock.release()
 
     @app.post("/api/documents", status_code=201)
     async def create_document():

@@ -5,7 +5,7 @@
   const token=document.querySelector('meta[name="api-token"]').content;
   const tabs=new Map();
   let active=null, limit=10, creating=false, errorTimer=null, ready=false, accessActive=true;
-  let startupUsed=false;
+  let startupUsed=false,compareBusy=false;
   const markStartupUsed=()=>{startupUsed=true;};
   for(const name of ["pointerdown","keydown","wheel"])window.addEventListener(name,markStartupUsed,{once:true,capture:true});
   async function request(path,options={}) {
@@ -34,6 +34,8 @@
   function updateControls(){
     $("add-tab").disabled=!ready||!accessActive||creating||tabs.size>=limit;
     $("tab-count").textContent=tabs.size+" / "+limit;
+    $("compare-maps").disabled=!ready||!accessActive||compareBusy||
+      [...tabs.values()].filter(tab=>tab.status.loaded).length<2;
   }
   function select(id){
     if(!tabs.has(id))return;
@@ -64,6 +66,7 @@
     tab.node.classList.toggle("empty",!tab.status.loaded);
     tab.close.setAttribute("aria-label","Zamknij "+name);
     if(active===id)syncTheme(tab);
+    updateControls();
   }
   function append(id){
     const node=document.createElement("div");node.className="tab empty";
@@ -147,16 +150,146 @@
     }catch(e){error(e.message);tab.close.disabled=false;}
   }
 
+  // Geometry comparison uses current local snapshots; never imports or edits.
+  const compareDialog=$("compare-dialog");
+  const cmpNum=(n,d=2)=>n==null?"—":Number(n).toLocaleString("pl-PL",{maximumFractionDigits:d});
+  const cmpPct=n=>n==null?"—":cmpNum(100*n,1)+"%";
+  const cmpStatus={matched:"Dopasowany",review:"Do sprawdzenia",missing:"Brak pokrycia"};
+  function clearComparison(){
+    $("compare-results").hidden=true;
+    $("compare-status").textContent="";
+    $("compare-rows").replaceChildren();
+    $("compare-preview").replaceChildren();
+  }
+  function showComparePreview(row){
+    const svg=$("compare-preview");
+    svg.replaceChildren();
+    const parts=row.preview;
+    if(parts){
+      const all=[...parts.reference,...parts.candidates.flat()].flat();
+      if(all.length){
+        const xs=all.map(p=>p[0]),ys=all.map(p=>p[1]);
+        const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
+        const scale=Math.min(292/Math.max(.001,xmax-xmin),192/Math.max(.001,ymax-ymin));
+        const X=x=>160+(x-(xmin+xmax)/2)*scale;
+        const Y=y=>110+(y-(ymin+ymax)/2)*scale;
+        for(const [rings,cls] of [[parts.reference,"ref"],...parts.candidates.map(rings=>[rings,"cand"])]){
+          const path=document.createElementNS("http://www.w3.org/2000/svg","path");
+          path.setAttribute("class","compare-outline "+cls);
+          path.setAttribute("d",rings.map(r=>r.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(2)+" "+Y(p[1]).toFixed(2)).join(" ")+" Z").join(" "));
+          path.setAttribute("fill-rule","evenodd");
+          svg.append(path);
+        }
+      }
+    }
+    const a1={missing:"brak A1 w sprawdzanej",different:"inne A1",same:"zgodne A1",no_reference:"wzorzec bez A1"};
+    $("compare-detail-text").textContent="ID wzorca: "+(row.referenceId||"—")+
+      " · ID sprawdzanej: "+(row.candidateId||"—")+
+      " · Powierzchnie: "+cmpNum(row.referenceArea)+" / "+cmpNum(row.candidateArea)+" m²"+
+      " · Niepokryte: "+cmpNum(row.uncoveredArea)+" m²"+
+      " · Punkty konturu: "+row.referenceVertices+" / "+(row.candidateVertices??"—")+
+      " · Odległość granic (dyskretny Hausdorff): "+cmpNum(row.boundaryDistance,3)+" m"+
+      (row.a1Status?" · "+a1[row.a1Status]:"")+
+      (row.status==="review"?" · Brak jednoznacznego dopasowania; możliwy podział, scalenie lub przesunięcie. Obiekty przecinające wzorzec: "+row.overlapCount+" (podgląd maks. 8 największych przecięć).":"")+
+      (!parts?" · Podgląd zbyt złożony; metryki pozostają dostępne.":"");
+  }
+  function renderComparison(report){
+    const summary=$("compare-summary");
+    summary.replaceChildren();
+    const metrics=[
+      ["Pokrycie wzorca",cmpPct(report.coverage)],
+      ["Średnie IoU par",cmpPct(report.meanIoU)],
+      ["Dopasowane",report.matched+" / "+report.reference.valid],
+      ["Do sprawdzenia / brak",report.review+" / "+report.missing],
+      ["Brak / inne A1",(report.a1.missing||0)+" / "+(report.a1.different||0)],
+      ["Niepokryte pole",cmpNum(report.uncoveredArea)+" m²"],
+    ];
+    for(const [label,value] of metrics){
+      const card=document.createElement("div"),name=document.createElement("small"),number=document.createElement("strong");
+      name.textContent=label;number.textContent=value;card.append(name,number);summary.append(card);
+    }
+    const skipped=side=>Object.values(side.excluded).reduce((a,b)=>a+b,0);
+    $("compare-notes").textContent=
+      "Wzorzec: "+report.reference.name+" (rew. "+report.reference.revision+", poprawne "+report.reference.valid+"/"+report.reference.total+") · "+
+      "Sprawdzana: "+report.candidate.name+" (rew. "+report.candidate.revision+", poprawne "+report.candidate.valid+"/"+report.candidate.total+"). "+
+      "Poza wzorcem: "+report.candidateOutsideReference+" (bez oceny). "+
+      (skipped(report.reference)+skipped(report.candidate)?"Pominięte otwarte, błędne lub zbyt złożone poligony: "+skipped(report.reference)+" / "+skipped(report.candidate)+". ":"")+
+      (report.unknownCrs?"Niepotwierdzony układ współrzędnych — upewnij się, że obie mapy używają tego samego układu metrycznego. ":"")+
+      (report.truncated?"Pokazano "+report.rows.length+" z "+report.totalRows+" wyników; liczniki dotyczą całości. ":"")+
+      "Analiza dotyczy obrysów P, nie masek wizualnych. Podgląd może być uproszczony.";
+    const body=$("compare-rows");body.replaceChildren();
+    let first=null;
+    for(const row of report.rows){
+      const tr=document.createElement("tr"),button=document.createElement("button");
+      button.type="button";button.textContent=row.referenceA1||"(brak A1)";
+      button.title=row.referenceId||"Brak ID";
+      const firstCell=document.createElement("td");firstCell.append(button);tr.append(firstCell);
+      for(const value of [row.candidateA1??"—",cmpStatus[row.status],cmpPct(row.coverage),cmpPct(row.iou),cmpNum(row.areaDelta)]){
+        const td=document.createElement("td");td.textContent=value||"(brak A1)";tr.append(td);
+      }
+      const choose=()=>{
+        for(const selected of body.querySelectorAll("tr.selected"))selected.classList.remove("selected");
+        tr.classList.add("selected");showComparePreview(row);
+      };
+      tr.addEventListener("click",choose);button.addEventListener("focus",choose);body.append(tr);
+      if(!first)first=choose;
+    }
+    $("compare-results").hidden=false;
+    if(first)first();
+  }
+  function openComparison(){
+    if(!accessActive||compareBusy)return;
+    const available=[...tabs.values()].filter(t=>getStatus(t).loaded);
+    if(available.length<2){error("Otwórz dwie mapy w osobnych zakładkach.");return;}
+    for(const id of ["compare-reference","compare-candidate"]){
+      const select=$ (id);select.replaceChildren();
+      for(const tab of available){
+        const option=document.createElement("option");option.value=tab.id;option.textContent=getStatus(tab).name||"Mapa";
+        select.append(option);
+      }
+    }
+    $("compare-reference").selectedIndex=0;
+    $("compare-candidate").selectedIndex=1;
+    clearComparison();compareDialog.showModal();
+  }
+  $("compare-maps").addEventListener("click",openComparison);
+  $("compare-close").addEventListener("click",()=>{if(!compareBusy)compareDialog.close();});
+  compareDialog.addEventListener("cancel",event=>{if(compareBusy)event.preventDefault();});
+  for(const id of ["compare-reference","compare-candidate","compare-code"]){
+    $(id).addEventListener("change",clearComparison);
+  }
+  $("compare-run").addEventListener("click",async()=>{
+    if(compareBusy||!accessActive)return;
+    const reference=$("compare-reference").value,candidate=$("compare-candidate").value;
+    if(reference===candidate){$("compare-status").textContent="Wybierz dwie różne mapy.";return;}
+    const selected=[tabs.get(reference),tabs.get(candidate)];
+    if(selected.some(t=>!t||getStatus(t).busy||getStatus(t).unfinished)){
+      $("compare-status").textContent="Zakończ trwające operacje i szkice w obu zakładkach.";
+      return;
+    }
+    clearComparison();compareBusy=true;updateControls();
+    const controls=["compare-run","compare-close","compare-reference","compare-candidate","compare-code"];
+    for(const id of controls)$(id).disabled=true;
+    $("compare-status").textContent="Porównywanie geometrii…";
+    try{
+      const query=new URLSearchParams({reference,candidate,code:$("compare-code").value});
+      const report=await request("/api/documents/compare?"+query);
+      if(!accessActive)throw Error("Brak aktywnego dostępu.");
+      renderComparison(report);$("compare-status").textContent="Porównanie zakończone. Kliknij wynik, aby zobaczyć obrysy.";
+    }catch(e){$("compare-status").textContent=e.message||String(e);}
+    finally{compareBusy=false;for(const id of controls)$(id).disabled=false;updateControls();}
+  });
+
   // A real modal (top layer) blocks pointer and keyboard access to editor
   // iframes until the user declines, cancels, or finishes the update.
-  const updateBusy=()=>creating||[...tabs.values()].some(tab=>{
+  const updateBusy=()=>creating||compareBusy||[...tabs.values()].some(tab=>{
     try{
       const editor=tab.frame.contentWindow.GeoStudioDocument;
       if(!editor)return true;
       const snapshot=editor.status();
       return !!(snapshot.dirty||snapshot.busy||snapshot.unfinished);
     }catch(_){return true;}
-  })||!!$("admin-dialog").open;
+  })||!!$("admin-dialog").open||$("compare-dialog").open;
   const updateSize=n=>(Math.max(0,Number(n)||0)/1048576).toLocaleString("pl-PL",{
     minimumFractionDigits:1,maximumFractionDigits:1})+" MB";
   const updateDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms));

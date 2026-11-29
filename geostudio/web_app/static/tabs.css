@@ -105,3 +105,37 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .auth-menu button:hover:not(:disabled){background:var(--active)}
 .auth-menu button:disabled{opacity:.5;cursor:default}
 @media(max-width:850px){#auth-account-label{max-width:90px}}
+
+/* Read-only map comparison in the common tab host. */
+#compare-maps{flex:none;padding:5px 9px;border:1px solid var(--edge);border-radius:7px;background:var(--card);color:var(--accent);font-size:12px}
+#compare-maps:disabled{opacity:.45;cursor:default}
+.compare-card{width:min(1020px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;border:1px solid var(--edge);border-radius:14px;background:var(--card);color:var(--ink);padding:22px;font:13px/1.5 "Segoe UI",system-ui,sans-serif}
+.compare-card::backdrop{background:#0b1220a6}
+.compare-card h2{margin:0;font-size:23px}
+.compare-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.compare-heading small,.compare-note{color:var(--muted)}
+.compare-options{display:grid;grid-template-columns:repeat(2,minmax(140px,1fr)) 84px auto;align-items:end;gap:9px}
+.compare-options label{display:grid;gap:5px;color:var(--muted)}
+.compare-card select,.compare-card button{min-width:0;padding:7px 10px;background:var(--bg);border:1px solid var(--edge);border-radius:7px;color:var(--ink);font:inherit}
+#compare-run{background:var(--primary);color:white;font-weight:600}
+.compare-card button:disabled,.compare-card select:disabled{opacity:.5;cursor:default}
+.compare-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.compare-summary>div{display:grid;padding:10px 12px;border:1px solid var(--edge);border-radius:8px;background:var(--bg)}
+.compare-summary small{color:var(--muted)}
+.compare-summary strong{font:650 20px/1.4 ui-monospace,monospace}
+.compare-content{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:12px}
+.compare-table-wrap{max-height:360px;overflow:auto;border:1px solid var(--edge);border-radius:8px}
+.compare-table{border-collapse:collapse;width:100%;font-size:12px}
+.compare-table th,.compare-table td{padding:7px 6px;text-align:left;border-bottom:1px solid var(--edge)}
+.compare-table th{position:sticky;top:0;background:var(--bg)}
+.compare-table tr.selected{background:var(--active)}
+.compare-table td button{border:0;background:none;color:var(--accent);padding:2px;overflow-wrap:anywhere}
+.compare-detail{border:1px solid var(--edge);border-radius:8px;padding:8px;background:var(--bg);overflow-wrap:anywhere}
+.compare-detail p{margin:5px}
+.compare-key{display:inline-block;padding:2px 6px;border-radius:4px;border:1px solid currentColor}
+.compare-key.ref{color:#2abf8d}.compare-key.cand{color:#f18a48}
+#compare-preview{display:block;width:100%;height:auto;border-radius:5px;background:var(--card)}
+.compare-outline{stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.compare-outline.ref{fill:#2abf8d22;stroke:#2abf8d}
+.compare-outline.cand{fill:#f18a4822;stroke:#f18a48;stroke-dasharray:4 2}
+@media(max-width:780px){.compare-content{grid-template-columns:1fr}.compare-options{grid-template-columns:1fr 1fr}.compare-summary{grid-template-columns:1fr 1fr}.compare-detail{max-width:380px}}
