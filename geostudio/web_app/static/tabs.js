@@ -7,7 +7,7 @@
   let active=null, limit=10, creating=false, errorTimer=null, ready=false, accessActive=true;
   let startupUsed=false;
   const markStartupUsed=()=>{startupUsed=true;};
-  for(const name of ["pointerdown","keydown"])window.addEventListener(name,markStartupUsed,{once:true,capture:true});
+  for(const name of ["pointerdown","keydown","wheel"])window.addEventListener(name,markStartupUsed,{once:true,capture:true});
   async function request(path,options={}) {
     const response=await fetch(path,{...options,headers:{
       "X-GeoStudio-Token":token,...(options.headers||{})},cache:"no-store"});
@@ -94,7 +94,7 @@
       // Pointer/key events inside an iframe do not bubble into the host.
       // Suppress a delayed startup offer if the user has begun working.
       try{
-        for(const name of ["pointerdown","keydown"])
+        for(const name of ["pointerdown","keydown","wheel"])
           frame.contentDocument.addEventListener(name,markStartupUsed,{once:true,capture:true});
       }catch(_){}
       resolve();
@@ -170,13 +170,14 @@
     const received=Math.max(0,Math.min(total,Number(progress?.received)||0));
     const verified=phase==="ready"||phase==="closing";
     const percent=total?Math.min(verified?100:99,Math.floor(received*100/total)):0;
-    $("update-phase").textContent=({
+    const phaseText=({
       checking:"Sprawdzanie podpisu i łączenie z GitHub…",
       downloading:"Pobieranie aktualizacji…",
       verifying:"Weryfikacja pobranego instalatora…",
       ready:"Aktualizacja pobrana i zweryfikowana",
       closing:"Zamykanie GeoStudio i uruchamianie instalatora…"
     })[phase]||"Przygotowywanie aktualizacji…";
+    if($("update-phase").textContent!==phaseText)$("update-phase").textContent=phaseText;
     $("update-percent").textContent=total?percent+"%":"—";
     const bar=$("update-progress");
     if(total)bar.value=percent;
@@ -266,6 +267,11 @@
       later.onclick=null;dialog.oncancel=event=>event.preventDefault();
       if(!result?.started){
         await dismissUpdate(dialog,result?.reason||"Nie udało się przygotować aktualizacji.");
+        return;
+      }
+      if(cancelling){
+        await bridge.cancel_update();
+        await dismissUpdate(dialog,"Anulowano aktualizację.");
         return;
       }
       later.disabled=true;

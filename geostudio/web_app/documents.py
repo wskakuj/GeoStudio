@@ -226,7 +226,7 @@ class DocumentNativeBridge:
         keep = False
         try:
             with self._progress_lock:
-                if self._prepared_update is not None:
+                if self._prepared_update is not None or self._progress["phase"] in ("finalizing", "closing"):
                     return {"started": False, "reason": "Aktualizacja jest już przygotowana."}
                 self._cancel_download.clear()
                 self._progress = {"phase": "checking", "received": 0, "total": 0}
@@ -262,7 +262,7 @@ class DocumentNativeBridge:
                 if frozen:
                     self._registry.unfreeze_update()
                 with self._progress_lock:
-                    if self._prepared_update is None:
+                    if self._prepared_update is None and self._progress["phase"] not in ("finalizing", "closing"):
                         self._progress = {"phase": "idle", "received": 0, "total": 0}
             self._update_lock.release()
 

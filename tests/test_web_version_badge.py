@@ -42,3 +42,26 @@ def test_tabs_header_has_the_badge():
     html = TestClient(create_app(multi_document=True)).get("/").text
     assert 'id="app-version"' in html
     assert "version-badge" in html
+
+
+
+def test_signed_update_modal_uses_actual_progress_and_normal_close():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "geostudio/web_app/static"
+    html = (root / "tabs.html").read_text(encoding="utf-8")
+    js = (root / "tabs.js").read_text(encoding="utf-8")
+    editor = (root / "map.js").read_text(encoding="utf-8")
+    for identifier in ("update-dialog", "update-progress", "update-percent", "update-bytes",
+                       "update-phase", "update-install", "update-later", "update-from", "update-to"):
+        assert f'id="{identifier}"' in html
+        assert f'"{identifier}"' in js
+    assert "<progress " in html
+    assert "dialog.showModal()" in js
+    assert "bridge.update_progress()" in js
+    assert "bridge.cancel_update()" in js
+    assert "bridge.finish_update(info.version)" in js
+    assert "verified?100:99" in js
+    assert "await runCheck(false)" in js and js.count("runCheck(false)")==1
+    assert "!startupUsed&&!updateBusy()" in js
+    assert "snapshot.unfinished" in js and "unfinished:" in editor
+    assert 'badge.textContent="pobieram…"' not in js

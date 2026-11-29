@@ -69,6 +69,7 @@
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:""
   };
+  let activeTrace=null;
   const floatingWindows={};
   let drawingAttributeEpoch=0,drawingInspectionDrag=null,attributeSave=null;
   // While A1 is being entered the map is still usable as a reference.
@@ -3305,7 +3306,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(item.boundEPSG!==state.mapEPSG)return false;
     return !item.epsg||item.epsg===Number(state.mapEPSG);
   }
-  let activeTrace=null;
   function startRasterTracing(){
     if(activeTrace){activeTrace.close();return;}
     const picker=$("trace-raster-choice");
