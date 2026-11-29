@@ -117,7 +117,7 @@ def test_upload_edit_checkpoints_without_javascript_and_close_is_immediate(local
 def test_failed_final_checkpoint_keeps_window_open(local,monkeypatch):
     registry=documents.DocumentRegistry(recovery_enabled=True)
     session=registry.get(registry.initial_id)
-    session.native.open_uploaded(map_bytes(),"upload.MAP")
+    session.native._open_uploaded(map_bytes(),"upload.MAP")
     change(session.workspace,"keep")
     messages=[]
     bridge=documents.DocumentNativeBridge(registry,close_notice=messages.append)
@@ -138,7 +138,7 @@ def test_recovery_catalog_detects_damage_and_preserves_original(local):
     cfg,store,pending=local
     workspace=PreviewWorkspace()
     picker=native_picker.NativeMapPicker(workspace,settings=cfg)
-    picker.open_uploaded(map_bytes(),"upload.MAP")
+    picker._open_uploaded(map_bytes(),"upload.MAP")
     change(workspace,"changed")
     picker.save_recovery()
     record=store.entries()[0]
@@ -146,7 +146,7 @@ def test_recovery_catalog_detects_damage_and_preserves_original(local):
     assert not store.entries()
     # Final checkpoint must repair the damaged cached copy, not trust an
     # earlier success result.
-    picker.flush_recovery()
+    picker._flush_recovery()
     assert len(store.entries())==1
     assert GeoMap(store.load_key(record["key"])[1]).by_id["DZ-1"].fields["A1"]=="changed"
 
@@ -158,3 +158,23 @@ def test_delete_selected_gcp_preserves_other_pairs():
     result=subprocess.run([node,str(Path(__file__).with_name("test_web_gcp_remove_selected.cjs"))],
                           capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_recovery_helpers_stay_private_and_restore_requires_access(local):
+    registry=documents.DocumentRegistry(recovery_enabled=True)
+    key=registry.initial_id
+    bridge=documents.DocumentNativeBridge(registry)
+    for operation in ("flush_recovery","open_uploaded","_flush_recovery",
+                      "_open_uploaded","_restore_saved_session"):
+        with pytest.raises(ValueError):
+            bridge.document_call(key,operation,[])
+
+    class Denied:
+        def allows_native(self,operation):
+            return False
+
+    restricted=documents.DocumentNativeBridge(registry,access_gate=Denied())
+    with pytest.raises(PermissionError):
+        restricted.list_recoveries()
+    with pytest.raises(PermissionError):
+        restricted.document_call(key,"restore_saved_session",["0"*24,"invalid"])

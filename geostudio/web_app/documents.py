@@ -69,7 +69,7 @@ class DocumentSession:
                 self.recovery_timer.cancel()
                 self.recovery_timer = None
         with self.native_lock:
-            return self.native.flush_recovery()
+            return self.native._flush_recovery()
 
     def resume_recovery(self):
         with self.recovery_lock:
@@ -215,6 +215,10 @@ class DocumentNativeBridge:
             with session.native_lock:
                 if self._access_gate is not None and not self._access_gate.allows_native(operation):
                     raise PermissionError("Brak aktywnego dostępu. Zapisz otwarte mapy.")
+                # New startup recovery is available only through the scoped,
+                # entitlement-checked document bridge, not the legacy picker.
+                if operation == "restore_saved_session":
+                    return session.native._restore_saved_session(*args)
                 return getattr(session.native, operation)(*args)
         finally:
             self._registry.end_operation()

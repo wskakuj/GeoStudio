@@ -460,7 +460,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 session=current.get()
                 def load_upload():
                     with session.native_lock:
-                        return session.native.open_uploaded(raw,name)
+                        return session.native._open_uploaded(raw,name)
                 return await run_in_threadpool(load_upload)
             return state.load_map(raw,name)
         except ValueError as exc:

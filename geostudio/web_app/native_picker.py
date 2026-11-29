@@ -215,7 +215,7 @@ class NativeMapPicker:
         if not 0 < chosen.stat().st_size <= MAX_MAP_BYTES:
             raise ValueError("Plik MAP jest pusty lub przekracza limit 512 MB.")
         raw=chosen.read_bytes()
-        self.flush_recovery()
+        self._flush_recovery()
         from geostudio.coordinates import detected_crs_from_prj
         meta=self._workspace.load_map(raw,chosen.name,epsg=detected_crs_from_prj(chosen))
         metadata_path=chosen.with_suffix(".geostudio-topology.json")
@@ -264,9 +264,9 @@ class NativeMapPicker:
         self._recovery_generation=None
         self._recovery_result=None
 
-    def open_uploaded(self,raw: bytes,name: str) -> dict:
+    def _open_uploaded(self,raw: bytes,name: str) -> dict:
         """Standard file dialog / drag-and-drop: bind by content, never path."""
-        self.flush_recovery()
+        self._flush_recovery()
         meta=self._workspace.load_map(raw,name)
         identity=sha256(raw).hexdigest()
         self._bind_recovery(None,identity,LocalRecoveryStore.upload_key(meta["name"],identity))
@@ -283,7 +283,7 @@ class NativeMapPicker:
         self._recovery_generation=None
         self._recovery_result=None
 
-    def flush_recovery(self) -> dict:
+    def _flush_recovery(self) -> dict:
         """Synchronous final checkpoint; fail rather than lose committed edits."""
         result=self.save_recovery()
         if self._workspace.editing_status().get("dirty"):
@@ -391,7 +391,7 @@ class NativeMapPicker:
         self._recovery_key=offer["key"]
         return self._restore_snapshot(recovery,name,epsg)
 
-    def restore_saved_session(self,key: str,generation: str) -> dict:
+    def _restore_saved_session(self,key: str,generation: str) -> dict:
         """Startup restore to an empty tab, without touching any source file."""
         if self._workspace.metadata().get("loaded"):
             raise ValueError("Odzyskaj kopię w pustej zakładce.")
