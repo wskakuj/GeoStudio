@@ -3690,6 +3690,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       state.edit?.documentToken===context.documentToken&&state.edit?.revision===context.revision&&
       state.mapEPSG===context.epsg&&raster.affine===context.affine&&raster.gcps===context.gcps&&!state.editBusy;
   }
+  function autoCalibrationSummary(result){
+    const percent=value=>(Math.round(value*1000)/10)+"%";
+    if(!result.clippedSide)return "Zgodność próbek linii: "+percent(result.agreement)+".";
+    const sides={left:"lewej",right:"prawej",top:"góry",bottom:"dołu"};
+    return "Zgodność widocznych próbek linii: "+percent(result.agreement)+
+      ". Ucięty brzeg rastra od "+sides[result.clippedSide]+
+      ". W obrębie obrazu: "+percent(result.visibleFraction)+" próbek granic i "+
+      percent(result.visibleOutlineFraction)+" próbek obrysu.";
+  }
   function clearAutoCalibration(){
     gcpView.autoRun?.controller.abort();
     gcpView.autoRun=null;gcpView.autoPreview=null;
@@ -3713,17 +3722,20 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
          result.digest!==context.digest||result.sourceWidth!==raster.sourceWidth||
          result.sourceHeight!==raster.sourceHeight||!Array.isArray(result.coefficients)||
          result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
-         !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay))
+         !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay)||
+         !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
+         (result.clippedSide&&(!["left","right","top","bottom"].includes(result.clippedSide)||
+           ![result.visibleFraction,result.visibleOutlineFraction].every(v=>Number.isFinite(v)&&v>=0&&v<=1))))
         throw Error("Nie otrzymano poprawnej propozycji kalibracji.");
       gcpView.autoRun=null;gcpView.autoPreview={context,result};
-      const agreement=Math.round(result.agreement*1000)/10;
-      updateGcpUi("Zgodność próbek linii: "+agreement+"%. Niebieskie granice to działki 5216. "+
+      updateGcpUi(autoCalibrationSummary(result)+" Niebieskie granice to działki 5216. "+
         "Sprawdź kilka odległych miejsc; to nie jest geodezyjny błąd RMS."+
         (result.repaired?" Obrysy z drobnymi błędami użyte pomocniczo: "+result.repaired+".":""));
     }catch(error){
       if(gcpView.autoRun!==context)return;
       gcpView.autoRun=null;
-      updateGcpUi("Automatyczna kalibracja: "+error.message+" Możesz skalibrować raster ręcznie.");
+      updateGcpUi("Automatyczna kalibracja: "+error.message+
+        (/kalibracji ręcznej/i.test(error.message)?"":" Możesz skalibrować raster ręcznie."));
     }
   }
   function discardAutoCalibration(){
@@ -3742,8 +3754,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     raster.automatic=true;raster.epsg=null;raster.boundEPSG=state.mapEPSG;
     raster.visible=true;raster.pendingWorld=null;
     rememberCalibration(raster.gcps);
-    rasterInfo("Kalibracja automatyczna: zgodność próbek linii "+
-      (Math.round(result.agreement*1000)/10)+"%. Sprawdź granice przed wkreślaniem.");
+    rasterInfo("Kalibracja automatyczna. "+autoCalibrationSummary(result)+
+      " Sprawdź granice przed wkreślaniem.");
     closeVisualCalibration();requestDraw();
   }
   function gcpCanvasLayout(){
@@ -3821,12 +3833,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(preview&&autoCalibrationCurrent(preview.context)){
       const sx=pos.scale*raster.image.width/(raster.sourceWidth||raster.image.width);
       const sy=pos.scale*raster.image.height/(raster.sourceHeight||raster.image.height);
+      g.save();g.beginPath();g.rect(pos.left,pos.top,
+        raster.image.width*pos.scale,raster.image.height*pos.scale);g.clip();
       g.beginPath();
       for(const ring of preview.result.overlay){
         ring.forEach(([u,v],i)=>{const x=pos.left+u*sx,y=pos.top+v*sy;if(i)g.lineTo(x,y);else g.moveTo(x,y);});
         g.closePath();
       }
-      g.strokeStyle="#00a8ff";g.lineWidth=1.5;g.stroke();
+      g.strokeStyle="#00a8ff";g.lineWidth=1.5;g.stroke();g.restore();
     }
     const markers=(preview?[]:raster.gcps).map((pt,i)=>({u:pt.u,v:pt.v,
       label:String(i+1),color:i===gcpView.activeIndex?"#ffbc57":"#54ead8"}));

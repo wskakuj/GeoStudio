@@ -47,6 +47,25 @@ async function run(){
     assert.equal(f.raster.automatic,true);assert.equal(f.saves(),1);
     f.controls.acceptAutoCalibration();assert.equal(f.saves(),1);
   }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    Object.assign(f.result,{clippedSide:"left",visibleFraction:.984,visibleOutlineFraction:.874});
+    f.resolve();await pending;
+    assert.ok(f.gcpView.autoPreview);
+    assert.match(f.status(),/Zgodność widocznych próbek linii: 95%/);
+    assert.match(f.status(),/Ucięty brzeg rastra od lewej/);
+    assert.match(f.status(),/98.4% próbek granic i 87.4% próbek obrysu/);
+    assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.saves(),0);
+    f.controls.acceptAutoCalibration();
+    assert.equal(f.saves(),1);
+  }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    Object.assign(f.result,{clippedSide:"left",visibleFraction:NaN,visibleOutlineFraction:.9});
+    f.resolve();await pending;
+    assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
+    assert.equal(f.raster.affine,f.oldAffine);
+  }
   for(const stale of ["revision","raster","close","cancel"]){
     const f=setup(),pending=f.controls.startAutoCalibration();
     if(stale==="revision")f.state.edit.revision++;

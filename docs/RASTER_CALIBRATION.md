@@ -81,3 +81,17 @@ obrysu, bez jakiejkolwiek modyfikacji danych MAP.
 Ograniczenia pierwszego wydania: 3–5000 zamkniętych obrysów, do 50 000 węzłów,
 jeden zwarty obszar. Wstępny test na JÓZEFOWIE i przekształceniach tego rastra
 nie zastępuje walidacji na innych obrębach.
+
+
+### Rastery z uciętym brzegiem (2.0.118)
+
+Gdy pełny kontur nie daje wiarygodnej propozycji, automat może skorzystać z
+osobnego wariantu dla skanu uciętego przy jednym brzegu. Skala jest ustalana z
+nieuciętego wymiaru, a geometria sprawdzana względem widocznej otoczki wypukłej,
+obrysu i granic wewnętrznych w różnych częściach obrazu. Wymagane są co najmniej
+75% próbek obrysu i 85% wszystkich próbek granic w obrębie obrazu oraz wysoka
+zgodność widocznych linii. Nie jest to obsługa dowolnych wycinków. Wynik może
+zostać odrzucony, gdy nie można jednoznacznie ustalić położenia. Podgląd pokazuje
+brzeg ucięcia, zgodność widocznych linii i udział próbek znajdujących się w
+obrębie obrazu; wciąż wymaga jawnego zatwierdzenia. Uciętych linii nie rysuje się
+w marginesach podglądu. Dotychczasowy algorytm pełnego konturu ma pierwszeństwo.
