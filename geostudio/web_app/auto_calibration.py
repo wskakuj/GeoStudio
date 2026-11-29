@@ -69,11 +69,11 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
     internal = sample(raw)
     pts = np.vstack([internal, bp, bp])
 
-    def evidence(limit, *, line_filter):
-        h0,w0 = image.shape
+    def evidence(limit, *, line_filter, raster=image):
+        h0,w0 = raster.shape
         s = min(1., limit/max(h0,w0))
         w,h = max(1,round(w0*s)),max(1,round(h0*s))
-        g = cv.resize(image, (w,h), interpolation=cv.INTER_AREA)
+        g = cv.resize(raster, (w,h), interpolation=cv.INTER_AREA)
         bg = cv.GaussianBlur(g,(0,0),2.6)
         ink = ((g.astype('float32') < bg.astype('float32')-8) & (g < 248)).astype('uint8')
         if not line_filter:
@@ -182,12 +182,19 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
     _,dmap=evidence(1000,line_filter=True)
     if not refined:
         clipped = _fit_clipped(clip_hulls,footprint,bp,internal,dmap,evidence,distance,fit,check_time)
+        paper_edge = False
+        if clipped is None:
+            # The physical edge of a skewed sheet can be inside the JPG.
+            # Only try this separately verified fallback after normal registration.
+            clipped = _fit_paper_edge(image,footprint,bp,internal,evidence,distance,fit,check_time)
+            paper_edge = clipped is not None
         if clipped is None:
             raise ValueError(fail)
         M,t,agreement,outline,visible_fraction,visible_outline,side = clipped
         result = format_result(M,t,agreement,outline)
         return {**result,"clippedSide":side,"visibleFraction":visible_fraction,
-                "visibleOutlineFraction":visible_outline}
+                "visibleOutlineFraction":visible_outline,
+                **({"paperEdge":True} if paper_edge else {})}
     def line_loss(v):
         d=distance(dmap,pts@v[:4].reshape(2,2).T+v[4:])
         return float(np.mean(1-np.exp(-d*d/18)))
@@ -226,7 +233,7 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
     return format_result(M,t,agreement,min(forward,backward))
 
 
-def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, check_time):
+def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, check_time, *, paper_edge=False):
     """Fallback for a mostly visible sheet cut at one image edge.
 
     A long near-edge hull chord is evidence of a cut, not a parcel line.
@@ -287,7 +294,7 @@ def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, 
         for a in (False, True):
             for b in (False, True):
                 subset = ((xy[:,0]>=mid[0])==a) & ((xy[:,1]>=mid[1])==b)
-                if subset.sum() >= 30 and np.mean(d[subset]<=4) < .80:
+                if subset.sum() >= 30 and np.mean(d[subset]<=4) < (.90 if paper_edge else .80):
                     return False
         return True
 
@@ -304,7 +311,7 @@ def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, 
                 near = (abs(hull[:,axis]-bound)<=margin) & (abs(nxt[:,axis]-bound)<=margin)
                 if np.sum(abs(nxt[near,1-axis]-hull[near,1-axis])) >= .15*dim[1-axis]:
                     edges.append((axis,side))
-        if len(edges) != 1:
+        if len(edges) != 1 or (paper_edge and edges != [(1,0)]):
             continue
         axis,side = edges[0]
         other = 1-axis
@@ -369,7 +376,7 @@ def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, 
     if not scored:
         return None
     loss,best,axis,side,objective,hull_dist = scored[0]
-    if loss > .20 or any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,*_ in scored[1:]):
+    if loss > (.23 if paper_edge else .20) or any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,*_ in scored[1:]):
         return None
 
     def quality(v):
@@ -384,21 +391,27 @@ def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, 
         ixy,idd,inf = samples(v,internal,dmap)
         outline = float(np.mean(bd<=4))
         agreement = float(np.mean(idd<=4))
-        if (outer < .85 or outline < .90 or agreement < .90 or
+        # A connected non-parcel line can extend the observed hull.
+        # Only for a verified physical paper edge may the hull be noisy;
+        # require stronger actual boundary and interior agreement instead.
+        minimum_line = .96 if paper_edge else .90
+        if (outer < (.55 if paper_edge else .85) or outline < minimum_line or
+                agreement < minimum_line or
                 not distributed(bxy,bd) or not distributed(ixy,idd)):
             return None
-        return agreement, min(outer,outline), inf, bf
+        return agreement, outline if paper_edge else min(outer,outline), inf, bf
 
     if quality(best) is None:
         return None
     # Keep the successful coarse hypothesis. Local fine refinement must
     # still pass the original-resolution-normalized geometric checks.
     s,_ = evidence(1000,line_filter=False)
-    for limit,delta in ((2000,4),(4200,2)):
+    levels = ((1000,18),(2000,12),(4200,6)) if paper_edge else ((2000,4),(4200,2))
+    for limit,delta in levels:
         check_time()
         s2,dist = evidence(limit,line_filter=True)
         ratio = s2/s
-        if np.allclose(ratio,1):
+        if np.allclose(ratio,1) and not paper_edge:
             continue
         scale6 = np.r_[np.repeat(ratio,2),ratio]
         start = best*scale6
@@ -409,15 +422,158 @@ def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, 
                 return 10.
             _,bd,bf = samples(v,bp,dist)
             _,idd,inf = samples(v,internal,dist)
+            if paper_edge:
+                spread = 18 if limit==1000 else 8
+                return float(.55*np.mean(1-np.exp(-bd*bd/spread))+
+                             .45*np.mean(1-np.exp(-idd*idd/spread))+
+                             .2*(2-bf-inf))
             return float(.40*np.mean(1-np.exp(-bd*bd/8))+
                          .60*np.mean(1-np.exp(-idd*idd/8))+
                          .1*(1-bf)+.2*(1-inf))
 
-        _,proposal = fit(start,np.full(6,delta*max(s2)/.24),fine_loss)
+        _,proposal = fit(start,np.full(6,delta if paper_edge else delta*max(s2)/.24),fine_loss)
         candidate = proposal/scale6
-        if quality(candidate) is not None and objective(candidate) <= objective(best)+.02:
+        if quality(candidate) is not None and (paper_edge or objective(candidate) <= objective(best)+.02):
             best = candidate
+    if paper_edge:
+        # Coarse agreement alone is unsafe on dense parallel strips.
+        # Demand finer evidence from both exterior and interior, in
+        # separated parts of the visible map.
+        s2,dist = evidence(2000,line_filter=True)
+        if max(dist.shape) < 1600:
+            return None
+        ratio = s2/s
+        high = best*np.r_[np.repeat(ratio,2),ratio]
+        for points in (bp,internal):
+            xy,d,_ = samples(high,points,dist)
+            if np.mean(d<=3) < .95 or not distributed(xy,d*4/3):
+                return None
     agreement, outline, inf, bf = quality(best)
     return (best[:4].reshape(2,2)/s[:,None],best[4:]/s,
             agreement,outline,inf,bf,
             ("left","right")[side] if axis==0 else ("top","bottom")[side])
+
+
+def _paper_edge_candidates(image, evidence, check_time):
+    """Find a dark exterior, a long straight paper edge and a clipped line hull.
+
+    Normalize one detected edge to the top of a temporary image. All fits
+    are later mapped back through the exact affine to original pixels.
+    """
+    import cv2 as cv
+    import numpy as np
+
+    H,W = image.shape
+    rotations = (
+        np.array([[1,0,0],[0,1,0]]),
+        np.array([[0,1,0],[-1,0,W-1]]),
+        np.array([[-1,0,W-1],[0,-1,H-1]]),
+        np.array([[0,-1,H-1],[1,0,0]]),
+    )
+    for k in range(4):
+        check_time()
+        rot = np.ascontiguousarray(np.rot90(image,k))
+        rh,rw = rot.shape
+        scale = min(1.,1000/max(rh,rw))
+        cw,ch = round(rw*scale),round(rh*scale)
+        sx,sy = cw/rw,ch/rh
+        small = cv.resize(rot,(cw,ch),interpolation=cv.INTER_AREA)
+        bright = cv.morphologyEx((small>140).astype('uint8'),cv.MORPH_CLOSE,
+                                 np.ones((9,9),np.uint8))
+        cs,_ = cv.findContours(bright,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)
+        if not cs:
+            continue
+        contour = max(cs,key=cv.contourArea)
+        if cv.contourArea(contour) < .65*small.size:
+            continue
+        paper = np.zeros_like(bright)
+        cv.fillConvexPoly(paper,cv.convexHull(contour),1)
+        mask = np.zeros_like(bright)
+        cv.drawContours(mask,[contour],-1,1,cv.FILLED)
+        x = np.flatnonzero(mask.any(0))
+        y = mask.argmax(0)[x]
+        ok = (y>3)&(y<.16*ch)
+        x,y = x[ok],y[ok]
+        if len(x) < .20*cw:
+            continue
+        vx,vy,xx,yy = cv.fitLine(np.column_stack([x,y]).astype('float32'),
+                                 cv.DIST_HUBER,0,.01,.01).ravel()
+        if abs(vx)<.9:
+            continue
+        slope,intercept = float(vy/vx),float(yy-(vy/vx)*xx)
+        if abs(slope)>.15:
+            continue
+        good = np.abs(y-(slope*x+intercept))<=1.5
+        if good.mean()<.85 or good.sum()<.20*cw:
+            continue
+        edge,columns = y[good],x[good]
+        dark = small[np.maximum(0,edge-3),columns]<65
+        white = small[np.minimum(ch-1,edge+3),columns]>130
+        if (dark&white).mean()<.75:
+            continue
+        if (min(intercept,intercept+slope*(cw-1)) < -4 or
+                max(intercept,intercept+slope*(cw-1)) > .18*ch):
+            continue
+        # Convert resized pixel centres, inset one coarse pixel to exclude
+        # the dark transition. No image or MAP data is changed on disk.
+        a = slope*sx/sy
+        b = (intercept+1+.5-.5*slope)/sy-.5
+        P = np.array([[1.,0,0],[-a,1.,-b]])
+        corners = np.array([[0,0],[rw-1,0],[rw-1,rh-1],[0,rh-1]])
+        out_h = int(np.ceil((corners@P[:,:2].T+P[:,2])[:,1].max()))+1
+        if out_h<100 or out_h*rw>14_000_000:
+            continue
+        paper = cv.erode(paper,np.ones((3,3),np.uint8))
+        fullmask = cv.resize(paper,(rw,rh),interpolation=cv.INTER_NEAREST)
+        cleaned = np.where(fullmask,rot,255).astype('uint8')
+        rectified = cv.warpAffine(cleaned,P,(rw,out_h),flags=cv.INTER_LINEAR,
+                                  borderMode=cv.BORDER_CONSTANT,borderValue=255)
+        _,ink = evidence(1000,line_filter=False,raster=rectified)
+        h,w = ink.shape
+        hulls = []
+        for size in (1,3):
+            cm = cv.morphologyEx(ink,cv.MORPH_CLOSE,np.ones((size,size),np.uint8))
+            num,labels,stats,_ = cv.connectedComponentsWithStats(cm,8)
+            if num<=1:
+                continue
+            i = 1+int(np.argmax(stats[1:,4]))
+            _,_,ww,hh,_ = stats[i]
+            if ww<=.15*w or hh<=.15*h:
+                continue
+            contours,_ = cv.findContours((labels==i).astype('uint8'),
+                                         cv.RETR_EXTERNAL,cv.CHAIN_APPROX_NONE)
+            if contours:
+                hulls.append(cv.convexHull(max(contours,key=cv.contourArea)).reshape(-1,2).astype(float))
+        margin = .025*min(h,w)
+        chord = 0.
+        for hull in hulls:
+            nxt = np.roll(hull,-1,axis=0)
+            near = (abs(hull[:,1])<=margin)&(abs(nxt[:,1])<=margin)
+            chord = max(chord,float(np.sum(abs(nxt[near,0]-hull[near,0])))/w)
+        if chord<.15:
+            continue
+        affine = P@np.vstack([rotations[k],[0,0,1]])
+        yield k,rectified,hulls,affine
+
+
+def _fit_paper_edge(image, footprint, bp, internal, evidence, distance, fit, check_time):
+    import cv2 as cv
+
+    # Multiple plausible paper cuts are outside the supported one-edge case.
+    candidates = _paper_edge_candidates(image,evidence,check_time)
+    candidate = next(candidates,None)
+    if candidate is None or next(candidates,None) is not None:
+        return None
+    k,rectified,hulls,affine = candidate
+    def normalized(limit,*,line_filter):
+        return evidence(limit,line_filter=line_filter,raster=rectified)
+    _,dmap = normalized(1000,line_filter=True)
+    clipped = _fit_clipped(hulls,footprint,bp,internal,dmap,normalized,
+                           distance,fit,check_time,paper_edge=True)
+    if clipped is None:
+        return None
+    M,t,agreement,outline,inf,bf,_ = clipped
+    inv = cv.invertAffineTransform(affine)
+    # Restore native raster pixel coordinates (not the deskewed temporary image).
+    return (inv[:,:2]@M,inv[:,:2]@t+inv[:,2],
+            agreement,outline,inf,bf,("top","right","bottom","left")[k])

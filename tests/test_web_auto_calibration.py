@@ -13,6 +13,7 @@ from conftest import MapBuilder
 from geostudio.web_app.auto_calibration import estimate_calibration
 from geostudio.web_app.data import PreviewWorkspace
 from geostudio.web_app.server import create_app
+from geostudio.web_app.underlay_raster import fit_gcp_payload
 from geostudio.web_app import raster_memory
 
 
@@ -68,6 +69,52 @@ def test_one_clipped_edge_recovers_known_source_transform(rotate):
     error = np.linalg.norm(np.vstack(result["overlay"])-expected,axis=1)
     assert error.max() < 5
     assert "rmse" not in result
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_dark_skewed_paper_edge_keeps_original_raster_coordinates(rotate):
+    image,rings,expected,_ = synthetic_sheet()
+    # Crop a narrow part of the footprint, turn that edge to the top,
+    # and place the sheet in a black frame with a slanted physical edge.
+    image = cv.rotate(image[:,155:].copy(),cv.ROTATE_90_CLOCKWISE)
+    image = cv.resize(image,None,fx=3,fy=3,interpolation=cv.INTER_LINEAR)
+    h,w = image.shape
+    skew = np.array([[1.,0,0],[-.045,1.,.07*h]])
+    image = cv.warpAffine(image,skew,(w,h+int(.10*h)),
+                          flags=cv.INTER_LINEAR,borderMode=cv.BORDER_CONSTANT,borderValue=0)
+    expected = expected-[155,0]
+    expected = np.column_stack([640-expected[:,1],expected[:,0]])*3
+    expected = (expected-.5)@skew[:,:2].T+skew[:,2]+.5
+    side = "top"
+    if rotate:
+        old_width = image.shape[1]
+        image = cv.rotate(image,cv.ROTATE_90_COUNTERCLOCKWISE)
+        expected = np.column_stack([expected[:,1],old_width-expected[:,0]])
+        side = "left"
+    result = estimate_calibration(image,rings,tuple(image.shape[::-1]))
+    assert result["paperEdge"] is True
+    assert result["clippedSide"] == side
+    assert result["agreement"] >= .96
+    assert .85 <= result["visibleFraction"] < 1
+    assert .75 <= result["visibleOutlineFraction"] < 1
+    # Original synthetic ink is 3 px wide before 3x enlargement;
+    # ensure the fitted lines are still close in source pixel coordinates.
+    error = np.linalg.norm(np.vstack(result["overlay"])-expected,axis=1)
+    assert error.max() < 15
+    a,b,c,d,e,f = fit_gcp_payload(result["points"])["coefficients"]
+    for ring,pixels in zip(rings,result["overlay"]):
+        for (north,east),(u,v) in zip(ring,pixels):
+            assert a*u+b*v+c == pytest.approx(north,abs=1e-5)
+            assert d*u+e*v+f == pytest.approx(east,abs=1e-5)
+
+
+def test_dark_frame_without_map_lines_abstains():
+    image,rings,_,_ = synthetic_sheet()
+    image = np.full((1864,1920),247,np.uint8)
+    image = cv.warpAffine(image,np.array([[1.,0,0],[-.045,1.,130.]]),
+                          (1920,2000),borderMode=cv.BORDER_CONSTANT,borderValue=0)
+    with pytest.raises(ValueError):
+        estimate_calibration(image,rings,tuple(image.shape[::-1]))
 
 
 def test_severe_crop_is_not_accepted_as_partial_calibration():
