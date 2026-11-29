@@ -208,6 +208,8 @@ try {
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw 'Instalacja nie zostala zakonczona.' }
     if (Test-Path -LiteralPath $exe) {
+        # A new frozen instance must not inherit the previous bundle state.
+        $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
         Start-Process -FilePath $exe
     }
 } catch {

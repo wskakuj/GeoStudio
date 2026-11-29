@@ -151,6 +151,7 @@ def test_bridge_blocks_dirty_maps_and_unapproved_update(monkeypatch):
     assert not bridge.install_update("2.0.111")["started"]
     workspace.editing_status = lambda: {"dirty": False}
     assert not bridge.install_update("2.0.112")["started"]
+    assert not bridge.install_update()["started"]
     gate.status = lambda: {"active": False}
     assert not bridge.check_update()["available"]
     assert not bridge.install_update("2.0.111")["started"]

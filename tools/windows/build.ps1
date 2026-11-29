@@ -137,7 +137,7 @@ if ($RequireFirebaseConfig) {
     $authCode = Invoke-PackagedExe -Exe $Executable -Arguments @("--selftest-release", $version)
     if ($authCode -ne 0) { throw "Packaged EXE failed authentication configuration check." }
     if ($env:RELEASE_TAG -or $env:GEOSTUDIO_UPDATE_PUBLIC_KEY) {
-        $updateCode = Invoke-PackagedExe -Exe $Executable -Arguments @("--selftest-update-key", $env:GEOSTUDIO_UPDATE_PUBLIC_KEY)
+        $updateCode = Invoke-PackagedExe -Exe $Executable -Arguments @("--selftest-update-key=$env:GEOSTUDIO_UPDATE_PUBLIC_KEY")
         if ($updateCode -ne 0) { throw "Packaged EXE failed signed update key check." }
     }
 }

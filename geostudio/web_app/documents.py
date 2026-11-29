@@ -136,7 +136,7 @@ class DocumentNativeBridge:
         # Never pass the signed envelope or arbitrary URL to the webview.
         return {"available": True, "current": current, "version": info["version"]}
 
-    def install_update(self, expected_version) -> dict:
+    def install_update(self, expected_version=None) -> dict:
         from . import secure_update
         if not self._update_lock.acquire(blocking=False):
             return {"started": False, "reason": "Aktualizacja jest już pobierana."}
