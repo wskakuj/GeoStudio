@@ -154,6 +154,37 @@ const cases={
     assert.equal(Array.from(shadow.trace().shapes.values()).filter(s=>s.suggested).length,0,
       'Gradual darkening has no locally contrasting field edge');
   },
+  neutral_fill_survives_dense_callouts_without_suggesting_blank_paper(){
+    function markedField({paper=255,fill=215,radius=1,shadow=false}={}){
+      const f=scanFixture(240,180,[paper,paper,paper]);
+      if(shadow)for(let y=0;y<f.height;y++)for(let x=0;x<f.width;x++){
+        const light=Math.round(paper-x*35/f.width);f.put(x,y,[light,light,light]);
+      }
+      if(shadow){
+        for(const [a,b] of [[[30,25],[205,25]],[[205,25],[205,145]],
+          [[205,145],[30,145]],[[30,145],[30,25]]])f.stroke(a,b,[25,25,25],radius);
+      }else f.box(30,25,205,145,[fill,fill,fill],radius);
+      for(let y=34;y<=137;y++)for(let x=39;x<=196;x++)
+        if((x-39)%14<10&&(y-34)%16<12)f.put(x,y,[34,42,172]);
+      return f;
+    }
+    const proposed=(f,threshold)=>Array.from(f.trace(threshold).shapes.values()).filter(s=>s.suggested);
+    for(const [options,threshold] of [[{},0],[{},5],[{radius:0},0],[{radius:0},3],[{paper:240,fill:205},0]]){
+      const fields=proposed(markedField(options),threshold);
+      assert.equal(fields.length,1,'Coherent grey fill must survive dense annotations');
+      assert.ok(inside([100,80],fields[0].points));
+      assert.equal(inside([10,80],fields[0].points),false);
+      assert.ok(Math.abs(area(fields[0].points)-175*120)<175*120*.05);
+    }
+    for(const options of [{fill:255},{paper:215,fill:215},{shadow:true}]){
+      assert.equal(proposed(markedField(options),0).length,0,
+        'Annotations on blank paper, uniform grey paper and gradual shadows are not fill');
+    }
+    const occupied=markedField();
+    for(let y=22;y<=148;y++)for(let x=27;x<=208;x++)
+      occupied.forest.set([255,255,255,255],4*(y*occupied.width+x));
+    assert.equal(proposed(occupied,0).length,0,'Existing 5310 remain occupied');
+  },
   occupied_5310_mask_never_becomes_a_proposal(){
     const {pixels,forest,width,height}=raster();
     // Existing left-hand field, including its black stroke. Interior alpha

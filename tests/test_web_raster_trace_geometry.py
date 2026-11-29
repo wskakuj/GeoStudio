@@ -11,6 +11,7 @@ CASES = [
     "recovered_paper_parcel_is_not_suggested_from_one_red_edge",
     "pale_fill_is_relative_to_the_paper_and_is_not_a_letter_counter",
     "neutral_fill_needs_local_contrast_not_paper_or_a_scan_shadow",
+    "neutral_fill_survives_dense_callouts_without_suggesting_blank_paper",
     "occupied_5310_mask_never_becomes_a_proposal",
     "waves_become_supported_straight_sides",
     "genuine_bend_and_concavity_are_retained",
