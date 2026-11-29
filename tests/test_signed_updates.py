@@ -235,7 +235,8 @@ def update_bridge(monkeypatch, signed, tmp_path):
     def mkdtemp(**kwargs):
         stage.mkdir()
         return str(stage)
-    monkeypatch.setattr(u.tempfile, "mkdtemp", mkdtemp)
+    # Scope the fake to the updater; other document tabs own real TemporaryDirectory stores.
+    monkeypatch.setattr(u, "tempfile", SimpleNamespace(mkdtemp=mkdtemp))
     monkeypatch.setattr(u, "_open", lambda *a, **k: io.BytesIO(signed.installer.read_bytes()))
     monkeypatch.setattr(u.subprocess, "Popen", lambda *a, **k: pytest.fail("Do not start a helper in the editor"))
     return SimpleNamespace(bridge=bridge, registry=registry, gate=gate, close_calls=close_calls, stage=stage)
