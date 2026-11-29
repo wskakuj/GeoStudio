@@ -66,6 +66,23 @@ async function run(){
     assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
     assert.equal(f.raster.affine,f.oldAffine);
   }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    Object.assign(f.result,{paperEdge:true,clippedSide:"top",visibleFraction:.953,visibleOutlineFraction:.875});
+    f.resolve();await pending;
+    assert.ok(f.gcpView.autoPreview);
+    assert.match(f.status(),/Ucięty brzeg kartki od góry/);
+    assert.match(f.status(),/Na widocznej kartce: 95.3%/);
+    assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.saves(),0);
+    f.controls.acceptAutoCalibration();
+    assert.equal(f.saves(),1);
+  }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    f.result.paperEdge=true;
+    f.resolve();await pending;
+    assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
+  }
   for(const stale of ["revision","raster","close","cancel"]){
     const f=setup(),pending=f.controls.startAutoCalibration();
     if(stale==="revision")f.state.edit.revision++;

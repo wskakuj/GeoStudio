@@ -95,3 +95,20 @@ zostać odrzucony, gdy nie można jednoznacznie ustalić położenia. Podgląd p
 brzeg ucięcia, zgodność widocznych linii i udział próbek znajdujących się w
 obrębie obrazu; wciąż wymaga jawnego zatwierdzenia. Uciętych linii nie rysuje się
 w marginesach podglądu. Dotychczasowy algorytm pełnego konturu ma pierwszeństwo.
+
+
+### Ukośna krawędź papieru i ciemne marginesy (2.0.119)
+
+Po niepowodzeniu dotychczasowych dopasowań pełnego konturu i pojedynczego
+ucięcia względem krawędzi pliku automat może wykryć fizyczną krawędź kartki
+wewnątrz JPG. Wymaga długiego prostego przejścia od ciemnego tła do jasnego
+papieru, zgodnego z ucięciem skupiska linii. Robocza normalizacja tej jednej
+krawędzi nie zmienia obrazu źródłowego; wynik jest przeliczany z powrotem do
+jego współrzędnych pikselowych. Jeśli dodatkowe linie zniekształcają otoczkę,
+wymagamy wyższej zgodności rzeczywistego obrysu i granic wewnętrznych,
+również przy większej rozdzielczości i w odległych częściach obrazu. Podgląd
+wskazuje ucięty brzeg kartki i nie oznacza samodzielnie mierzonej dokładności
+geodezyjnej. Nadal wymagane jest zatwierdzenie. Niewyraźny brzeg, wiele
+uciętych krawędzi, duży brak powierzchni albo niejednoznaczna propozycja
+powodują odmowę. Rastery bez tego rodzaju marginesów zachowują poprzednią
+ścieżkę dopasowania.

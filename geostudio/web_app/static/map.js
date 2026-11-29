@@ -3695,8 +3695,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!result.clippedSide)return "Zgodność próbek linii: "+percent(result.agreement)+".";
     const sides={left:"lewej",right:"prawej",top:"góry",bottom:"dołu"};
     return "Zgodność widocznych próbek linii: "+percent(result.agreement)+
-      ". Ucięty brzeg rastra od "+sides[result.clippedSide]+
-      ". W obrębie obrazu: "+percent(result.visibleFraction)+" próbek granic i "+
+      (result.paperEdge?". Ucięty brzeg kartki od ":". Ucięty brzeg rastra od ")+sides[result.clippedSide]+
+      (result.paperEdge?". Na widocznej kartce: ":". W obrębie obrazu: ")+percent(result.visibleFraction)+" próbek granic i "+
       percent(result.visibleOutlineFraction)+" próbek obrysu.";
   }
   function clearAutoCalibration(){
@@ -3724,6 +3724,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
          result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
          !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay)||
          !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
+         (result.paperEdge!==undefined&&typeof result.paperEdge!=="boolean")||
+         (result.paperEdge&&!result.clippedSide)||
          (result.clippedSide&&(!["left","right","top","bottom"].includes(result.clippedSide)||
            ![result.visibleFraction,result.visibleOutlineFraction].every(v=>Number.isFinite(v)&&v>=0&&v<=1))))
         throw Error("Nie otrzymano poprawnej propozycji kalibracji.");
