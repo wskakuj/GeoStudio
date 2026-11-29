@@ -6525,7 +6525,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(["missing_a1","repeated_a1"].includes(issue.kind)){
       if(!(state.detail.editableFields||[]).includes("A1"))return;
-      toggleInspectorEdit(true);$("edit-field-A1")?.focus();
+      toggleInspectorEdit(true);$("inspector-edit-fields").querySelector('input[data-field="A1"]')?.focus();
       return;
     }
     if(["open","missing_id","duplicate_id"].includes(issue.kind))return;

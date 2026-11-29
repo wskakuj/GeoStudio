@@ -283,7 +283,7 @@ def test_quality_center_ui_wires_scope_filters_navigation_and_stale_guard():
     assert "report.scope===$" in js
     assert "function changeTopologyFilter(" in js
     assert "report.omittedResults" in js
-    assert 'toggleInspectorEdit(true);$("edit-field-A1")?.focus()' in js
+    assert '''toggleInspectorEdit(true);$("inspector-edit-fields").querySelector('input[data-field="A1"]')?.focus()''' in js
     assert "queueMicrotask(scanTopology)" not in js
     assert "state.auditReport!==report" in js
 
