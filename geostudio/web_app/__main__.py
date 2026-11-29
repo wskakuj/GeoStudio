@@ -396,6 +396,8 @@ def main(argv=None):
         target=server.run, kwargs={"sockets": [sock]}, daemon=True,
         name="GeoStudioLocalAPI")
     worker.start()
+    native_picker = None
+    prepared_update = None
     try:
         # Wait until the local socket accepts requests before showing WebView2.
         for _ in range(150):
@@ -407,16 +409,24 @@ def main(argv=None):
         if not server.started:
             raise RuntimeError("Lokalny serwer nie wystartował.")
         from .documents import DocumentNativeBridge
+        closed = threading.Event()
+        def close_editor_for_update():
+            window.destroy()
+            return closed.wait(timeout=5)
         native_picker = DocumentNativeBridge(app.state.documents, access_gate=gate,
-                                             auto_check=not args.no_update_check)
-        webview.create_window(
+                                             auto_check=not args.no_update_check,
+                                             close_window=close_editor_for_update)
+        window = webview.create_window(
             "GeoStudio 2.0",
             address, width=1480, height=940, min_size=(960, 640),
             background_color="#101A2B", js_api=native_picker,
         )
-        # The JS bridge holds no pywebview Window or Tcl interpreter.
-        # Dialogs are displayed by a separate local process.
+        # No Tcl interpreter is created on editor worker threads. The only
+        # native close callback can be used after verified update staging.
+        window.events.closing += native_picker._allow_window_close
+        window.events.closed += closed.set
         webview.start()
+        prepared_update = native_picker._take_prepared_update()
     except RuntimeError as exc:
         if os.name == "nt" and _is_pythonnet_loader_error(exc):
             _show_windows_runtime_error()
@@ -427,6 +437,22 @@ def main(argv=None):
         server.should_exit = True
         worker.join(timeout=4)
         sock.close()
+        if native_picker is not None:
+            native_picker._discard_pending_update()
+
+    if prepared_update is not None:
+        # The editor's ordinary GUI loop has ended and the local server is
+        # shutting down. The helper waits for all other instances naturally.
+        from .secure_update import launch_prepared
+        try:
+            launch_prepared(prepared_update)
+        except Exception:
+            if os.name == "nt":
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    None, "Nie udało się uruchomić aktualizacji. Otwórz GeoStudio ponownie.",
+                    "GeoStudio — aktualizacja", 0x10)
+            return 1
 
 
 if __name__ == "__main__":
