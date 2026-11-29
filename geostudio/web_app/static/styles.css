@@ -2690,11 +2690,17 @@ body[data-theme="light"] #underlay-dialog .wms-catalog-panel {background:#f5f9fc
 .topology-issue small {overflow-wrap:anywhere;}
 .topology-issue.active {border-left-color:#0b9184;}
 body[data-theme] .quality-scope select,body[data-theme] .quality-list-tools input {
-  color:var(--ui-text);background:var(--ui-panel);border-color:var(--ui-border);
+  color:var(--ui-ink);background:var(--ui-input);border-color:var(--ui-edge);
 }
 body[data-theme] .quality-severity,body[data-theme] .quality-scope,
 body[data-theme] .quality-list-tools {color:inherit;}
-body[data-theme] .topology-status.quality-partial {color:#d39b43;}
+body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
+.topology-body {overflow:auto;}
+.topology-body>.quality-scope,.topology-body>.quality-severity,
+.topology-body>.topology-metrics,.topology-body>.topology-status,
+.topology-body>.topology-filter-row,.topology-body>.quality-list-tools,
+.topology-body>.quality-navigation {flex:none;}
+.topology-issues {min-height:84px;}
 @media(max-height:700px){
   .topology-head {padding:9px 12px;}
   .topology-body {padding:8px 10px 4px;overflow:auto;}

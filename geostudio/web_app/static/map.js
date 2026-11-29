@@ -6313,6 +6313,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("topology-issues").replaceChildren();
     $("topology-prev").disabled=true;$("topology-next").disabled=true;
     $("topology-status").textContent=message;
+    $("topology-status").classList.remove("quality-partial");
     requestDraw();
   }
   function openTopologyPanel(scan=false){

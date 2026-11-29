@@ -286,3 +286,48 @@ def test_quality_center_ui_wires_scope_filters_navigation_and_stale_guard():
     assert 'toggleInspectorEdit(true);$("edit-field-A1")?.focus()' in js
     assert "queueMicrotask(scanTopology)" not in js
     assert "state.auditReport!==report" in js
+
+
+
+def test_quality_center_missing_id_redundant_vertex_and_a1_repair():
+    source=(MapBuilder()
+        .object("5310","",{"A1":"9"},_square(0,0,4,4))
+        .object("5310","A",{"A1":""},[(5,0),(5,0),(5,4),(9,4),(9,0)])
+        .build())
+    ws=PreviewWorkspace()
+    ws.load_map(source,"repair.MAP")
+    state=ws.editing_status()
+    result=ws.topology_audit(state["documentToken"],state["revision"],code="5310",attributes=True)
+    assert result["counts"]["missing_id"]==1
+    assert result["counts"]["missing_a1"]==1
+    assert result["counts"]["repeated_vertex"]==1
+    assert ws.export_copy(state["documentToken"])[1]==source
+    fid=next(i["ids"][0] for i in result["issues"] if i["kind"]=="missing_a1")
+    changed=ws.edit_fields(fid,{"A1":"17"},document_token=state["documentToken"],revision=state["revision"])
+    assert changed["revision"]!=state["revision"]
+    with pytest.raises(RuntimeError,match="Mapa zmieniła"):
+        ws.topology_audit(state["documentToken"],state["revision"],code="5310",attributes=True)
+    new=ws.topology_audit(state["documentToken"],changed["revision"],code="5310",attributes=True)
+    assert "missing_a1" not in new["counts"]
+    assert new["counts"]["repeated_vertex"]==1
+
+
+def test_quality_center_isolated_between_open_map_tabs():
+    app=create_app(multi_document=True)
+    with TestClient(app) as client:
+        auth={"X-GeoStudio-Token":app.state.api_token}
+        first=client.get("/api/documents",headers=auth).json()["documents"][0]
+        second=client.post("/api/documents",headers=auth).json()["id"]
+        def load(key, a1):
+            headers={**auth,"X-GeoStudio-Document":key}
+            raw=MapBuilder().object("5310","A",{"A1":a1},_square(0,0,4,4)).build()
+            response=client.post("/api/map",headers={**headers,"X-Map-Name":"test.MAP"},content=raw)
+            assert response.status_code==200,response.text
+            state=response.json()
+            return headers,{"documentToken":state["documentToken"],"revision":state["revision"],
+                            "code":"all","attributes":True}
+        h1,p1=load(first,"")
+        h2,p2=load(second,"15")
+        assert client.get("/api/topology/audit",headers=h1,params=p1).json()["counts"]=={"missing_a1":1}
+        assert client.get("/api/topology/audit",headers=h2,params=p2).json()["counts"]=={}
+        assert client.get("/api/topology/audit",headers=h2,params=p1).status_code==409

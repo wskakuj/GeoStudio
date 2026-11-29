@@ -7,6 +7,7 @@ overlap or touch and must not be auto-corrected together.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from functools import lru_cache
 from math import floor, hypot
 from shapely.geometry import Point, box
 from shapely.strtree import STRtree
@@ -91,6 +92,8 @@ def inspect_topology(entries, *, document_token: str, revision: int,
     pair_checks = 0
     node_tests = 0
     by_code = defaultdict(list)
+    # Build node grids only for touching pairs and keep memory bounded.
+    node_grid = lru_cache(maxsize=256)(_vertex_grid)
     repeated_values = Counter(
         str(entry.obj.fields.get("A1", "") or "").strip().casefold()
         for entry in included
@@ -190,8 +193,7 @@ def inspect_topology(entries, *, document_token: str, revision: int,
         # Display parts omit the structural closing P0/P1 records. Use
         # actual vertices of every contour, including holes and islands.
         vertices = tuple((p.x, p.y) for part in obj.display_parts for p in part[:-1])
-        grid = _vertex_grid(vertices) if len(vertices) <= 1500 else None
-        by_code[obj.code].append((entry, shape, vertices, grid))
+        by_code[obj.code].append((entry, shape, vertices))
 
     # Independent per-code STRtrees: compare only genuine same-code peers.
     for code, records in by_code.items():
@@ -199,7 +201,7 @@ def inspect_topology(entries, *, document_token: str, revision: int,
             continue
         geoms = [r[1] for r in records]
         tree = STRtree(geoms)
-        for first, (entry, shape, vertices, grid) in enumerate(records):
+        for first, (entry, shape, vertices) in enumerate(records):
             if pair_checks >= MAX_PAIR_CHECKS:
                 partial_reasons.add("pair_limit")
                 break
@@ -216,17 +218,17 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                     partial_reasons.add("pair_limit")
                     break
                 pair_checks += 1
-                other, neighbor, neighbor_vertices, neighbor_grid = records[second]
+                other, neighbor, neighbor_vertices = records[second]
                 try:
                     intersects = shape.intersects(neighbor)
                     if intersects:
                         common = shape.intersection(neighbor)
                         overlap = common.area if not common.is_empty else 0.
-                        if overlap > MIN_OVERLAP_AREA:
+                        duplicated = overlap > 0 and shape.equals(neighbor)
+                        if duplicated or overlap > MIN_OVERLAP_AREA:
                             # Same geometry is suspicious even with distinct
-                            # attributes. Automatic deletion is permitted
-                            # ONLY if ALL attributes match exactly.
-                            duplicated = shape.equals(neighbor)
+                            # attributes, even for very small polygons.
+                            # Offer deletion only for matching native attributes.
                             # :ID is the identity, not a semantic
                             # cadastral attribute. Naturally two distinct
                             # records cannot share the same :ID. Ignore
@@ -287,13 +289,14 @@ def inspect_topology(entries, *, document_token: str, revision: int,
                     # on the other's edge without an explicit native P.
                     # Do not require FOREIGN-CODE shared nodes.
                     if shape.distance(neighbor) <= NODE_TOLERANCE:
-                        if grid is None or neighbor_grid is None:
+                        if len(vertices) > 1500 or len(neighbor_vertices) > 1500:
                             partial_reasons.add("complex_nodes")
                             continue
                         if node_tests + len(vertices) + len(neighbor_vertices) > MAX_NODE_TESTS:
                             partial_reasons.add("node_limit")
                             continue
                         node_tests += len(vertices) + len(neighbor_vertices)
+                        grid, neighbor_grid = node_grid(vertices), node_grid(neighbor_vertices)
                         found = None
                         for src, dst, edge in (
                                 (vertices, neighbor_grid, neighbor.boundary),
