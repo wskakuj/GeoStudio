@@ -9,9 +9,9 @@ on:
         default: main
         type: string
       release_tag:
-        description: GitHub release tag (np. v2.0.109)
+        description: GitHub release tag (np. v2.0.110)
         required: true
-        default: v2.0.109
+        default: v2.0.110
         type: string
       publish:
         description: Publish a public release after all installer tests
@@ -94,7 +94,7 @@ jobs:
           retention-days: 7
 
   upgrade_test:
-    name: Test existing 2.0.108 installation upgrade
+    name: Test existing 2.0.109 installation upgrade
     needs: build
     runs-on: windows-latest
     timeout-minutes: 20
@@ -150,9 +150,9 @@ jobs:
           asset="GeoStudio2-Setup-${RELEASE_TAG#v}-x64.exe"
           test -f "$asset"
           cat > notes.txt <<EOF
-          Wydanie GeoStudio 2.0 dla Windows z logowaniem Firebase.
-          Rejestracja z kodem zaproszenia, panel administratora, limity komputerów
-          oraz licencje offline. Po aktualizacji wymagane jest aktywne konto.
+          Ulepszony formularz rejestracji: kod zaproszenia GS i osiem grup po cztery znaki.
+          Automatyczne przechodzenie między polami, obsługa wklejania całego kodu.
+          Logowanie Firebase, panel administratora, limity komputerów i licencje offline bez zmian.
           Instalator aktualizuje istniejącą instalację GeoStudio 2.0.
 
           Źródło: $SOURCE_SHA (main).
