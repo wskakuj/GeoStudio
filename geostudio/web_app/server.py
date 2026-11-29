@@ -42,7 +42,8 @@ UPLOAD_CHUNK = 1024 * 1024
 
 
 def create_app(workspace: PreviewWorkspace | None = None, *,
-               multi_document: bool = False, access_gate=None) -> FastAPI:
+               multi_document: bool = False, access_gate=None,
+               recovery_enabled: bool = False) -> FastAPI:
     raster_a1_cache = RasterA1Cache()
     comparison_lock = Lock()
     auto_calibration_lock = Lock()
@@ -59,7 +60,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     # Preserve the standalone single-document API for existing integrations.
     # The desktop launcher enables the tab shell; every tab is a separate
     # workspace, history, tile store and native file picker.
-    registry = DocumentRegistry(workspace) if multi_document else None
+    registry = DocumentRegistry(workspace,recovery_enabled=recovery_enabled) if multi_document else None
     base = make_session(None if multi_document else workspace)
     current = ContextVar("geostudio_document", default=base)
     state = ScopedAttribute(current, "workspace")
@@ -115,6 +116,9 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                     return JSONResponse({"detail": "Trwa aktualizacja GeoStudio."}, status_code=409)
                 tracked = True
             response = await next_handler(request)
+            if (tracked and scope is not None and registry.recovery_enabled and
+                    response.status_code < 400):
+                current.get().queue_recovery()
         finally:
             if tracked:
                 registry.end_operation()
@@ -248,7 +252,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         if registry is None:
             raise HTTPException(404, "Zakładki niedostępne.")
         try:
-            registry.close(document_id, discard=discard)
+            await run_in_threadpool(registry.close,document_id,discard=discard)
         except KeyError as exc:
             raise HTTPException(404, "Zakładka mapy została zamknięta.") from exc
         except ValueError as exc:
@@ -451,7 +455,14 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     async def open_map(request: Request):
         name = unquote(request.headers.get("x-map-name", "mapa.MAP"))
         try:
-            return state.load_map(await receive(request, MAX_MAP_BYTES), name)
+            raw=await receive(request,MAX_MAP_BYTES)
+            if registry is not None and registry.recovery_enabled:
+                session=current.get()
+                def load_upload():
+                    with session.native_lock:
+                        return session.native.open_uploaded(raw,name)
+                return await run_in_threadpool(load_upload)
+            return state.load_map(raw,name)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 

@@ -14,6 +14,9 @@ import json
 import os
 import re
 import tempfile
+from threading import RLock
+
+_STORE_LOCK = RLock()
 
 MAX_RECOVERY_MAP=80*1024*1024
 MAX_RECOVERY_TOPOLOGY=2*1024*1024
@@ -41,7 +44,7 @@ def _atomic_new(path: Path, content: bytes) -> None:
 
 
 class LocalRecoveryStore:
-    """One verified active snapshot per opened, physically selected source MAP."""
+    """One verified active snapshot per editing session, linked to its source identity."""
 
     def __init__(self, directory: Path):
         self.directory=Path(directory)
@@ -50,17 +53,36 @@ class LocalRecoveryStore:
     def _key(source: Path) -> str:
         return _digest(str(source.resolve()).casefold().encode("utf-8"))[:24]
 
+    @staticmethod
+    def upload_key(name: str, source_sha: str) -> str:
+        # A browser upload has no trusted OS path. It must never acquire
+        # permission to overwrite a file merely because its name matches.
+        return _digest(("upload\0"+name.casefold()+"\0"+source_sha).encode())[:24]
+
+    def _key_index(self,key: str) -> Path:
+        if not isinstance(key,str) or not re.fullmatch(r"[0-9a-f]{24}",key):
+            raise ValueError("Nieprawidłowy identyfikator kopii awaryjnej.")
+        return self.directory/(key+".json")
+
     def _index(self,source: Path) -> Path:
-        return self.directory/(self._key(source)+".json")
+        return self._key_index(self._key(source))
 
     def _metadata(self,source: Path) -> dict | None:
+        return self._metadata_key(self._key(source))
+
+    def _metadata_key(self,key: str) -> dict | None:
         try:
-            manifest=json.loads(self._index(source).read_bytes())
+            index=self._key_index(key)
+            if index.stat().st_size>8192:
+                return None
+            manifest=json.loads(index.read_bytes())
         except (OSError,ValueError,UnicodeDecodeError):
             return None
         if (not isinstance(manifest,dict) or
-                set(manifest)!={"format","sourceHash","mapHash","topologyHash",
-                                 "mapFile","topologyFile","savedAt","revision"} or
+                set(manifest) not in (
+                    {"format","sourceHash","mapHash","topologyHash","mapFile","topologyFile","savedAt","revision"},
+                    {"format","sourceHash","mapHash","topologyHash","mapFile","topologyFile","savedAt","revision","sourceName","sourceEPSG","sourceKey"}
+                ) or
                 manifest["format"]!="geostudio-recovery-v1" or
                 any(not isinstance(manifest[field],str) or
                     not re.fullmatch(r"[0-9a-f]{64}",manifest[field])
@@ -68,7 +90,16 @@ class LocalRecoveryStore:
                 type(manifest["revision"]) is not int or
                 not 0<=manifest["revision"]<1000000):
             return None
-        key=self._key(source)
+        if not isinstance(manifest["savedAt"],str) or len(manifest["savedAt"])>64:
+            return None
+        if "sourceName" in manifest:
+            name=manifest["sourceName"]
+            if (not isinstance(name,str) or
+                    not re.fullmatch(r"[^/\\\r\n\x00]{1,240}\.MAP",name,re.IGNORECASE) or
+                    manifest["sourceEPSG"] not in (None,2180,2176,2177,2178,2179) or
+                    not isinstance(manifest["sourceKey"],str) or
+                    not re.fullmatch(r"[0-9a-f]{24}",manifest["sourceKey"])):
+                return None
         for field,suffix in (("mapFile",".MAP"),
                              ("topologyFile",".json")):
             value=manifest[field]
@@ -80,8 +111,16 @@ class LocalRecoveryStore:
 
     def load(self,source: Path,source_sha: str) -> tuple[dict,bytes,bytes] | None:
         """Validate a complete candidate against the unmodified source file."""
-        manifest=self._metadata(source)
-        if manifest is None or manifest["sourceHash"]!=source_sha:
+        found=self.latest_for_source(self._key(source),source_sha)
+        return found[1] if found else None
+
+    def load_key(self,key: str,source_sha: str | None=None) -> tuple[dict,bytes,bytes] | None:
+        with _STORE_LOCK:
+            return self._load_key(key,source_sha)
+
+    def _load_key(self,key,source_sha=None):
+        manifest=self._metadata_key(key)
+        if manifest is None or (source_sha is not None and manifest["sourceHash"]!=source_sha):
             return None
         try:
             map_path=self.directory/manifest["mapFile"]
@@ -99,16 +138,79 @@ class LocalRecoveryStore:
         return manifest,map_bytes,topology_bytes
 
     def candidate(self,source: Path,source_sha: str) -> dict | None:
-        recovery=self.load(source,source_sha)
+        return self.candidate_source(self._key(source),source_sha)
+
+    def latest_for_source(self,source_key,source_sha):
+        """Find the newest verified journal for this exact input, including v1."""
+        with _STORE_LOCK:
+            records=[]
+            for index in self.directory.glob("*.json"):
+                key=index.stem
+                if not re.fullmatch(r"[0-9a-f]{24}",key):
+                    continue
+                meta=self._metadata_key(key)
+                if (meta and meta.get("sourceKey",key)==source_key and
+                        meta["sourceHash"]==source_sha):
+                    records.append((meta["savedAt"],key))
+            for _,key in sorted(records,reverse=True):
+                found=self._load_key(key,source_sha)
+                if found is not None:
+                    return key,found
+            return None
+
+    def candidate_source(self,source_key,source_sha):
+        found=self.latest_for_source(source_key,source_sha)
+        if found is None:
+            return None
+        key,(meta,raw,_)=found
+        return {"available":True,"savedAt":meta["savedAt"],"revision":meta["revision"],
+                "bytes":len(raw),"key":key,"generation":meta["mapFile"]}
+
+    def candidate_key(self,key,source_sha=None):
+        recovery=self.load_key(key,source_sha)
         if recovery is None:return None
         manifest,map_bytes,topology=recovery
         return {"available":True,"savedAt":manifest["savedAt"],
-                "revision":manifest["revision"],
-                "bytes":len(map_bytes)}
+                "revision":manifest["revision"],"bytes":len(map_bytes)}
+
+    def entries(self,limit=20) -> list[dict]:
+        """Only named, checksum-verified local snapshots are offered at startup.
+        Legacy journals remain available through reopening their source MAP.
+        No path to an original MAP is returned or opened by this catalog.
+        """
+        with _STORE_LOCK:
+            records=[]
+            for index in self.directory.glob("*.json"):
+                key=index.stem
+                if not re.fullmatch(r"[0-9a-f]{24}",key):
+                    continue
+                meta=self._metadata_key(key)
+                if meta and "sourceName" in meta:
+                    records.append((meta["savedAt"],key))
+            result=[]
+            for _,key in sorted(records,reverse=True):
+                loaded=self._load_key(key)
+                if loaded is None:
+                    continue
+                meta,raw,_=loaded
+                result.append({"key":key,"generation":meta["mapFile"],
+                    "name":meta["sourceName"],"savedAt":meta["savedAt"],
+                    "revision":meta["revision"],"bytes":len(raw)})
+                if len(result)>=limit:
+                    break
+            return result
 
     def discard(self,source: Path) -> bool:
-        """Drop the snapshot bound to this source path, if one exists."""
-        manifest=self._metadata(source)
+        return self.discard_key(self._key(source))
+
+    def discard_key(self,key: str,*,generation=None) -> bool:
+        with _STORE_LOCK:
+            return self._discard_key(key,generation)
+
+    def _discard_key(self,key,generation=None):
+        manifest=self._metadata_key(key)
+        if generation is not None and (not manifest or manifest["mapFile"]!=generation):
+            return False
         removed=False
         if manifest is not None:
             for field in ("mapFile","topologyFile"):
@@ -118,7 +220,7 @@ class LocalRecoveryStore:
                 except OSError:
                     pass
         try:
-            self._index(source).unlink()
+            self._key_index(key).unlink()
             removed=True
         except OSError:
             pass
@@ -126,6 +228,19 @@ class LocalRecoveryStore:
 
     def save(self,source: Path,source_sha: str,
              map_bytes: bytes,topology_bytes: bytes,revision: int) -> dict:
+        return self.save_key(self._key(source),source_sha,map_bytes,topology_bytes,revision)
+
+    def save_key(self,key,source_sha,map_bytes,topology_bytes,revision,*,name=None,epsg=None,source_key=None):
+        with _STORE_LOCK:
+            return self._save_key(key,source_sha,map_bytes,topology_bytes,revision,name,epsg,source_key or key)
+
+    def _save_key(self,key,source_sha,map_bytes,topology_bytes,revision,name,epsg,source_key):
+        index=self._key_index(key)
+        self._key_index(source_key)
+        if name is not None and (not isinstance(name,str) or
+                not re.fullmatch(r"[^/\\\r\n\x00]{1,240}\.MAP",name,re.IGNORECASE) or
+                epsg not in (None,2180,2176,2177,2178,2179)):
+            raise ValueError("Nieprawidłowa nazwa lub układ kopii awaryjnej.")
         if (not isinstance(source_sha,str) or
                 not re.fullmatch(r"[0-9a-f]{64}",source_sha) or
                 not 0<len(map_bytes)<=MAX_RECOVERY_MAP or
@@ -133,11 +248,11 @@ class LocalRecoveryStore:
                 type(revision) is not int or not 0<=revision<1000000):
             raise ValueError("Nieprawidłowe dane zapisu awaryjnego.")
         self.directory.mkdir(parents=True,exist_ok=True)
-        prefix=self._key(source)
+        prefix=key
         nonce=token_hex(8)
         map_name=f"{prefix}.{nonce}.MAP"
         topo_name=f"{prefix}.{nonce}.json"
-        previous=self._metadata(source)
+        previous=self._metadata_key(key)
         manifest={
             "format":"geostudio-recovery-v1",
             "sourceHash":source_sha,
@@ -148,10 +263,12 @@ class LocalRecoveryStore:
             "savedAt":datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "revision":revision,
         }
+        if name is not None:
+            manifest.update(sourceName=name,sourceEPSG=epsg,sourceKey=source_key)
         try:
             _atomic_new(self.directory/map_name,map_bytes)
             _atomic_new(self.directory/topo_name,topology_bytes)
-            _atomic_new(self._index(source),
+            _atomic_new(index,
                         json.dumps(manifest,separators=(",",":")).encode())
         except Exception:
             # The old manifest continues to be authoritative until replaced.
@@ -165,4 +282,5 @@ class LocalRecoveryStore:
                     try:(self.directory/previous[field]).unlink()
                     except OSError:pass
         return {"saved":True,"revision":revision,
-                "bytes":len(map_bytes),"savedAt":manifest["savedAt"]}
+                "bytes":len(map_bytes),"savedAt":manifest["savedAt"],
+                "generation":map_name}

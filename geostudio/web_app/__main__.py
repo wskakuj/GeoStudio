@@ -331,7 +331,8 @@ def main(argv=None):
         workspace.load_map(args.map.read_bytes(), args.map.name)
 
     # Only the signed update path in DocumentNativeBridge may install releases.
-    app = create_app(workspace, multi_document=True, access_gate=gate)
+    app = create_app(workspace, multi_document=True, access_gate=gate,
+                     recovery_enabled=not args.browser)
     stop_auth = threading.Event()
     auth_worker = threading.Thread(target=gate.run, args=(stop_auth,),
                                    daemon=True, name="GeoStudioFirebase")
@@ -413,9 +414,17 @@ def main(argv=None):
         def close_editor_for_update():
             window.destroy()
             return closed.wait(timeout=5)
+        def show_close_notice(message):
+            if os.name == "nt":
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None,message,
+                    "GeoStudio — kopia awaryjna",0x30)
+            else:
+                _say(message)
         native_picker = DocumentNativeBridge(app.state.documents, access_gate=gate,
                                              auto_check=not args.no_update_check,
-                                             close_window=close_editor_for_update)
+                                             close_window=close_editor_for_update,
+                                             close_notice=show_close_notice)
         window = webview.create_window(
             "GeoStudio 2.0",
             address, width=1480, height=940, min_size=(960, 640),

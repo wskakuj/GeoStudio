@@ -108,7 +108,7 @@
     updateControls();
     return tab;
   }
-  async function newTab(openNative=false,file=null,style=null){
+  async function newTab(openNative=false,file=null,style=null,recovery=null){
     if(!accessActive){error("Brak aktywnego dostępu. Zapisz otwarte mapy.");return false;}
     if(creating){error("Trwa otwieranie nowej zakładki.");return false;}
     if(tabs.size>=limit){error("Limit: "+limit+" otwarte mapy. Zamknij jedną zakładkę.");return false;}
@@ -119,7 +119,8 @@
       await tab.loaded;
       const editor=tab.frame.contentWindow.GeoStudioDocument;
       if(!editor)throw Error("Nie udało się uruchomić edytora zakładki.");
-      if(file)await editor.openFile(file,style);
+      if(recovery)await editor.restoreRecovery(recovery);
+      else if(file)await editor.openFile(file,style);
       else if(openNative)await editor.openPicker();
       return true;
     }catch(e){error(e.message);return false;}
@@ -133,11 +134,11 @@
       // zamykamy ją mimo to, bo inaczej użytkownik zostaje bez wyjścia.
       const forced=window.confirm(
         "Mapa zgłasza trwającą operację.\n\n"+
-        "Zamknąć zakładkę mimo to? Niezapisane zmiany przepadną.");
+        "Spróbować zamknąć zakładkę? Program zabezpieczy zatwierdzone zmiany. Niezakończony szkic może przepaść.");
       if(!forced){error("Poczekaj na zakończenie operacji w tej mapie.");return;}
     }
     const dirty=!!snapshot.dirty;
-    if(dirty&&!window.confirm("Mapa "+(snapshot.name||"")+" ma niezapisane zmiany. Zamknąć bez zapisu?"))return;
+    if(dirty&&!window.confirm("Mapa "+(snapshot.name||"")+" ma niezapisane zmiany. Zamknąć bez zapisywania do MAP, zachowując kopię awaryjną w aplikacji Windows?"))return;
     tab.close.disabled=true;
     try{
       await request("/api/documents/"+encodeURIComponent(id)+"?discard="+(dirty?"true":"false"),{method:"DELETE"});
@@ -446,6 +447,62 @@
       tick();
     });
   }
+  const recoveryDialog=$("recovery-dialog");
+  let recoveryRecords=[],recoveryRestoring=false;
+  async function refreshRecovery(){
+    const bridge=await waitForBridge();
+    if(!bridge?.list_recoveries||!accessActive)return false;
+    recoveryRecords=await bridge.list_recoveries();
+    $("recover-maps").hidden=false;
+    const list=$("recovery-list");list.replaceChildren();
+    for(const entry of recoveryRecords){
+      const option=document.createElement("option");
+      option.value=entry.key;
+      const date=new Date(entry.savedAt);
+      option.textContent=entry.name+" — "+(Number.isNaN(date.getTime())?entry.savedAt:date.toLocaleString("pl-PL"))+" (wersja "+entry.revision+")";
+      list.append(option);
+    }
+    if(recoveryRecords.length)list.selectedIndex=0;
+    $("recovery-restore").disabled=!recoveryRecords.length;
+    return !!recoveryRecords.length;
+  }
+  async function openRecoveryDialog(){
+    try{
+      if(await refreshRecovery()){
+        $("recovery-status").textContent="";
+        if(!recoveryDialog.open)recoveryDialog.showModal();
+        return true;
+      }
+    }catch(e){error("Kopie awaryjne: "+e.message);}
+    return false;
+  }
+  $("recover-maps").addEventListener("click",async()=>{
+    if(!await openRecoveryDialog())error("Brak dostępnych lokalnych kopii awaryjnych.");
+  });
+  $("recovery-later").addEventListener("click",()=>{if(!recoveryRestoring)recoveryDialog.close();});
+  recoveryDialog.addEventListener("cancel",ev=>{if(recoveryRestoring)ev.preventDefault();});
+  $("recovery-restore").addEventListener("click",async()=>{
+    if(recoveryRestoring)return;
+    const record=recoveryRecords.find(r=>r.key===$("recovery-list").value);
+    if(!record)return;
+    recoveryRestoring=true;
+    $("recovery-restore").disabled=true;$("recovery-later").disabled=true;
+    $("recovery-status").textContent="Odzyskiwanie mapy…";
+    try{
+      const tab=[...tabs.values()].find(t=>!getStatus(t).loaded&&!getStatus(t).busy);
+      if(tab){
+        select(tab.id);await tab.loaded;
+        await tab.frame.contentWindow.GeoStudioDocument.restoreRecovery(record);
+      }else if(!await newTab(false,null,null,record))throw Error("Nie udało się odzyskać mapy w nowej zakładce.");
+      recoveryDialog.close();
+      await refreshRecovery();
+    }catch(e){$("recovery-status").textContent=e.message;}
+    finally{
+      recoveryRestoring=false;
+      $("recovery-later").disabled=false;
+      $("recovery-restore").disabled=!recoveryRecords.length;
+    }
+  });
   async function initVersionBadge(){
     const badge=$("app-version");
     if(!badge)return;
@@ -498,7 +555,7 @@
   window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style)};
   $("add-tab").addEventListener("click",()=>newTab());
   window.addEventListener("beforeunload",event=>{
-    if([...tabs.values()].some(tab=>getStatus(tab).dirty)){
+    if(!window.pywebview?.api?.document_call&&[...tabs.values()].some(tab=>getStatus(tab).dirty)){
       event.preventDefault();event.returnValue="";
     }
   });
@@ -595,6 +652,14 @@
       for(const id of result.documents)append(id);
       if(tabs.size)select([...tabs.keys()][0]);else await newTab();
       updateControls();
+      await Promise.all([...tabs.values()].map(tab=>tab.loaded));
+      if(!startupUsed){
+        const available=await refreshRecovery().catch(e=>{error("Kopie awaryjne: "+e.message);return false;});
+        if(available&&!startupUsed){
+          recoveryDialog.showModal();
+          await new Promise(resolve=>recoveryDialog.addEventListener("close",resolve,{once:true}));
+        }
+      }else refreshRecovery().catch(()=>{});
       initVersionBadge();
     }catch(e){error(e.message);}
   }

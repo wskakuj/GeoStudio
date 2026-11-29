@@ -18,7 +18,7 @@
   };
   // Never use an unscoped desktop bridge from a document frame. The
   // top-level bridge validates the document ID and the operation allowlist.
-  const scopedMethods=["open_map","open_raster","open_libraries","save_recovery","restore_recovery",
+  const scopedMethods=["open_map","open_raster","open_libraries","save_recovery","restore_recovery","restore_saved_session",
     "save_map","save_over_source","save_base_map","save_baked_map","save_tiled_export","save_generated_export"];
   const nativeAPI=()=>{
     if(!documentId)return window.pywebview?.api;
@@ -250,6 +250,9 @@
             "Zmiany są w pamięci i w lokalnej kopii awaryjnej: "+
             (saved.savedAt||"teraz")+
             ". Oryginalny MAP pozostaje niezmieniony.";
+        }else if(state.edit?.dirty&&state.edit.documentToken===tokenBefore&&
+                  state.edit.revision===revisionBefore){
+          throw Error(saved?.reason||"Kopia awaryjna nie została utworzona.");
         }
       }catch(error){
         $("dirty-marker").title="Nie udało się zapisać kopii awaryjnej: "+
@@ -709,7 +712,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
                   "X-Map-Name":encodeURIComponent(file.name)},
         body: file
       });
-      return finishOpeningMap(meta);
+      const opened=finishOpeningMap(meta);
+      await offerRecovery(meta);
+      return opened;
     } catch (error) {
       inform("Nie udało się otworzyć MAP: " + error.message, true);
       return false;
@@ -1020,6 +1025,25 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     return chooseMapHere();
   }
+  async function offerRecovery(meta){
+    const candidate=meta.recoveryAvailable;
+    if(!candidate||!nativeAPI()?.restore_recovery)return;
+    const consent=window.confirm(
+      "Wykryto kopię awaryjną niezapisanych zmian z "+candidate.savedAt+
+      " (wersja "+candidate.revision+").\n\n"+
+      "Odtworzyć poprzednią sesję GeoStudio? Oryginalny MAP pozostanie nienaruszony.");
+    if(!consent)return;
+    busy(true,"Odzyskiwanie zmian z kopii awaryjnej");
+    try{
+      const restored=await nativeAPI().restore_recovery();
+      if(restored?.restored){
+        finishOpeningMap(restored.metadata);
+        inform("Odzyskano niezapisane zmiany. Zapisz mapę, aby je zachować.");
+      }
+    }catch(error){
+      inform("Nie udało się odzyskać zmian: "+(error.message||String(error)),true);
+    }finally{busy(false);}
+  }
   async function chooseMapHere() {
     if(pickerBusy||state.editBusy)return;
     if(nativeAPI()?.open_map){
@@ -1034,29 +1058,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
               inform(answer.metadata.topologyWarning,true);
             if(answer.metadata.visualWarning)
               inform(answer.metadata.visualWarning,true);
-            if(answer.metadata.recoveryAvailable&&
-               nativeAPI()?.restore_recovery){
-              const candidate=answer.metadata.recoveryAvailable;
-              const consent=window.confirm(
-                "Wykryto kopię awaryjną niezapisanych zmian z "+candidate.savedAt+
-                " (wersja "+candidate.revision+").\n\n"+
-                "Odtworzyć poprzednią sesję GeoStudio? "+
-                "Oryginalny plik MAP pozostanie nienaruszony.");
-              if(consent){
-                busy(true,"Odzyskiwanie zmian z kopii awaryjnej");
-                try{
-                  const restored=await nativeAPI().restore_recovery();
-                  if(restored?.restored){
-                    finishOpeningMap(restored.metadata);
-                    inform("Odzyskano niezapisane zmiany. "+
-                      "Zapisz je jako NOWY MAP; źródło pozostaje chronione.");
-                  }
-                }catch(error){
-                  inform("Nie udało się odzyskać zmian: "+
-                    (error.message||String(error)),true);
-                }finally{busy(false);}
-              }
-            }
+            await offerRecovery(answer.metadata);
           }
       }catch(error){
         inform("Nie udało się otworzyć okna wyboru mapy: "+(error?.message||String(error)),true);
@@ -3902,6 +3904,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("raster-gcp-cancel").disabled=auto||!gcpView.pending;
     $("raster-gcp-apply").disabled=auto||raster.gcps.length<3;
     $("raster-gcp-undo").disabled=auto||!raster.gcps.length;
+    $("raster-gcp-delete-selected").disabled=auto||
+      !Number.isInteger(gcpView.activeIndex)||gcpView.activeIndex<0||
+      gcpView.activeIndex>=raster.gcps.length;
     $("raster-visual-status").textContent=message||
       (gcpView.waiting?"Teraz kliknij odpowiednik na mapie lub zmień punkt na obrazie.":
       raster.gcps.length+" par. Kliknij kolejny punkt na obrazie.");
@@ -3914,7 +3919,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       item.title=raster.automatic?"Punkt pomocniczy wyliczony z automatycznej transformacji; nie jest zmierzonym GCP.":"Przeciągnij punkt na rastrze lub mapie";
       item.addEventListener("click",()=>{
         gcpView.activeIndex=i;gcpView.pending=null;gcpView.waiting=false;
-        updateGcpUi("Przeciągnij zaznaczony punkt "+(i+1)+" na obrazie lub mapie.");
+        updateGcpUi("Przeciągnij zaznaczony punkt "+(i+1)+" na obrazie lub mapie albo usuń jego parę.");
       });
       item.textContent=(i+1)+". raster "+
         Math.round(pt.u)+","+Math.round(pt.v)+" ↔ mapa "+
@@ -4117,7 +4122,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }else if(raster.gcps.length<3&&raster.affine){
       raster.affine=null;
       rasterInfo("Za mało par GCP. Raster wymaga ponownej kalibracji.");
-      updateGcpUi("Potrzebne są co najmniej 3 pary GCP.");
+      updateGcpUi("Potrzebne są co najmniej 3 pary GCP. Ostatnia zapisana kalibracja pozostaje do czasu poprawnego dopasowania.");
     }else updateGcpUi("Punkt poprawiony. Po dodaniu 3 par oblicz dopasowanie.");
   }
   function setupVisualCalibration(){
@@ -4200,11 +4205,16 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       gcpView.pending=null;gcpView.waiting=false;
       updateGcpUi("Anulowano oczekujący punkt. Kliknij nowy na obrazie.");
     });
-    link("raster-gcp-undo",()=>{
-      raster.gcps.pop();if(!raster.gcps.length)raster.automatic=false;
+    function removePair(index){
+      if(gcpView.autoRun||gcpView.autoPreview||gcpView.dragging||gcpView.mapDragging||
+         !Number.isInteger(index)||index<0||index>=raster.gcps.length)return;
+      raster.gcps.splice(index,1);
+      if(!raster.gcps.length)raster.automatic=false;
       gcpView.waiting=false;gcpView.pending=null;
       gcpView.activeIndex=null;finishGcpAdjustment();
-    });
+    }
+    link("raster-gcp-undo",()=>removePair(raster.gcps.length-1));
+    link("raster-gcp-delete-selected",()=>removePair(gcpView.activeIndex));
     link("raster-gcp-auto",startAutoCalibration);
     link("raster-gcp-auto-discard",discardAutoCalibration);
     link("raster-gcp-auto-apply",acceptAutoCalibration);
@@ -8089,6 +8099,12 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       ev.preventDefault();openReplaceDialog();return;
     }
     if(typing)return;
+    // Delete in the calibration workspace must never delete a MAP feature.
+    if(gcpView.open&&ev.key==="Delete"&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey){
+      ev.preventDefault();
+      if(!$("raster-gcp-delete-selected").disabled)$("raster-gcp-delete-selected").click();
+      return;
+    }
     if(!ev.ctrlKey&&!ev.metaKey&&!ev.altKey&&ev.key.toLowerCase()==="f"){
       ev.preventDefault();openFindDialog();return;
     }
@@ -8752,6 +8768,19 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   if(documentId){
     window.GeoStudioDocument={
       status:editorStatus,openPicker:chooseMapHere,saveCopy:downloadMapCopy,
+      restoreRecovery:async(record)=>{
+        if(state.meta)throw Error("Odzyskaj kopię w pustej zakładce.");
+        const bridge=nativeAPI();
+        if(!bridge?.restore_saved_session)throw Error("Mostek odzyskiwania jest niedostępny.");
+        busy(true,"Odzyskiwanie kopii awaryjnej");
+        try{
+          const restored=await bridge.restore_saved_session(record.key,record.generation);
+          if(!restored?.restored)throw Error("Nie odtworzono kopii.");
+          finishOpeningMap(restored.metadata);
+          inform("Odzyskano niezapisane zmiany. Zapisz kopię mapy na dysku.");
+          return true;
+        }finally{busy(false);}
+      },
       openFile:async(file,style)=>{
         if(state.meta)throw Error("Zakładka ma już otwartą mapę.");
         const ok=await openMap(file,true);

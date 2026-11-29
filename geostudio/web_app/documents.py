@@ -23,6 +23,58 @@ class DocumentSession:
     tile_exports: TiledArchiveStore
     native: NativeMapPicker
     native_lock: RLock = field(default_factory=RLock)
+    recovery_lock: RLock = field(default_factory=RLock)
+    recovery_timer: threading.Timer | None = None
+    recovery_pending: bool = False
+    recovery_stopped: bool = False
+    recovery_error: str = ""
+
+    def queue_recovery(self):
+        # A fixed short coalescing interval, not a trailing debounce:
+        # continuous drawing must still produce periodic checkpoints.
+        with self.recovery_lock:
+            if self.recovery_stopped:
+                return
+            self.recovery_pending = True
+            if self.recovery_timer is None:
+                timer = threading.Timer(1.0, self._write_recovery)
+                timer.daemon = True
+                self.recovery_timer = timer
+                timer.start()
+
+    def _write_recovery(self):
+        with self.recovery_lock:
+            if self.recovery_stopped:
+                return
+            self.recovery_pending = False
+        try:
+            with self.native_lock:
+                if not self.recovery_stopped:
+                    self.native.save_recovery()
+                    self.recovery_error = ""
+        except Exception as exc:
+            self.recovery_error = str(exc)
+        finally:
+            with self.recovery_lock:
+                self.recovery_timer = None
+                if self.recovery_pending and not self.recovery_stopped:
+                    self.queue_recovery()
+
+    def flush_recovery(self):
+        # Stop queued writes before the final synchronous checkpoint.
+        with self.recovery_lock:
+            self.recovery_stopped = True
+            self.recovery_pending = False
+            if self.recovery_timer is not None:
+                self.recovery_timer.cancel()
+                self.recovery_timer = None
+        with self.native_lock:
+            return self.native.flush_recovery()
+
+    def resume_recovery(self):
+        with self.recovery_lock:
+            self.recovery_stopped = False
+        self.queue_recovery()
 
 
 def make_session(workspace=None):
@@ -32,8 +84,10 @@ def make_session(workspace=None):
 
 
 class DocumentRegistry:
-    def __init__(self, initial=None):
+    def __init__(self, initial=None, *, recovery_enabled=False):
         self._lock = RLock()
+        self.recovery_enabled = recovery_enabled
+        self._close_frozen = False
         self._sessions = {}
         self._operations = 0
         self._update_frozen = False
@@ -41,8 +95,8 @@ class DocumentRegistry:
 
     def create(self, workspace=None):
         with self._lock:
-            if self._update_frozen:
-                raise ValueError("Trwa aktualizacja GeoStudio.")
+            if self._update_frozen or self._close_frozen:
+                raise ValueError("Trwa aktualizacja lub zamykanie GeoStudio.")
             if len(self._sessions) >= MAX_DOCUMENTS:
                 raise ValueError(f"Można otworzyć maksymalnie {MAX_DOCUMENTS} mapy naraz.")
             key = token_hex(16)
@@ -62,11 +116,21 @@ class DocumentRegistry:
 
     def close(self, key, *, discard=False):
         with self._lock:
-            if self._update_frozen:
-                raise ValueError("Trwa aktualizacja GeoStudio.")
+            if self._update_frozen or self._close_frozen:
+                raise ValueError("Trwa aktualizacja lub zamykanie GeoStudio.")
             session = self.get(key)
             if session.workspace.editing_status().get("dirty") and not discard:
                 raise ValueError("Mapa ma niezapisane zmiany.")
+            if self.recovery_enabled:
+                # The DELETE itself is tracked. Never race an unfinished edit
+                # or a native Save As dialog and then discard its workspace.
+                if self._operations > 1:
+                    raise ValueError("Poczekaj na zakończenie operacji przed zamknięciem.")
+                try:
+                    session.flush_recovery()
+                except Exception as exc:
+                    session.resume_recovery()
+                    raise ValueError("Nie można zamknąć mapy: nie zapisano kopii awaryjnej. "+str(exc)) from exc
             del self._sessions[key]
             # Any in-flight request holds its own reference to this isolated
             # session; it can never modify a different tab.
@@ -75,7 +139,7 @@ class DocumentRegistry:
     def begin_operation(self):
         """Track all native and mutating HTTP operations across every tab."""
         with self._lock:
-            if self._update_frozen:
+            if self._update_frozen or self._close_frozen:
                 return False
             self._operations += 1
             return True
@@ -88,7 +152,7 @@ class DocumentRegistry:
         # No new mutation may enter between the last dirty check and shutdown.
         # Fail fast instead of waiting for a long-running save or import.
         with self._lock:
-            if self._update_frozen or self._operations:
+            if self._update_frozen or self._close_frozen or self._operations:
                 return False
             if any(s.workspace.editing_status().get("dirty") for s in self._sessions.values()):
                 return False
@@ -99,20 +163,42 @@ class DocumentRegistry:
         with self._lock:
             self._update_frozen = False
 
+    def flush_for_close(self):
+        """Freeze committed revisions, then checkpoint EVERY open tab."""
+        if not self.recovery_enabled:
+            return
+        with self._lock:
+            if self._close_frozen:
+                return
+            if self._operations or self._update_frozen:
+                raise ValueError("Poczekaj na zakończenie edycji lub zapisu i zamknij ponownie.")
+            self._close_frozen = True
+            sessions = list(self._sessions.values())
+        try:
+            for session in sessions:
+                session.flush_recovery()
+        except Exception:
+            with self._lock:
+                self._close_frozen = False
+            for session in sessions:
+                session.resume_recovery()
+            raise
+
 
 class DocumentNativeBridge:
     """Only these existing, document-scoped operations reach the native picker."""
     _ALLOWED = frozenset({"open_map", "open_raster", "open_libraries", "save_recovery",
-                          "restore_recovery", "save_map", "save_over_source",
+                          "restore_recovery", "restore_saved_session", "save_map", "save_over_source",
                           "save_base_map", "save_baked_map", "save_tiled_export",
                           "save_generated_export"})
 
-    def __init__(self, registry, access_gate=None, auto_check=True, close_window=None):
+    def __init__(self, registry, access_gate=None, auto_check=True, close_window=None, close_notice=None):
         self._registry = registry
         self._access_gate = access_gate
         self._auto_check = auto_check
         self._auto_checked = False
         self._close_window = close_window
+        self._close_notice = close_notice
         self._update_lock = threading.Lock()
         self._progress_lock = threading.Lock()
         self._cancel_download = threading.Event()
@@ -132,6 +218,25 @@ class DocumentNativeBridge:
                 return getattr(session.native, operation)(*args)
         finally:
             self._registry.end_operation()
+
+    def list_recoveries(self):
+        if not self._registry.recovery_enabled:
+            return []
+        if self._access_gate is not None and not self._access_gate.allows_native("restore_saved_session"):
+            raise PermissionError("Odzyskiwanie wymaga aktywnego dostępu.")
+        from .native_picker import preference_file
+        from .recovery import LocalRecoveryStore
+        # Do not offer the journal of a recovered or actively edited tab again.
+        active=set()
+        for key in self._registry.ids():
+            try:
+                session=self._registry.get(key)
+            except KeyError:
+                continue
+            if session.workspace.editing_status().get("dirty") and session.native._recovery_generation:
+                active.add(session.native._recovery_key)
+        return [r for r in LocalRecoveryStore(preference_file().parent/"recovery").entries()
+                if r["key"] not in active]
 
     def change_account(self) -> dict:
         """Open a fresh login without killing this potentially dirty workspace."""
@@ -215,7 +320,18 @@ class DocumentNativeBridge:
         # Native X / Alt+F4 cannot interrupt the protected staging operation.
         # Closing is allowed once the user cancels or verified staging succeeds.
         with self._progress_lock:
-            return self._progress["phase"] not in ("checking", "downloading", "verifying", "ready", "finalizing")
+            phase = self._progress["phase"]
+        if phase in ("checking", "downloading", "verifying", "ready", "finalizing"):
+            return False
+        if phase == "closing" or not self._registry.recovery_enabled:
+            return True
+        try:
+            self._registry.flush_for_close()
+            return True
+        except Exception as exc:
+            if self._close_notice is not None:
+                self._close_notice("Nie zamknięto GeoStudio, aby chronić zmiany. "+str(exc))
+            return False
 
     def install_update(self, expected_version=None) -> dict:
         from . import secure_update
