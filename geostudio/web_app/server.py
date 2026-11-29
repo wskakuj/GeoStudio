@@ -24,7 +24,7 @@ from .data import (
 )
 from .underlay_wms import (list_layers as wms_layers,
                            map_image as wms_map_image)
-from .underlay_raster import prepare_raster, fit_gcp_payload, MAX_RASTER_BYTES
+from .underlay_raster import prepare_raster, fit_gcp_payload, auto_gcp_payload, MAX_RASTER_BYTES
 from .underlay_crs import verified_prj_epsg, convert_point, MAX_PRJ
 from . import raster_memory
 from .raster_a1_cache import (RasterA1Cache, RasterOCRBusy, RasterPreviewMissing,
@@ -45,6 +45,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                multi_document: bool = False, access_gate=None) -> FastAPI:
     raster_a1_cache = RasterA1Cache()
     comparison_lock = Lock()
+    auto_calibration_lock = Lock()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -616,6 +617,45 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         if not meta.get("loaded") or request.headers.get("x-map-token") != meta.get("documentToken"):
             raise HTTPException(409, "Aktywna mapa uległa zmianie.")
         return meta["rasterMapKey"]
+
+    @app.post("/api/underlay/raster/auto-calibrate")
+    async def auto_calibrate_raster(request: Request):
+        """Read-only proposal, bound to the exact raster and working-map revision."""
+        from shapely.errors import GEOSException
+        map_key = raster_key(request)
+        revision = request.headers.get("x-map-revision", "")
+        try:
+            digest = raster_digest(request.headers.get("x-raster-digest"))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        identity = state.comparison_identity()
+        if revision != str(identity[1]):
+            raise HTTPException(409, "Mapa zmieniła się. Ponów kalibrację.")
+        if not auto_calibration_lock.acquire(blocking=False):
+            raise HTTPException(409, "Trwa automatyczna kalibracja innego rastra.")
+        try:
+            raw = await receive(request, MAX_RASTER_BYTES)
+            if not raw:
+                raw = await run_in_threadpool(raster_memory.raster_bytes, map_key, digest)
+            if not raw:
+                raise HTTPException(404, "Dodaj plik rastra ponownie.")
+            if sha256(raw).hexdigest() != digest:
+                raise HTTPException(400, "Plik nie odpowiada wybranemu rastrowi.")
+            snapshot = state.comparison_snapshot("5216")
+            if snapshot.identity != identity:
+                raise HTTPException(409, "Mapa zmieniła się. Ponów kalibrację.")
+            result = await run_in_threadpool(auto_gcp_payload, raw, snapshot.objects)
+            if state.comparison_identity() != identity:
+                raise HTTPException(409, "Mapa zmieniła się podczas kalibracji.")
+            raster_key(request)
+            return {**result, "digest": digest, "revision": snapshot.revision,
+                    "documentToken": snapshot.token}
+        except (ValueError, GEOSException) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except ImportError as exc:
+            raise HTTPException(503, "Automatyczna kalibracja jest niedostępna. Użyj GCP ręcznie.") from exc
+        finally:
+            auto_calibration_lock.release()
 
     @app.get("/api/underlay/calibrations")
     async def saved_rasters(request: Request):

@@ -1,0 +1,114 @@
+"""Whole-footprint registration, API guards, and review-only UI regression."""
+from hashlib import sha256
+from pathlib import Path
+import shutil
+import subprocess
+
+import cv2 as cv
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import MapBuilder
+from geostudio.web_app.auto_calibration import estimate_calibration
+from geostudio.web_app.data import PreviewWorkspace
+from geostudio.web_app.server import create_app
+from geostudio.web_app import raster_memory
+
+
+def synthetic_sheet():
+    local = [
+        [(0,0),(140,0),(180,170),(50,180),(0,0)],
+        [(140,0),(230,40),(300,230),(180,170),(140,0)],
+        [(50,180),(180,170),(300,230),(200,370),(65,310),(50,180)],
+        [(0,0),(50,180),(65,310),(-80,240),(-100,55),(0,0)],
+    ]
+    rings = [[(5846000+n,7524000+e) for n,e in ring] for ring in local]
+    origin = np.array([7524000,-5846000])
+    matrix = np.array([[1.1,-.28],[.28,1.1]])
+    offset = np.array([130,410.])
+    image = np.full((640,720),247,np.uint8)
+    expected = []
+    builder = MapBuilder()
+    for i, ring in enumerate(rings):
+        xy = (np.asarray(ring)[:,::-1]*[1,-1]-origin)@matrix.T+offset
+        expected.extend(xy+.5)
+        cv.polylines(image,[np.round(xy).astype(np.int32)],True,30,3,cv.LINE_AA)
+        builder.object("5216",str(i),{"A2":str(i)},ring)
+    return image,rings,np.asarray(expected),builder.build()
+
+
+def test_source_pixel_scale_and_native_axes():
+    image,rings,expected,_ = synthetic_sheet()
+    result = estimate_calibration(image,rings,(1440,1280))
+    error = np.linalg.norm(np.vstack(result["overlay"])-2*expected,axis=1)
+    assert error.max() < 5
+    assert result["agreement"] > .9
+    assert len(result["points"]) == 4
+    assert "rmse" not in result
+
+
+def test_blank_and_symmetric_sheets_abstain():
+    image,rings,_,_ = synthetic_sheet()
+    with pytest.raises(ValueError):
+        estimate_calibration(np.full_like(image,255),rings,(720,640))
+    image = np.full((640,640),255,np.uint8)
+    rings = []
+    for i in range(2):
+        for j in range(2):
+            x,y=i*100,j*100
+            ring=[(y,x),(y+100,x),(y+100,x+100),(y,x+100),(y,x)]
+            rings.append(ring)
+            cv.polylines(image,[np.rint(np.asarray(ring)[:,::-1]*[2,-2]+[120,520]).astype(np.int32)],
+                         True,0,3)
+    with pytest.raises(ValueError,match="niepewne|dopasowania"):
+        estimate_calibration(image,rings,(640,640))
+
+
+def test_api_is_revision_bound_and_read_only(tmp_path, monkeypatch):
+    image,rings,expected,map_bytes = synthetic_sheet()
+    raw = cv.imencode(".png",image)[1].tobytes()
+    digest = sha256(raw).hexdigest()
+    workspace = PreviewWorkspace()
+    workspace.load_map(map_bytes,"synthetic.MAP")
+    app = create_app(workspace)
+    identity = workspace.comparison_identity()
+    headers = {"X-GeoStudio-Token":app.state.api_token,"X-Map-Token":identity[0],
+               "X-Map-Revision":str(identity[1]),"X-Raster-Digest":digest}
+    path = "/api/underlay/raster/auto-calibrate"
+    monkeypatch.setattr(raster_memory,"preference_file",lambda:tmp_path/"settings.json")
+    with TestClient(app) as client:
+        assert client.post(path,content=raw).status_code == 403
+        assert client.post(path,content=raw,headers={**headers,"X-Map-Token":"wrong"}).status_code == 409
+        assert client.post(path,content=raw,headers={**headers,"X-Map-Revision":"-1"}).status_code == 409
+        assert client.post(path,content=raw,headers={**headers,"X-Raster-Digest":"0"*64}).status_code == 400
+        response = client.post(path,content=raw,headers=headers)
+        assert response.status_code == 200,response.text
+        result = response.json()
+        assert result["digest"] == digest
+        assert result["documentToken"] == identity[0]
+        assert result["revision"] == identity[1]
+        assert workspace.comparison_identity() == identity
+        assert not (tmp_path/"raster-calibrations.sqlite3").exists()
+        assert np.linalg.norm(np.vstack(result["overlay"])-expected,axis=1).max() < 3
+        a,b,c,d,e,f = result["coefficients"]
+        for ring,pixels in zip(rings,result["overlay"]):
+            for (n,east),(u,v) in zip(ring,pixels):
+                assert a*u+b*v+c == pytest.approx(n,abs=1e-5)
+                assert d*u+e*v+f == pytest.approx(east,abs=1e-5)
+        key = workspace.metadata()["rasterMapKey"]
+        raster_memory.remember(key,{"name":"synthetic.png","digest":digest,
+            "gcps":result["points"],"automatic":True},raw)
+        saved = raster_memory.placements(key)[0]
+        assert saved["automatic"] is True
+        assert saved["affine"] == pytest.approx(result["coefficients"])
+        assert client.post(path,headers=headers).status_code == 200
+
+
+def test_preview_is_explicit_and_stale_results_are_discarded():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required for the calibration UI regression")
+    result = subprocess.run([node,str(Path(__file__).with_suffix(".cjs"))],
+                            capture_output=True,text=True,timeout=20)
+    assert result.returncode == 0,result.stdout+result.stderr

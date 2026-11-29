@@ -29,6 +29,8 @@ def remember(map_key, settings, data):
     fit = fit_gcp_payload(points)
     record = dict(name=str(settings["name"])[:255], gcps=points, affine=fit["coefficients"],
                   digest=digest, opacity=min(1, max(0, float(settings.get("opacity", .72)))))
+    if settings.get("automatic") is True:
+        record["automatic"] = True
     if data and sha256(data).hexdigest() != digest:
         raise ValueError("Plik rastra nie odpowiada kalibracji.")
     with closing(database()) as con, con:

@@ -233,3 +233,37 @@ def prepare_raster(content: bytes, *, tiff_only: bool = False) -> tuple[bytes, d
 def prepare_geotiff(content: bytes) -> tuple[bytes, dict]:
     """Compatibility entry point for callers requiring TIFF input."""
     return prepare_raster(content, tiff_only=True)
+
+
+def auto_gcp_payload(content: bytes, objects) -> dict:
+    """Match the current native 5216 footprint, without using stored georeferencing."""
+    import numpy as np
+    from PIL import Image
+    from .auto_calibration import estimate_calibration
+
+    rings = []
+    for obj in objects:
+        if obj.code != "5216" or not obj.is_closed:
+            raise ValueError("Automatyczna kalibracja wymaga zamkniętych obrysów działek 5216.")
+        for part in obj.display_parts:
+            ring = [(p.x, p.y) for p in part]
+            if len(ring) < 3:
+                raise ValueError("Nieprawidłowy obrys działki 5216.")
+            if ring[0] != ring[-1]:
+                ring.append(ring[0])
+            rings.append(ring)
+    if len(rings) < 3 or len(rings) > 5000 or sum(map(len, rings)) > 50000:
+        raise ValueError("Potrzeba od 3 do 5000 obrysów działek i maksymalnie 50 000 węzłów.")
+    preview, meta = prepare_raster(content)
+    with Image.open(BytesIO(preview)) as image:
+        if "A" in image.getbands():
+            bg = Image.new("RGBA", image.size, "white")
+            bg.alpha_composite(image.convert("RGBA"))
+            gray = np.asarray(bg.convert("L"))
+        else:
+            gray = np.asarray(image.convert("L"))
+    result = estimate_calibration(gray, rings, (meta["sourceWidth"], meta["sourceHeight"]))
+    # The compatibility points encode the affine; never expose their trivial
+    # fit residual as independently measured calibration accuracy.
+    return {**result, "coefficients": fit_gcp_payload(result["points"])["coefficients"],
+            "sourceWidth": meta["sourceWidth"], "sourceHeight": meta["sourceHeight"]}
