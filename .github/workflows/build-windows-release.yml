@@ -76,6 +76,7 @@ jobs:
           GEOSTUDIO_OFFLINE_URL: ${{ secrets.GEOSTUDIO_OFFLINE_URL }}
           GEOSTUDIO_OFFLINE_PUBLIC_KEY: ${{ secrets.GEOSTUDIO_OFFLINE_PUBLIC_KEY }}
           GEOSTUDIO_ADMIN_URL: ${{ secrets.GEOSTUDIO_ADMIN_URL }}
+          GEOSTUDIO_UPDATE_PUBLIC_KEY: ${{ vars.GEOSTUDIO_UPDATE_PUBLIC_KEY }}
         shell: pwsh
         run: |
           ./tools/windows/build.ps1 -RequireFirebaseConfig
@@ -110,6 +111,7 @@ jobs:
       - name: Install old release, update in place and verify installed EXE
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          GEOSTUDIO_UPDATE_PUBLIC_KEY: ${{ vars.GEOSTUDIO_UPDATE_PUBLIC_KEY }}
         shell: pwsh
         run: |
           ./tools/windows/test_upgrade.ps1 -Version ($env:RELEASE_TAG.Substring(1))
@@ -122,10 +124,28 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "cryptography>=43,<49"
       - uses: actions/download-artifact@v4
         with:
           name: GeoStudio2-Authenticated-Installer
           path: installer
+      - name: Sign the exact tested installer
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GEOSTUDIO_UPDATE_PUBLIC_KEY: ${{ vars.GEOSTUDIO_UPDATE_PUBLIC_KEY }}
+          GEOSTUDIO_UPDATE_SIGNING_KEY: ${{ secrets.GEOSTUDIO_UPDATE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd installer && sha256sum --check SHA256SUMS.txt)
+          python -m tools.windows.sign_update --version "${RELEASE_TAG#v}" --directory installer
       - name: Create complete draft and only then publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -157,9 +177,11 @@ jobs:
 
           Źródło: $SOURCE_SHA (main).
           SHA-256 instalatora: plik SHA256SUMS.txt.
+          Podpis aktualizacji: GeoStudio2-update.json.
           EOF
-          gh release create "$RELEASE_TAG" "$asset" SHA256SUMS.txt \
+          test -f GeoStudio2-update.json
+          gh release create "$RELEASE_TAG" "$asset" SHA256SUMS.txt GeoStudio2-update.json \
             --draft --target "$SOURCE_SHA" --title "GeoStudio 2.0 · $RELEASE_TAG" --notes-file notes.txt
           gh release view "$RELEASE_TAG" --json isDraft,assets | \
-            jq -e --arg asset "$asset" '.isDraft and (.assets | length == 2 and any(.[]; .name == $asset) and any(.[]; .name == "SHA256SUMS.txt"))'
+            jq -e --arg asset "$asset" '.isDraft and (.assets | length == 3 and any(.[]; .name == $asset) and any(.[]; .name == "SHA256SUMS.txt") and any(.[]; .name == "GeoStudio2-update.json"))'
           gh release edit "$RELEASE_TAG" --draft=false --latest

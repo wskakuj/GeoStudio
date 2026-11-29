@@ -245,6 +245,13 @@ def _selftest_release(expected_version: str) -> int:
         return 1
 
 
+def _selftest_update_key(expected: str) -> int:
+    """Check that the frozen client trusts the intended release key."""
+    from .secure_update import configured_key
+    actual = configured_key()
+    return 0 if updater.is_frozen() and actual and actual == expected else 1
+
+
 def check_updates_on_start(interactive: bool = True) -> None:
     """Sprawdza GitHub i zapamiętuje wynik dla interfejsu.
 
@@ -255,7 +262,10 @@ def check_updates_on_start(interactive: bool = True) -> None:
     if not updater.is_frozen():
         return
     try:
-        info = updater.check_for_update()
+        from . import secure_update
+        if not secure_update.available_on_platform():
+            return
+        info = secure_update.check()
     except Exception:
         return
     if not info or not info.get("assetUrl"):
@@ -274,6 +284,8 @@ def main(argv=None):
                         help="Opcjonalny lokalny plik MAP do wczytania przy starcie")
     parser.add_argument("--selftest", action="store_true",
                         help="Sprawdź start bez konsoli (używane przez pakowanie)")
+    parser.add_argument("--selftest-update-key", metavar="PUBLIC_KEY",
+                        help="Sprawdź klucz publiczny aktualizatora w spakowanym EXE")
     parser.add_argument("--selftest-release", metavar="VERSION",
                         help="Sprawdź wersję i pełną konfigurację spakowanego EXE bez logowania")
     parser.add_argument("--no-update-check", action="store_true",
@@ -281,6 +293,9 @@ def main(argv=None):
     parser.add_argument("--login", action="store_true",
                         help="Pomiń zapamiętaną sesję i pokaż okno logowania")
     args = parser.parse_args(argv)
+
+    if args.selftest_update_key is not None:
+        return _selftest_update_key(args.selftest_update_key)
 
     if args.selftest_release is not None:
         return _selftest_release(args.selftest_release)
@@ -297,7 +312,7 @@ def main(argv=None):
     if args.map is not None:
         workspace.load_map(args.map.read_bytes(), args.map.name)
 
-    # The existing public updater must not install an unprotected release.
+    # Only the signed update path in DocumentNativeBridge may install releases.
     app = create_app(workspace, multi_document=True, access_gate=gate)
     stop_auth = threading.Event()
     auth_worker = threading.Thread(target=gate.run, args=(stop_auth,),
@@ -374,7 +389,8 @@ def main(argv=None):
         if not server.started:
             raise RuntimeError("Lokalny serwer nie wystartował.")
         from .documents import DocumentNativeBridge
-        native_picker = DocumentNativeBridge(app.state.documents, access_gate=gate)
+        native_picker = DocumentNativeBridge(app.state.documents, access_gate=gate,
+                                             auto_check=not args.no_update_check)
         webview.create_window(
             "GeoStudio 2.0",
             address, width=1480, height=940, min_size=(960, 640),

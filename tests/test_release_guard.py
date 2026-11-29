@@ -81,3 +81,34 @@ def test_108_can_discover_new_release_installer(monkeypatch):
     result = updater.check_for_update(current="2.0.108")
     assert result and result["assetUrl"] == url
     assert updater.check_for_update(current=__version__) is None
+
+
+
+def test_release_requires_valid_update_public_key():
+    from geostudio.web_app.firebase_auth import AuthError
+    from geostudio.web_app.update_manifest import encode
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from tools.windows.configure_firebase import render_config
+    key = encode(Ed25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+    values = _valid_config()
+    for bad in ("", "invalid"):
+        with pytest.raises(AuthError):
+            render_config(*values, require_full=True,
+                          update_public_key=bad, require_updates=True)
+    namespace = {}
+    exec(render_config(*values, require_full=True,
+                       update_public_key=key, require_updates=True), namespace)
+    assert namespace["UPDATE_PUBLIC_KEY"] == key
+
+
+def test_frozen_release_checks_update_key(monkeypatch):
+    from geostudio.web_app import secure_update, updater
+    from geostudio.web_app.__main__ import _selftest_update_key
+    monkeypatch.setattr(secure_update, "configured_key", lambda: "public")
+    monkeypatch.setattr(updater, "is_frozen", lambda: False)
+    assert _selftest_update_key("public") == 1
+    monkeypatch.setattr(updater, "is_frozen", lambda: True)
+    assert _selftest_update_key("public") == 0
+    assert _selftest_update_key("other") == 1

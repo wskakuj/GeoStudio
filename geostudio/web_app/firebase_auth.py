@@ -668,9 +668,10 @@ class AccessGate:
                             or self._wall_clock() < self._last_seen - CLOCK_TOLERANCE):
                 active = False
             reason = "" if active else (self._reason or RESTRICTED_MESSAGE)
+            from .secure_update import available_on_platform
             return {"enabled": True, "active": active, "message": reason,
                     "storageWarning": self._storage_warning,
-                    "loggedOut": self._logged_out, "updatesDisabled": True,
+                    "loggedOut": self._logged_out, "updatesDisabled": not (active and available_on_platform()),
                     "email": self._email,
                     "expiresAt": self._expires_at.isoformat() if self._expires_at else None,
                     "deviceLimit": self._device_limit,
