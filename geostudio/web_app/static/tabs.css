@@ -139,3 +139,10 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .compare-outline.ref{fill:#2abf8d22;stroke:#2abf8d}
 .compare-outline.cand{fill:#f18a4822;stroke:#f18a48;stroke-dasharray:4 2}
 @media(max-width:780px){.compare-content{grid-template-columns:1fr}.compare-options{grid-template-columns:1fr 1fr}.compare-summary{grid-template-columns:1fr 1fr}.compare-detail{max-width:380px}}
+
+/* Recovery picker shares the update dialog's native theme. */
+#recover-maps{flex-shrink:0;white-space:nowrap;}
+.recovery-list{display:block;width:100%;margin:8px 0 12px;padding:8px;border:1px solid var(--border,#57677c);border-radius:8px;background:var(--panel,#172437);color:var(--text,#e6eefb);font:inherit;}
+[data-theme="light"] .recovery-list{background:#fff;color:#152336;}
+.recovery-list option{padding:7px;}
+#recovery-status{min-height:1.2em;}

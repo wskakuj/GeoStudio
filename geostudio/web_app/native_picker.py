@@ -172,7 +172,8 @@ class NativeMapPicker:
     """
 
     __slots__ = ("_workspace", "_settings", "_source_path", "_source_sha",
-                 "_tile_exports")
+                 "_tile_exports", "_recovery_key", "_recovery_stamp",
+                 "_recovery_generation", "_recovery_result", "_recovery_source_key", "_recovery_offer")
 
     def __init__(self, workspace: PreviewWorkspace,
                  *, settings: Path | None = None, tile_exports=None):
@@ -181,6 +182,12 @@ class NativeMapPicker:
         self._settings = settings if settings is not None else preference_file()
         self._source_path = None
         self._source_sha = None
+        self._recovery_key = None
+        self._recovery_stamp = None
+        self._recovery_generation = None
+        self._recovery_result = None
+        self._recovery_source_key = None
+        self._recovery_offer = None
 
     def _choose_path(self) -> str:
         directory = read_last_map_directory(self._settings)
@@ -208,6 +215,7 @@ class NativeMapPicker:
         if not 0 < chosen.stat().st_size <= MAX_MAP_BYTES:
             raise ValueError("Plik MAP jest pusty lub przekracza limit 512 MB.")
         raw=chosen.read_bytes()
+        self._flush_recovery()
         from geostudio.coordinates import detected_crs_from_prj
         meta=self._workspace.load_map(raw,chosen.name,epsg=detected_crs_from_prj(chosen))
         metadata_path=chosen.with_suffix(".geostudio-topology.json")
@@ -229,10 +237,11 @@ class NativeMapPicker:
             except (ValueError,OSError,TypeError) as exc:
                 meta["visualWarning"]=(
                     "Pominięto niezgodne ustawienia opisów GeoStudio: "+str(exc))
-        self._source_path = chosen.resolve()
-        self._source_sha = sha256(raw).hexdigest()
-        available=self._recovery_store().candidate(
-            self._source_path,self._source_sha)
+        self._bind_recovery(chosen.resolve(),sha256(raw).hexdigest(),
+                            LocalRecoveryStore._key(chosen))
+        available=self._recovery_store().candidate_source(
+            self._recovery_source_key,self._source_sha)
+        self._recovery_offer=available
         if available:
             meta["recoveryAvailable"]=available
         try:
@@ -245,14 +254,89 @@ class NativeMapPicker:
     def _recovery_store(self) -> LocalRecoveryStore:
         return LocalRecoveryStore(self._settings.parent/"recovery")
 
+    def _bind_recovery(self,path,identity,key,source_key=None):
+        self._recovery_source_key=source_key or key
+        self._recovery_offer=None
+        self._source_path=path
+        self._source_sha=identity
+        self._recovery_key=key
+        self._recovery_stamp=None
+        self._recovery_generation=None
+        self._recovery_result=None
+
+    def _open_uploaded(self,raw: bytes,name: str) -> dict:
+        """Standard file dialog / drag-and-drop: bind by content, never path."""
+        self._flush_recovery()
+        meta=self._workspace.load_map(raw,name)
+        identity=sha256(raw).hexdigest()
+        self._bind_recovery(None,identity,LocalRecoveryStore.upload_key(meta["name"],identity))
+        available=self._recovery_store().candidate_source(self._recovery_source_key,identity)
+        self._recovery_offer=available
+        if available:
+            meta["recoveryAvailable"]=available
+        return meta
+
+    def _discard_own_recovery(self):
+        if self._recovery_key and self._recovery_generation:
+            self._recovery_store().discard_key(self._recovery_key,generation=self._recovery_generation)
+        self._recovery_stamp=None
+        self._recovery_generation=None
+        self._recovery_result=None
+
+    def _flush_recovery(self) -> dict:
+        """Synchronous final checkpoint; fail rather than lose committed edits."""
+        result=self.save_recovery()
+        if self._workspace.editing_status().get("dirty"):
+            if not result.get("saved"):
+                raise ValueError(result.get("reason") or "Nie zapisano kopii awaryjnej.")
+            # A cached success is insufficient at the last opportunity to
+            # protect the user's work. Verify the complete stored payload.
+            found=self._recovery_store().load_key(self._recovery_key,self._source_sha)
+            if found is None or found[0]["mapFile"]!=self._recovery_generation:
+                self._recovery_stamp=None
+                result=self.save_recovery()
+                found=self._recovery_store().load_key(self._recovery_key,self._source_sha)
+                if (not result.get("saved") or found is None or
+                        found[0]["mapFile"]!=self._recovery_generation):
+                    raise ValueError("Kopia awaryjna nie przeszła weryfikacji.")
+        return result
+
     def save_recovery(self) -> dict:
-        """Debounced from UI after edits; NEVER overwrites the input map."""
+        """Checkpoint from the local server or UI; never overwrite source MAP."""
+        status=self._workspace.editing_status()
+        if not status["dirty"]:
+            self._discard_own_recovery()
+            return {"saved":False,"reason":"Brak niezapisanych zmian."}
+        stamp=(status["documentToken"],status["revision"])
+        if self._recovery_stamp==stamp and self._recovery_result:
+            # Check that a second tab or process did not replace this journal.
+            meta=self._recovery_store()._metadata_key(self._recovery_key)
+            if meta and meta["mapFile"]==self._recovery_generation:
+                return dict(self._recovery_result)
+        _,raw=self._workspace.export_copy(status["documentToken"])
+        # Converted/imported workspaces may not have been opened by a picker.
+        # Give them an independent journal and no source overwrite capability.
+        if self._recovery_source_key is None:
+            if self._source_path is not None and self._source_sha:
+                self._bind_recovery(self._source_path,self._source_sha,
+                                    LocalRecoveryStore._key(self._source_path))
+            else:
+                identity=sha256(raw).hexdigest()
+                self._bind_recovery(None,identity,
+                    sha256(("session:"+status["documentToken"]).encode()).hexdigest()[:24])
+        # Every independently edited tab gets its own journal; declining an
+        # older offer or opening the same MAP twice must not destroy work.
+        if self._recovery_generation is None:
+            from secrets import token_hex
+            self._recovery_key=token_hex(12)
+        else:
+            meta=self._recovery_store()._metadata_key(self._recovery_key)
+            if meta is None or meta["mapFile"]!=self._recovery_generation:
+                from secrets import token_hex
+                self._recovery_key=token_hex(12)
         path=self._source_path
         identity=self._source_sha
-        status=self._workspace.editing_status()
-        if not path or not identity or not status["dirty"]:
-            return {"saved":False,"reason":"Brak niezapisanych zmian lub pliku źródłowego."}
-        _,raw=self._workspace.export_copy(status["documentToken"])
+        key=self._recovery_key
         companion=self._workspace.export_topology_metadata(raw)
         if companion is None:
             companion=json.dumps({
@@ -271,27 +355,62 @@ class NativeMapPicker:
         new=self._workspace.editing_status()
         if (new["revision"]!=status["revision"] or
                 new["documentToken"]!=status["documentToken"] or
-                path!=self._source_path or identity!=self._source_sha):
+                path!=self._source_path or identity!=self._source_sha or key!=self._recovery_key):
             return {"saved":False,"reason":"Zmieniono mapę podczas tworzenia migawki."}
-        result=self._recovery_store().save(
-            path,identity,raw,companion,status["revision"])
+        meta=self._workspace.metadata()
+        result=self._recovery_store().save_key(
+            key,identity,raw,companion,status["revision"],
+            name=meta["name"],epsg=meta.get("mapEPSG"),source_key=self._recovery_source_key)
+        self._recovery_stamp=stamp
+        self._recovery_generation=result["generation"]
+        self._recovery_result=dict(result)
         return result
 
     def restore_recovery(self) -> dict:
         """Restore only when the source file still matches its original SHA."""
         path=self._source_path
         identity=self._source_sha
-        if not path or not identity or not path.is_file():
-            raise ValueError("Najpierw otwórz źródłowy MAP z dysku.")
-        # Do not restore a journal over an externally updated source.
-        if sha256(path.read_bytes()).hexdigest()!=identity:
-            raise ValueError("MAP zmienił się na dysku. Nie odtworzono migawki.")
-        recovery=self._recovery_store().load(path,identity)
-        if recovery is None:
-            raise ValueError("Brak zgodnej, kompletnej migawki odzyskiwania.")
-        _,raw,companion=recovery
+        if not self._recovery_key or not identity:
+            raise ValueError("Najpierw otwórz źródłowy MAP.")
+        # Never restore over an externally changed physical source.
+        if path is not None:
+            if not path.is_file():
+                raise ValueError("Plik źródłowy zniknął. Użyj odzyskiwania z listy kopii.")
+            if sha256(path.read_bytes()).hexdigest()!=identity:
+                raise ValueError("MAP zmienił się na dysku. Nie odtworzono migawki.")
+        if self._workspace.editing_status()["dirty"]:
+            raise ValueError("Zapisz bieżące zmiany przed odzyskiwaniem.")
+        offer=self._recovery_offer
+        if not offer:
+            raise ValueError("Brak zaoferowanej kopii awaryjnej.")
+        recovery=self._recovery_store().load_key(offer["key"],identity)
+        if recovery is None or recovery[0]["mapFile"]!=offer["generation"]:
+            raise ValueError("Kopia zmieniła się. Otwórz ponownie źródłowy MAP.")
+        name=self._workspace.metadata()["name"]
+        epsg=self._workspace.metadata().get("mapEPSG")
+        self._recovery_key=offer["key"]
+        return self._restore_snapshot(recovery,name,epsg)
+
+    def _restore_saved_session(self,key: str,generation: str) -> dict:
+        """Startup restore to an empty tab, without touching any source file."""
+        if self._workspace.metadata().get("loaded"):
+            raise ValueError("Odzyskaj kopię w pustej zakładce.")
+        recovery=self._recovery_store().load_key(key)
+        if (recovery is None or recovery[0].get("mapFile")!=generation or
+                "sourceName" not in recovery[0]):
+            raise ValueError("Kopia zmieniła się lub nie jest kompletna. Odśwież listę.")
+        meta=recovery[0]
+        self._bind_recovery(None,meta["sourceHash"],key,meta.get("sourceKey",key))
+        try:
+            return self._restore_snapshot(recovery,meta["sourceName"],meta.get("sourceEPSG"))
+        except Exception:
+            self._bind_recovery(None,None,None)
+            raise
+
+    def _restore_snapshot(self,recovery,name,epsg):
+        manifest,raw,companion=recovery
         from geostudio.geomap import GeoMap
-        check=GeoMap(raw,filename=path.name)
+        check=GeoMap(raw,filename=name)
         if (not check.checksum_valid or
                 check.declared_lines!=len(check.lines)):
             raise ValueError("Migawka zawiera nieprawidłową sumę GEO-MAP.")
@@ -299,12 +418,18 @@ class NativeMapPicker:
         visual=recovery_meta.pop("recoveryVisual",None)
         topology=json.dumps(recovery_meta,ensure_ascii=False,
                             separators=(",",":")).encode("utf-8")
-        self._workspace.load_map(raw,path.name)
+        self._workspace.load_map(raw,name,epsg=manifest.get("sourceEPSG",epsg))
         self._workspace.import_topology_metadata(topology,raw)
         if visual:
             self._workspace.set_visual_sidecar(
                 json.dumps(visual,ensure_ascii=False).encode("utf-8"))
         self._workspace.mark_recovered_unsaved()
+        status=self._workspace.editing_status()
+        self._recovery_stamp=(status["documentToken"],status["revision"])
+        self._recovery_generation=manifest["mapFile"]
+        self._recovery_offer=None
+        self._recovery_result={"saved":True,"revision":status["revision"],
+            "bytes":len(raw),"savedAt":manifest["savedAt"],"generation":manifest["mapFile"]}
         return {"restored":True,"metadata":self._workspace.metadata()}
 
     def open_raster(self) -> dict:
@@ -501,7 +626,7 @@ class NativeMapPicker:
         self._source_sha = sha256(content).hexdigest()
         self._workspace.mark_saved()
         try:
-            self._recovery_store().discard(self._source_path)
+            self._discard_own_recovery()
         except (OSError, ValueError):
             pass
         return {"saved": True, "path": str(path), "bytes": len(content),
@@ -627,11 +752,10 @@ class NativeMapPicker:
         self._workspace.mark_saved()
         # The work is on disk now, so the crash-recovery snapshot of the
         # source map is stale: drop it instead of leaving megabytes behind.
-        if self._source_path is not None:
-            try:
-                self._recovery_store().discard(self._source_path)
-            except (OSError, ValueError):
-                pass
+        try:
+            self._discard_own_recovery()
+        except (OSError, ValueError):
+            pass
         return {"cancelled": False, "path": str(chosen),
                 "bytes": len(content), "nativeCutouts": burn_cutouts,
                 "topologyPath":str(companion) if overlay_bytes else None,
