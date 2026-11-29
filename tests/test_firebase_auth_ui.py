@@ -413,3 +413,49 @@ def test_incomplete_invite_never_reaches_network(root):
     assert "osiem" in dialog.notice.text.cget("text")
     assert dialog.password.get() == "synthetic-password"
     dialog.close()
+
+
+
+def test_cancelled_login_worker_does_not_keep_tk_controller_alive(root):
+    import gc
+    import threading
+    import weakref
+
+    entered, finish = threading.Event(), threading.Event()
+    client = FakeClient()
+    def blocked(address, password):
+        entered.set()
+        finish.wait(5)
+        raise auth.AuthDenied("Synthetic denial")
+    client.login = blocked
+    login = LoginWindow(root, client, None, force_prompt=True)
+    login.email.set("test@example.invalid")
+    login.password.set("synthetic")
+    login.submit()
+    try:
+        assert entered.wait(2)
+        ref = weakref.ref(login)
+        login.close()
+        del login
+        gc.collect()
+        # The still-running worker may hold client/queue/strings, but never
+        # the controller or its Tcl interpreter through a bound task.
+        assert ref() is None
+    finally:
+        finish.set()
+
+
+def test_real_dialog_helper_tk_runtime_from_worker(root):
+    import gc
+    from concurrent.futures import ThreadPoolExecutor
+    from geostudio.web_app.native_dialog import run_dialog
+
+    # No real chooser or user interaction: the helper creates and destroys
+    # a genuine Tk root in its own process. This tests the same CLI and
+    # IPC path used by desktop pickers.
+    login = LoginWindow(root, FakeClient(), None, force_prompt=True)
+    login.close()
+    del login
+    gc.collect()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(run_dialog, "probe").result(timeout=30) is True

@@ -141,7 +141,10 @@ def _show_dialog(operation, options):
         if operation == "yes_no":
             return bool(messagebox.askyesno(parent=root, **options))
         if operation == "multiple":
-            return list(filedialog.askopenfilenames(parent=root, **options) or ())
+            result = filedialog.askopenfilenames(parent=root, **options)
+            if isinstance(result, str):
+                return list(root.tk.splitlist(result)) if result else []
+            return list(result or ())
         if operation == "open":
             return filedialog.askopenfilename(parent=root, **options) or ""
         if operation == "save":
