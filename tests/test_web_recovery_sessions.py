@@ -178,3 +178,17 @@ def test_recovery_helpers_stay_private_and_restore_requires_access(local):
         restricted.list_recoveries()
     with pytest.raises(PermissionError):
         restricted.document_call(key,"restore_saved_session",["0"*24,"invalid"])
+
+
+def test_recovery_button_shares_tab_toolbar_style():
+    root = Path(__file__).resolve().parents[1] / "geostudio/web_app/static"
+    html = (root / "tabs.html").read_text(encoding="utf-8")
+    css = (root / "tabs.css").read_text(encoding="utf-8")
+    assert 'id="recover-maps"' in html and 'id="compare-maps"' in html
+    shared = css.split("#compare-maps,#recover-maps{", 1)[1].split("}", 1)[0]
+    for rule in ("padding:5px 9px", "border:1px solid var(--edge)",
+                 "border-radius:7px", "background:var(--card)",
+                 "color:var(--accent)", "font-size:12px", "white-space:nowrap"):
+        assert rule in shared
+    assert "#compare-maps:hover:not(:disabled),#recover-maps:hover:not(:disabled){background:var(--active)}" in css
+    assert "[hidden]{display:none!important}" in css
