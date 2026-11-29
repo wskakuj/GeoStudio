@@ -69,6 +69,30 @@ const scenarios = {
       if(suggestion.unreadCallout)assert.equal(result.items[0].a1Reason,'unread_field_number');
     }
   },
+  paper_dominance_requires_review_before_bulk_without_a1() {
+    const points=rectangle(0,0,10,10),api=sandbox.GeoStudioRasterTraceBatch;
+    const cases=[
+      {shape:{suggested:true,paperDominant:true,points},hint:null,review:true,allowed:false},
+      {shape:{suggested:true,paperDominant:true,points},
+        hint:{status:'uncertain',assignmentStatus:'ok',unreadCallout:true,text:''},review:true,allowed:false},
+      {shape:{suggested:true,paperDominant:true,points},
+        hint:{status:'ok',assignmentStatus:'ok',text:'7'},review:false,allowed:true},
+      {shape:{suggested:true,paperDominant:false,points},hint:null,review:false,allowed:true},
+      {shape:{suggested:true,points},hint:null,review:false,allowed:true},
+    ];
+    for(const fixture of cases){
+      const trace={shapes:new Map([[1,fixture.shape]]),a1Suggestions:new Map([[1,fixture.hint]])};
+      const result=collect(points,[5,5],[parcel(rectangle(-1,-1,11,11))],{trace});
+      assert.equal(result.items.length,1);
+      const entry={...result.items[0],status:'needsA1'};
+      assert.equal(api.requiresPaperReview(entry),fixture.review);
+      assert.equal(api.savable([entry],true).length,Number(fixture.allowed));
+      const confirmed={...entry,a1:'7',status:'ready',chosen:true,confirmed:true};
+      assert.equal(api.savable([confirmed],true).length,1);
+      assert.equal(api.savable([{...confirmed,status:'rejected'}],true).length,0);
+      assert.equal(api.savable([confirmed],false).length,1);
+    }
+  },
   unassigned_unread_callouts_do_not_invent_white_field_proposals() {
     const points=rectangle(0,0,10,10);
     const trace={shapes:new Map([[1,{suggested:false,points}]]),a1Suggestions:new Map([[1,

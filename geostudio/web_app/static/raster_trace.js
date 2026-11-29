@@ -314,10 +314,16 @@ function traceNeutralFill(shade,solid,light,area){
   return solid>=8&&(shade>area*.65||
     (shade>=area*.20&&shade>=light*.55&&solid>=area*.035));
 }
+// A few red edge pixels or isolated annotation strokes are not enough to
+// mass-save a predominantly paper-like enclosure. Retain the outline for
+// explicit review. Thresholds measure area and coherent 3x3 fill, not size.
+function traceDominantPaper(paperPixels,fillSolid,area){
+  return paperPixels>=area*.60&&fillSolid<area*.02;
+}
 function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5) {
   const size = width * height;
   const paper=tracePaperTone(pixels,width,height);
-  const paperLight=Math.max(...paper);
+  const paperLight=Math.max(...paper),paperMin=Math.min(...paper);
   const automatic=Number(blackWidth)===0;
   if(automatic)blackWidth=5;
   const dark = new Uint8Array(size), wall = new Uint8Array(size);
@@ -329,11 +335,13 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
     red[i] = r-g > 22 && r-b > 18 && g-b < (r-g)*0.65;
     colored[i] = Math.max(r,g,b)-Math.min(r,g,b) > 17 && Math.min(r,g,b)>90;
     // Weak tint is measured relative to paper, not absolute RGB saturation.
-    // Bits record pastel, neutral shading, solid 3x3 shading and light interior.
+    // Bits: pastel, neutral shading, solid 3x3 shading, light interior,
+    // paper-like pixels and solid 3x3 colour. No additional image buffers.
     const chroma=Math.max(r-paper[0],g-paper[1],b-paper[2])-Math.min(r-paper[0],g-paper[1],b-paper[2]);
     faint[i]=chroma>7&&chroma<=30&&Math.min(r,g,b)>140&&Math.max(r,g,b)<246?1:0;
     if(chroma<=18&&Math.min(r,g,b)>140&&Math.max(r,g,b)<paperLight-30)faint[i]|=2;
     if(Math.min(r,g,b)>140)faint[i]|=8;
+    if(chroma<=7&&Math.min(r,g,b)>=paperMin-18)faint[i]|=16;
     // White interiors and black boundaries both belong to existing 5310.
     // Previously white mask pixels increased a region's "suggested" score,
     // which offered precisely the polygons that should have been excluded.
@@ -359,11 +367,13 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
   if(automatic){thinWall=printed;thinWall.fill(0);}
   for (let y=1; y<height-1; y++) for(let x=1; x<width-1; x++) {
     const i=y*width+x;
-    let count=0,solid=0;
+    let count=0,solid=0,solidTint=0;
     for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++){
       const n=i+dy*width+dx;count+=dark[n];solid+=(faint[n]&2)?1:0;
+      solidTint+=(colored[n]||(faint[n]&1))?1:0;
     }
     if(solid===9)faint[i]|=4;
+    if(solidTint===9)faint[i]|=32;
     wall[i]=red[i] || (dark[i] && count>=blackWidth) || (forest[i*4+3] && forest[i*4]<64);
     if(thinWall)thinWall[i]=wall[i] || (dark[i]&&count>=3);
   }
@@ -388,7 +398,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
   for(let start=0;start<size;start++){
     if(labels[start] || wall[start] || occupied[start])continue;
     const id=regions.length;
-    let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,light=0,ink=0;
+    let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,light=0,ink=0,paperPixels=0,fillSolid=0;
     let sumR=0,sumG=0,sumB=0,minX=width,minY=height,maxX=0,maxY=0;
     labels[start]=id;queue[0]=start;
     for(let head=0;head<tail;head++){
@@ -399,6 +409,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
       sumR+=pixels[4*i];sumG+=pixels[4*i+1];sumB+=pixels[4*i+2];
       tint+=colored[i];
       pastel+=faint[i]&1;shade+=(faint[i]&2)?1:0;solid+=(faint[i]&4)?1:0;light+=(faint[i]&8)?1:0;
+      paperPixels+=(faint[i]&16)?1:0;fillSolid+=(faint[i]&(4|32))?1:0;
       for(const n of [x?i-1:-1,x+1<width?i+1:-1,i-width,i+width]){
         if(n<0||n>=size)continue;
         ink+=red[n];
@@ -406,6 +417,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
       }
     }
     regions.push({area:tail,ink,minX,minY,maxX,maxY,color:[sumR/tail,sumG/tail,sumB/tail],edge,speck:!edge && tail<36,
+      paperDominant:traceDominantPaper(paperPixels,fillSolid,tail),
       shaded:traceNeutralFill(shade,solid,light,tail),valid:!edge && tail>=36,suggested:tint>tail*.22||pastel>tail*.45||ink>=5});
   }
   function extendLabels(freezeCoarse=false){
@@ -432,7 +444,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
     for(let start=0;start<size;start++){
       const coarse=labels[start];
       if(!coarse||!regions[coarse].edge||visited[start]||thinWall[start]||occupied[start])continue;
-      let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,light=0,ink=0;
+      let tail=1,edge=false,tint=0,pastel=0,shade=0,solid=0,light=0,ink=0,paperPixels=0,fillSolid=0;
       let sumR=0,sumG=0,sumB=0,minX=width,minY=height,maxX=0,maxY=0;
       visited[start]=1;queue[0]=start;
       for(let head=0;head<tail;head++){
@@ -442,6 +454,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
         minY=Math.min(minY,y);maxY=Math.max(maxY,y);
         sumR+=pixels[4*i];sumG+=pixels[4*i+1];sumB+=pixels[4*i+2];
         tint+=colored[i];pastel+=faint[i]&1;shade+=(faint[i]&2)?1:0;solid+=(faint[i]&4)?1:0;light+=(faint[i]&8)?1:0;
+      paperPixels+=(faint[i]&16)?1:0;fillSolid+=(faint[i]&(4|32))?1:0;
         for(const n of [x?i-1:-1,x+1<width?i+1:-1,i-width,i+width]){
           if(n<0||n>=size)continue;
           ink+=red[n];
@@ -453,7 +466,8 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
       // Keep unmarked fine regions in the partition too: otherwise their ink
       // and printed counters would become false background holes in a field.
       regions.push({area:tail,ink,minX,minY,maxX,maxY,color:[sumR/tail,sumG/tail,sumB/tail],edge:false,
-        recovered:true,speck:tail<36,valid:tail>=36,shaded:traceNeutralFill(shade,solid,light,tail),suggested:tint>tail*.22||pastel>tail*.45});
+        recovered:true,speck:tail<36,valid:tail>=36,paperDominant:traceDominantPaper(paperPixels,fillSolid,tail),
+      shaded:traceNeutralFill(shade,solid,light,tail),suggested:tint>tail*.22||pastel>tail*.45});
       for(let i=0;i<tail;i++)labels[queue[i]]=id;
     }
     for(let i=0;i<size;i++)if(regions[labels[i]]?.edge&&thinWall[i])labels[i]=0;
@@ -544,7 +558,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
              (c!==d && (a!==c&&a!==d || b!==c&&b!==d));
     }
     perimeters.push(tracePreparePerimeter(ring,junction,tolerance,chainCache));
-    outlines.push({id,suggested:regions[id].suggested,
+    outlines.push({id,suggested:regions[id].suggested,paperDominant:regions[id].paperDominant,
       bounds:ring.reduce(([l,t,r,b],[x,y])=>[Math.min(l,x),Math.min(t,y),Math.max(r,x),Math.max(b,y)],
                          [width,height,0,0])});
   }
@@ -1253,15 +1267,16 @@ function openRasterTracing(item, view) {
   }
   function batchCounts(){return globalThis.GeoStudioRasterTraceBatch.counts(batchItems);}
   function savableBatchItems(withoutA1=false){
-    return batchItems.filter(entry=>entry.status!=="rejected"&&
-      (withoutA1?["ready","needsA1"].includes(entry.status):entry.chosen&&entry.a1.trim()));
+    return globalThis.GeoStudioRasterTraceBatch.savable(batchItems,withoutA1);
   }
   function updateBatchSummary(){
-    const counts=batchCounts();
+    const counts=batchCounts(),paperReview=batchItems.filter(entry=>entry.status!=="rejected"&&
+      globalThis.GeoStudioRasterTraceBatch.requiresPaperReview(entry)).length;
     batchSummary.textContent=batchMessage||"Propozycje: "+counts.total+" · pewne A1: "+counts.confident+
       " · do sprawdzenia / uzupełnienia: "+counts.review+" · odrzucone obrysy: "+counts.rejected+
       " · zaznaczone do zapisu: "+counts.selected+"."+
-      (batchSelectionStats?.outside?" Poza obszarem działek pominięto: "+batchSelectionStats.outside+".":"");
+      (batchSelectionStats?.outside?" Poza obszarem działek pominięto: "+batchSelectionStats.outside+".":"")+
+      (paperReview?" Przewaga tła papieru — pomijane w masowym zapisie bez A1: "+paperReview+".":"");
     batchSave.textContent="Zapisz zaznaczone ("+counts.selected+")";
     batchSave.disabled=busy||batchPending||batchWaiting||!counts.selected;
     const withoutA1Count=savableBatchItems(true).length;
@@ -1283,6 +1298,8 @@ function openRasterTracing(item, view) {
         !entry.a1.trim()?"Wpisz A1; wtedy możesz zaznaczyć pole.":entry.manual?"A1 poprawiony ręcznie.":
         entry.confirmed?"A1 potwierdzony.":
         entry.a1Status==="ok"?"A1 odczytany z rastra.":"Sprawdź A1 i zaznacz kratkę, aby przyjąć.";
+      if(entry.status!=="rejected"&&globalThis.GeoStudioRasterTraceBatch.requiresPaperReview(entry))
+        entry.controls.state.textContent="Podejrzane tło papieru: pomijane bez ręcznego potwierdzenia. "+entry.controls.state.textContent;
     }
   }
   function locateBatch(entry,zoom=true){

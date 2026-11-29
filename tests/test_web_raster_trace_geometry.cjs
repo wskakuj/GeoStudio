@@ -185,6 +185,30 @@ const cases={
       occupied.forest.set([255,255,255,255],4*(y*occupied.width+x));
     assert.equal(proposed(occupied,0).length,0,'Existing 5310 remain occupied');
   },
+  dominant_paper_is_flagged_even_beside_a_red_divider(){
+    const f=scanFixture(300,240);
+    f.box(20,20,280,220,[255,255,255],1);
+    for(let y=22;y<219;y++)for(let x=151;x<279;x++)f.put(x,y,[205,225,180]);
+    f.stroke([150,21],[150,219],[175,30,35]);
+    for(const threshold of [0,5]){
+      const shapes=Array.from(f.trace(threshold).shapes.values());
+      const blank=shapes.find(s=>inside([70,100],s.points));
+      const filled=shapes.find(s=>inside([220,100],s.points));
+      assert.ok(blank&&filled,'Both outlines remain available for manual review');
+      assert.ok(blank.suggested,'Old red-edge rule would mass-save this white outline');
+      assert.equal(blank.paperDominant,true,'White paper cannot be mass-saved based only on red ink');
+      assert.equal(filled.paperDominant,false,'Coherent colour must not be suppressed');
+      assert.equal(filled.suggested,true);
+    }
+    const grey=scanFixture();grey.box(30,30,120,120,[215,215,215],1);
+    assert.equal(Array.from(grey.trace().shapes.values()).find(s=>s.suggested).paperDominant,false);
+    const cream=scanFixture(300,240,[242,237,228]);
+    cream.box(20,20,120,120,[242,237,228],1);
+    cream.box(160,20,270,120,[240,235,236],1);
+    const regions=Array.from(cream.trace().shapes.values());
+    assert.equal(regions.find(s=>inside([60,60],s.points)).paperDominant,true);
+    assert.equal(regions.find(s=>inside([210,60],s.points)).paperDominant,false);
+  },
   occupied_5310_mask_never_becomes_a_proposal(){
     const {pixels,forest,width,height}=raster();
     // Existing left-hand field, including its black stroke. Interior alpha
