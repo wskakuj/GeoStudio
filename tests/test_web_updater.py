@@ -152,16 +152,27 @@ def test_update_script_finds_install_dir_in_registry(tmp_path):
     assert "Get-ChildItem" in script and "GeoStudio2.exe" in script
 
 
-def test_update_dialog_is_compact(tmp_path):
+def test_update_dialog_is_modal_with_explicit_choices():
     from pathlib import Path
-    tabs = Path("geostudio/web_app/static/tabs.js").read_text(encoding="utf-8")
-    css = Path("geostudio/web_app/static/tabs.css").read_text(encoding="utf-8")
-    assert "function showUpdatePrompt(" in tabs
-    # Okno aktualizacji nie może być systemowym confirmem.
-    assert "showUpdatePrompt(info.current" in tabs
-    assert "Pobrać i zainstalować teraz" not in tabs
+    static = Path("geostudio/web_app/static")
+    tabs = (static / "tabs.js").read_text(encoding="utf-8")
+    html = (static / "tabs.html").read_text(encoding="utf-8")
+    css = (static / "tabs.css").read_text(encoding="utf-8")
+
+    # Okno aktualizacji ma być modalne i własne, nie systemowy confirm.
+    assert "async function showUpdatePrompt(bridge,info)" in tabs
+    assert "await showUpdatePrompt(bridge,info)" in tabs
+    prompt = tabs.split("async function showUpdatePrompt(", 1)[1].split(
+        "function waitForBridge(", 1
+    )[0]
+    assert "dialog.showModal()" in prompt
+    assert "confirm(" not in prompt
+    assert "if(!await askUpdateChoice(dialog)){dialog.close();return;}" in prompt
+    assert 'id="update-dialog" class="update-card"' in html
+    assert 'id="update-install">Pobierz i zainstaluj</button>' in html
+    assert 'id="update-later">Nie teraz</button>' in html
     assert ".update-card" in css and ".update-actions" in css
-    assert "Zainstaluj teraz" in tabs
+    assert ".update-card::backdrop" in css
 
 
 def test_update_script_searches_registry_hives_and_drives(tmp_path):
