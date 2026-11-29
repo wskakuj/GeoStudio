@@ -4,10 +4,8 @@ from __future__ import annotations
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 from zipfile import ZipFile
 import json
-import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -165,16 +163,11 @@ def test_windows_save_as_and_reopen_preserves_individual_a1_a2(tmp_path,monkeypa
     source=tmp_path/"source.MAP"
     source.write_bytes(raw)
     dest=tmp_path/"saved_labels.MAP"
-    class Root:
-        def withdraw(self):pass
-        def attributes(self,*args):pass
-        def update(self):pass
-        def destroy(self):pass
-    tkinter=SimpleNamespace(Tk=Root,
-        filedialog=SimpleNamespace(
-            asksaveasfilename=lambda **kw:str(dest),
-            askopenfilename=lambda **kw:str(dest)))
-    monkeypatch.setitem(sys.modules,"tkinter",tkinter)
+    operations=[]
+    def choose(operation, **kwargs):
+        operations.append(operation)
+        return str(dest)
+    monkeypatch.setattr("geostudio.web_app.native_picker.run_dialog", choose)
     ws=PreviewWorkspace()
     ws.load_map(raw,source.name)
     ws.move_label("f0","A1",1,2,**_auth(ws))
@@ -189,6 +182,7 @@ def test_windows_save_as_and_reopen_preserves_individual_a1_a2(tmp_path,monkeypa
     assert info["metadata"]["visualImported"]["labelPositions"]==1
     assert reopened._label_positions["B1"]=={"A1":[1,2],"A2":[3,4]}
     assert dest.read_bytes()!=b""
+    assert operations==["save","open"]
 
 
 def test_esc_undoes_last_sketch_point_and_first_vertex_closes_one_click():

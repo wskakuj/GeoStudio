@@ -52,3 +52,14 @@ odrębny, zweryfikowany kanał aktualizacji. Nie publikuj ponownie tagu 109.
 
 Aktualna instrukcja, zastępująca wcześniejsze informacje o wyłączonym
 aktualizatorze po 109: [SIGNED_UPDATES.md](SIGNED_UPDATES.md).
+
+
+## Wydanie 2.0.111 — naprawa otwierania MAP
+
+Domyślny tag workflow to teraz v2.0.111. Test instalacji sprawdza aktualizację
+opublikowanej wersji 110 (z utrwaloną sumą SHA-256), zachowanie katalogu
+instalacji i klucza aktualizatora. Przed publikacją testy PR muszą przejść.
+Nie zmieniaj kluczy Firebase ani Ed25519. Po publikacji sprawdź aktualizację
+110 → 111 z poziomu ZAINSTALOWANEJ wersji 110, nie z portable. Zamknij wszystkie
+okna po pobraniu; następnie sprawdź otwieranie i zapis kopii MAP w 111.
+Centrum kontroli mapy pozostaje osobną zmianą planowaną do 112.

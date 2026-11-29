@@ -3,10 +3,8 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 from zipfile import ZipFile
 import json
-import sys
 
 import pytest
 
@@ -121,14 +119,10 @@ def test_default_windows_save_bakes_overlays_instead_of_requiring_6b_button(
         tmp_path,monkeypatch):
     ws=populated_workspace()
     dst=tmp_path/"domyslnie_wyciecia.MAP"
-    class Root:
-        def withdraw(self):pass
-        def attributes(self,*args):pass
-        def update(self):pass
-        def destroy(self):pass
-    tkinter=SimpleNamespace(Tk=Root, filedialog=SimpleNamespace(
-        asksaveasfilename=lambda **kwargs:str(dst)))
-    monkeypatch.setitem(sys.modules,"tkinter",tkinter)
+    def choose(operation, **kwargs):
+        assert operation == "save"
+        return str(dst)
+    monkeypatch.setattr("geostudio.web_app.native_picker.run_dialog", choose)
     saved=NativeMapPicker(ws,settings=tmp_path/"preferences.json").save_map()
     assert saved["nativeCutouts"] is True
     assert saved["topologyPath"]

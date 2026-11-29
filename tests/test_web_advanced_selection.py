@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -112,7 +110,7 @@ def test_authenticated_http_selection_and_invalid_queries():
 
 def test_native_picker_remembers_previous_folder_across_new_instances(
         tmp_path, monkeypatch):
-    # A fake Tk dialog tests native folder persistence on headless CI.
+    # Mock the isolated chooser boundary, not Tk in the editor process.
     folder = tmp_path / "Polskie mapy"
     folder.mkdir()
     path = folder / "MOKRA WIEŚ.MAP"
@@ -121,19 +119,11 @@ def test_native_picker_remembers_previous_folder_across_new_instances(
     calls = []
     selected = [str(path), ""]
 
-    class Root:
-        def withdraw(self): pass
-        def attributes(self, *args): pass
-        def update(self): pass
-        def destroy(self): pass
-    def askopenfilename(**kwargs):
+    def choose(operation, **kwargs):
+        assert operation == "open"
         calls.append(kwargs)
         return selected.pop(0)
-    tkinter_mock = SimpleNamespace(
-        Tk=Root,
-        filedialog=SimpleNamespace(askopenfilename=askopenfilename),
-    )
-    monkeypatch.setitem(sys.modules, "tkinter", tkinter_mock)
+    monkeypatch.setattr("geostudio.web_app.native_picker.run_dialog", choose)
 
     bridge = NativeMapPicker(PreviewWorkspace(), settings=prefs)
     result = bridge.open_map()
