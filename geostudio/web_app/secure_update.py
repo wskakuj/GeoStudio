@@ -1,8 +1,9 @@
-"""Official GeoStudio updater: signed release, verified bytes, no forced exit."""
+"""Official signed updater: stage verified bytes, close normally, install and restart."""
 from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import firebase_settings, updater
@@ -143,11 +145,11 @@ def check(current=None, key=None):
                 "size": payload["size"], "sha256": payload["sha256"]}
     except UpdateError:
         raise
-    except (OSError, ValueError, TypeError, RecursionError) as exc:
+    except (OSError, http.client.HTTPException, ValueError, TypeError, RecursionError) as exc:
         raise UpdateError("Nie udało się potwierdzić podpisanej aktualizacji.") from exc
 
 
-def download_verified(info, directory: Path, *, key=None, current=None) -> Path:
+def download_verified(info, directory: Path, *, key=None, current=None, progress=None) -> Path:
     """Revalidate the signature and hash every byte before any execution."""
     key = configured_key() if key is None else key
     current = updater.current_version() if current is None else current
@@ -160,6 +162,8 @@ def download_verified(info, directory: Path, *, key=None, current=None) -> Path:
         digest = hashlib.sha256()
         received = 0
         deadline = time.monotonic() + 600
+        if progress is not None:
+            progress("downloading", 0, payload["size"])
         with _open(url, timeout=30) as response, target.open("xb") as output:
             while chunk := response.read(1024 * 1024):
                 received += len(chunk)
@@ -167,10 +171,15 @@ def download_verified(info, directory: Path, *, key=None, current=None) -> Path:
                     raise ValueError("Installer size or download deadline exceeded.")
                 digest.update(chunk)
                 output.write(chunk)
-        if received != payload["size"] or digest.hexdigest() != payload["sha256"]:
+                if progress is not None:
+                    progress("downloading", received, payload["size"])
+        if progress is not None:
+            progress("verifying", received, payload["size"])
+        if (time.monotonic() > deadline or received != payload["size"]
+                or digest.hexdigest() != payload["sha256"]):
             raise ValueError("Installer checksum mismatch.")
         return target
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+    except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError) as exc:
         raise UpdateError("Pobrany instalator nie przeszedł weryfikacji. Nie zostanie uruchomiony.") from exc
 
 
@@ -189,19 +198,49 @@ def installation_script(target: Path, exe: Path, digest: str, size: int) -> str:
         "$size = " + str(int(size)),
         r"""
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$form = $null
 try {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = 'GeoStudio - aktualizacja'
+    $form.ClientSize = New-Object System.Drawing.Size(490, 126)
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.TopMost = $true
+    $label = New-Object System.Windows.Forms.Label
+    $label.SetBounds(18, 16, 454, 48)
+    $label.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $label.Text = 'Przygotowywanie instalacji...'
+    $form.Controls.Add($label)
+    $bar = New-Object System.Windows.Forms.ProgressBar
+    $bar.SetBounds(18, 78, 454, 20)
+    $bar.Style = 'Marquee'
+    $form.Controls.Add($bar)
+    $form.Show()
+    [System.Windows.Forms.Application]::DoEvents()
     $deadline = (Get-Date).AddMinutes(10)
+    $started = Get-Date
     while (Get-Process -Name GeoStudio2 -ErrorAction SilentlyContinue) {
-        if ((Get-Date) -ge $deadline) {
-            throw 'Zamknij wszystkie okna GeoStudio i ponow aktualizacje.'
+        if ((Get-Date) -ge $deadline -or $form.IsDisposed) {
+            throw 'Zamknij wszystkie okna GeoStudio i ponów aktualizację.'
         }
-        Start-Sleep -Seconds 1
+        if (((Get-Date) - $started).TotalSeconds -ge 3) {
+            $label.Text = 'Zapisz pracę i zamknij pozostałe okna GeoStudio. Instalacja ruszy automatycznie.'
+        }
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 250
     }
+    if ($form.IsDisposed) { throw 'Anulowano instalację.' }
+    $label.Text = 'Sprawdzanie integralności instalatora...'
+    $form.Refresh()
     # Recheck the staged file just before execution.
     if ((Get-Item -LiteralPath $target).Length -ne $size -or
         (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ine $digest) {
         throw 'Instalator nie przeszedl kontroli integralnosci.'
     }
+    $form.Close()
     $dir = Split-Path -Parent $exe
     $dirArg = '/DIR="' + $dir + '"'
     $process = Start-Process -FilePath $target -ArgumentList '/SILENT','/NOCLOSEAPPLICATIONS','/NORESTART',$dirArg -PassThru
@@ -216,6 +255,7 @@ try {
     [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,
         'GeoStudio - aktualizacja') | Out-Null
 } finally {
+    if ($null -ne $form -and -not $form.IsDisposed) { $form.Dispose() }
     # Remove only this staged file and its private temporary directory.
     Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Split-Path -Parent $target) -ErrorAction SilentlyContinue
@@ -224,23 +264,44 @@ try {
     ))
 
 
-def schedule(info, exe: Path, clean):
-    """Download while the editor stays open; install after normal exit.
+@dataclass(frozen=True)
+class PreparedUpdate:
+    target: Path
+    exe: Path
+    version: str
+    digest: str
+    size: int
 
-    clean is an application-side check of every open document, before and
-    after download. The installer will not force-close another instance.
-    """
+
+def discard_prepared(prepared):
+    if prepared is not None:
+        shutil.rmtree(prepared.target.parent, ignore_errors=True)
+
+
+def prepare_update(info, exe: Path, clean, progress=None):
+    """Stage a signed update; never start an installer or close the editor."""
     if not available_on_platform() or installed_executable() != exe:
         raise UpdateError("Aktualizator wymaga zainstalowanej wersji GeoStudio.")
     if not clean():
         raise UpdateError("Zapisz wszystkie otwarte mapy przed aktualizacją.")
     directory = Path(tempfile.mkdtemp(prefix="geostudio-signed-update-"))
     try:
-        target = download_verified(info, directory)
+        # Keep the no-callback call compatible with existing diagnostic tests.
+        target = (download_verified(info, directory) if progress is None else
+                  download_verified(info, directory, progress=progress))
         payload = verify_manifest(info["manifest"], configured_key())
-        if not clean():
-            raise UpdateError("Podczas pobierania zmieniono mapę. Zapisz ją przed aktualizacją.")
-        script = installation_script(target, exe, payload["sha256"], payload["size"])
+        if not clean() or installed_executable() != exe:
+            raise UpdateError("Mapa lub instalacja zmieniła się podczas pobierania.")
+        return PreparedUpdate(target, exe, payload["version"], payload["sha256"], payload["size"])
+    except Exception:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+
+
+def launch_prepared(prepared):
+    """Start the waiting helper only after a normal, authorized GUI shutdown."""
+    try:
+        script = installation_script(prepared.target, prepared.exe, prepared.digest, prepared.size)
         encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         return subprocess.Popen(
@@ -248,5 +309,10 @@ def schedule(info, exe: Path, clean):
             close_fds=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except Exception:
-        shutil.rmtree(directory, ignore_errors=True)
+        discard_prepared(prepared)
         raise
+
+
+def schedule(info, exe: Path, clean):
+    """Compatibility entry for verified staging and the waiting helper."""
+    return launch_prepared(prepare_update(info, exe, clean))

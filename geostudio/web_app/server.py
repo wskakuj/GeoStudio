@@ -99,9 +99,22 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 request.url.path == "/api/appearance"
             ):
                 return JSONResponse({"detail": "Brak identyfikatora zakładki."}, status_code=400)
+        tracked = False
         try:
+            # The update reservation blocks new writes and native calls, not
+            # read-only rendering or status requests. An ongoing write is
+            # counted until the handler has finished.
+            if (registry is not None
+                    and request.method not in {"GET", "HEAD", "OPTIONS"}
+                    and (request.url.path.startswith("/api/") or
+                         request.url.path.startswith("/auth/"))):
+                if not registry.begin_operation():
+                    return JSONResponse({"detail": "Trwa aktualizacja GeoStudio."}, status_code=409)
+                tracked = True
             response = await next_handler(request)
         finally:
+            if tracked:
+                registry.end_operation()
             if scope is not None:
                 current.reset(scope)
         response.headers["Cache-Control"] = "no-store"

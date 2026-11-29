@@ -122,6 +122,7 @@ class RegistrationWindow:
     def launch(self,action):
         if self.busy:
             return
+        client = self.client
         if action=="begin":
             address,secret,invitation=self.email.get(),self.password.get(),self.code_field.get()
             if address.strip() and secret and not invitation:
@@ -135,12 +136,13 @@ class RegistrationWindow:
                 return
             self.password.set("")
             self.password_field.mask()
-            task=lambda:self.client.begin_registration(address,secret,invitation)
+            task=lambda:client.begin_registration(address,secret,invitation)
         else:
             if self.session is None:
                 return
-            task=(lambda:self.client.finish_registration(self.session)) if action=="finish" else (
-                lambda:self.client.resend_registration(self.session))
+            session = self.session
+            task=(lambda:client.finish_registration(session)) if action=="finish" else (
+                lambda:client.resend_registration(session))
         self.busy=True
         self.notice.show("")
         self.primary.configure(text={"begin":"Tworzenie konta…","finish":"Sprawdzanie e-maila…",
@@ -149,13 +151,14 @@ class RegistrationWindow:
         self.progress.start(before=self.primary)
         self.shell.request_fit()
 
+        pending = self.pending
         def worker():
             try:
-                self.pending.put((action,task(),None))
+                pending.put((action,task(),None))
             except AuthError as error:
-                self.pending.put((action,None,str(error)))
+                pending.put((action,None,str(error)))
             except Exception:
-                self.pending.put((action,None,"Nie udało się wykonać operacji. Spróbuj ponownie."))
+                pending.put((action,None,"Nie udało się wykonać operacji. Spróbuj ponownie."))
         threading.Thread(target=worker,daemon=True,name="GeoStudioRegistration").start()
         self.poll_id=self.win.after(40,self.poll)
 

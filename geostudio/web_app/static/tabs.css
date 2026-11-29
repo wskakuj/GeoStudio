@@ -41,24 +41,49 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .version-badge.is-stale{color:#c58a1a}
 .version-badge.is-checking{color:#6b7c8f}
 
-/* Okno aktualizacji — kompaktowe, bez ściany tekstu. */
-.update-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;
-  background:rgba(12,18,28,.55);backdrop-filter:blur(2px)}
-.update-card{width:min(330px,86vw);padding:22px 22px 16px;border-radius:16px;text-align:center;
-  background:#fff;color:#16202e;box-shadow:0 24px 60px rgba(9,14,22,.35);
-  font:14px/1.4 "Segoe UI",system-ui,sans-serif}
-.update-icon{width:40px;height:40px;margin:0 auto 10px;display:grid;place-items:center;
-  border-radius:12px;background:#e8f0ff;color:#2664db}
-.update-icon svg{width:22px;height:22px}
-.update-card h2{margin:0;font-size:15px;font-weight:600}
-.update-version{margin:6px 0 0;font:600 20px/1.2 ui-monospace,monospace;color:#2664db}
-.update-current{margin:2px 0 16px;font-size:12px;color:#6b7c8f}
-.update-actions{display:flex;gap:8px}
-.update-actions button{flex:1;padding:9px 12px;border-radius:10px;font-size:13px;cursor:pointer;
-  border:1px solid #cfd8e3;background:#f6f8fb;color:#26313f}
-.update-actions button:hover{filter:brightness(.97)}
-.update-actions .update-install{border-color:#2664db;background:#2664db;color:#fff;font-weight:600}
-
+/* Signed updater: large, theme-aware modal and actual byte progress. */
+.update-card{
+  width:min(540px,calc(100vw - 42px));max-height:calc(100vh - 40px);
+  padding:26px;border:1px solid var(--edge);border-radius:16px;
+  background:var(--card);color:var(--ink);box-shadow:0 24px 70px #0006;
+  font:14px/1.5 "Segoe UI",system-ui,sans-serif;
+}
+.update-card::backdrop{background:#0b12209e;backdrop-filter:blur(3px)}
+.update-heading{display:flex;align-items:center;gap:14px;margin-bottom:24px}
+.update-heading small{color:var(--muted);font-size:10px;font-weight:650;letter-spacing:.08em}
+.update-heading h2{margin:2px 0 0;font-size:21px;font-weight:660;letter-spacing:-.025em}
+.update-icon{width:48px;height:48px;display:grid;place-items:center;flex:none;
+  border-radius:12px;background:var(--active);color:var(--accent)}
+.update-icon svg{width:25px;height:25px}
+.update-versions{display:grid;grid-template-columns:1fr 24px 1fr;align-items:center;
+  gap:15px;border:1px solid var(--edge);border-radius:12px;padding:14px 16px;
+  background:var(--bg)}
+.update-versions div{display:grid;gap:2px}
+.update-versions span{font-size:11px;color:var(--muted)}
+.update-versions strong{font:650 20px/1.35 ui-monospace,monospace}
+.update-versions div:last-child strong{color:var(--accent)}
+.update-versions>svg{width:24px;height:24px;color:var(--muted)}
+.update-description{color:var(--muted);margin:18px 0 22px}
+.update-progress-area{display:grid;gap:8px;margin:0 0 22px}
+.update-progress-caption,.update-progress-detail{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.update-progress-caption{font-weight:600}
+.update-progress-caption strong{font:650 20px/1 ui-monospace,monospace;color:var(--accent)}
+.update-progress-detail{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.update-progress-area progress{display:block;width:100%;height:13px;border:0;border-radius:20px;overflow:hidden;accent-color:var(--primary)}
+.update-progress-area progress::-webkit-progress-bar{background:var(--bg);border-radius:20px}
+.update-progress-area progress::-webkit-progress-value{background:var(--primary);border-radius:20px}
+.update-notice{margin:0 0 18px;padding:10px 12px;border:1px solid var(--edge);border-radius:9px;color:var(--ink);background:var(--bg);overflow-wrap:anywhere}
+.update-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--edge);padding-top:18px;flex-wrap:wrap}
+.update-security{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap}
+.update-security svg{width:16px;height:16px;color:#26a77c}
+.update-actions{display:flex;gap:8px;margin-left:auto}
+.update-actions button{padding:10px 15px;border:1px solid var(--edge);border-radius:9px;
+  font-size:13px;font-weight:550;cursor:pointer;background:var(--bg);color:var(--ink)}
+.update-actions button:hover:not(:disabled){filter:brightness(1.12)}
+.update-actions button:disabled{opacity:.55;cursor:default}
+.update-actions .update-install{border-color:var(--primary);background:var(--primary);color:#fff;font-weight:650}
+@media(max-width:520px){.update-card{padding:18px}.update-actions{width:100%;margin-left:0}.update-actions button{flex:1}}
+ 
 #auth-notice{padding:10px 16px;background:var(--card);border-bottom:1px solid #efa32d;color:var(--ink);font-size:13px}
 #auth-logout{font-size:12px;color:var(--accent);border:1px solid var(--edge);border-radius:6px;padding:4px 8px}
 
