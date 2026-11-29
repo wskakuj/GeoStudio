@@ -1089,6 +1089,7 @@
       <p id="raster-summary" class="select-preview" role="status" hidden></p>
       <label for="raster-opacity">Krycie rastra: <strong id="raster-opacity-value">72%</strong></label>
       <input id="raster-opacity" type="range" min="0" max="100" value="72" step="5">
+      <button type="button" class="button primary raster-calibrate-launch" id="raster-auto-calibrate">Kalibruj automatycznie (działki 5216)</button>
       <button type="button" class="button ghost raster-calibrate-launch" id="raster-calibrate">Kalibruj wizualnie — kliknij punkty na obrazie i mapie</button>
       <div class="raster-world-action">
         <button type="button" class="button ghost" id="choose-world">Wczytaj plik world…</button>
@@ -1193,6 +1194,11 @@
     </div>
     <div class="visual-calibration-body">
       <p class="select-explain">Kliknij punkt obrazu, potem ten sam punkt na mapie. Istniejące punkty można przeciągać. Kółko powiększa obraz pod kursorem, prawy lub środkowy przycisk go przesuwa. Zalecane 6–10 par na całym rastrze.</p>
+      <div class="visual-calibration-actions">
+        <button type="button" id="raster-gcp-auto" class="button primary">Kalibruj automatycznie</button>
+        <button type="button" id="raster-gcp-auto-discard" class="button ghost" hidden>Odrzuć / anuluj</button>
+        <button type="button" id="raster-gcp-auto-apply" class="button primary" hidden>Zastosuj proponowaną kalibrację</button>
+      </div>
       <div class="visual-calibration-zoom" role="group" aria-label="Powiększenie obrazu">
         <button type="button" id="raster-gcp-zoom-out" class="button ghost" aria-label="Oddal obraz">−</button>
         <output id="raster-gcp-zoom" title="Powiększenie względem widoku całego obrazu">1×</output>

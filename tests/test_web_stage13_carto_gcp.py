@@ -159,7 +159,8 @@ const fn=new Function('raster','gcpView','$','gcpNearestRasterPoint',
 'gcpScreenToSource','updateGcpUi','drawGcpCanvas','zoomGcpAt',
 'link','finishGcpAdjustment','applyVisualGCP','closeVisualCalibration',
 'pickGcpMapPoint','moveGcpMapPoint','releaseGcpMapPoint',
-  src.slice(a,b)+'return setupVisualCalibration;')(
+  src.slice(src.indexOf('  function autoCalibrationCurrent('),src.indexOf('  function gcpCanvasLayout()'))+
+ src.slice(a,b)+'return setupVisualCalibration;')(
 raster,view,id=>id==='raster-gcp-canvas'?imageCanvas:mapCanvas,
 ()=>-1,(x,y)=>({u:x*3,v:y*2}),()=>{},()=>{},()=>{},
 ()=>{},()=>{},()=>{},()=>{},()=>{},()=>{},()=>{});
@@ -170,6 +171,11 @@ assert.equal(view.waiting,true);
 handlers.pointerdown({button:0,clientX:23,clientY:31});
 assert.deepEqual(view.pending,{u:66,v:60});
 assert.equal(view.waiting,true);
+assert.equal(raster.gcps.length,0);
+// An automatic proposal must not silently add or replace a manual GCP.
+view.autoPreview={result:{}};
+handlers.pointerdown({button:0,clientX:40,clientY:50});
+assert.deepEqual(view.pending,{u:66,v:60});
 assert.equal(raster.gcps.length,0);
 """
     result=subprocess.run([node,"-e",script],cwd=STATIC,
@@ -239,6 +245,7 @@ const setup=new Function('raster','gcpView','$','gcpNearestRasterPoint',
  'gcpScreenToSource','updateGcpUi','drawGcpCanvas','zoomGcpAt',
  'link','finishGcpAdjustment','applyVisualGCP','closeVisualCalibration',
  'pickGcpMapPoint','moveGcpMapPoint','releaseGcpMapPoint',
+ src.slice(src.indexOf('  function autoCalibrationCurrent('),src.indexOf('  function gcpCanvasLayout()'))+
  src.slice(a,b)+'return setupVisualCalibration;')(
  raster,gcpView,id=>id==='raster-gcp-canvas'?image:map,
  ()=>0,(x,y)=>({u:x*2,v:y*2}),()=>{},()=>{},()=>{},
@@ -254,6 +261,10 @@ assert.equal(raster.gcps[0].y,800);
 callbacks.pointerup({pointerId:1});
 assert.equal(fits,1);
 assert.equal(gcpView.dragging,null);
+gcpView.autoRun={};
+callbacks.pointerdown({button:0,pointerId:2,clientX:50,clientY:100});
+assert.equal(gcpView.dragging,null,'Automatic analysis locks manual point dragging');
+assert.equal(fits,1);
 """
     result=subprocess.run([node,"-e",script],cwd=STATIC,
        capture_output=True,text=True,timeout=20)

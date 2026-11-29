@@ -256,6 +256,7 @@ const f=new Function('state','$','gcpView','raster','floatingWindows','canvas','
  'requestDraw','updateEditState','updateGcpUi','cancelSheetTransforms','inform',
  'let drawingAttributeEpoch=0,drawingInspectionDrag=null,attributeSave=null;'+
  part('  function drawingAttributesOpen()','  function setupFloatingWindows()')+
+ part('  function clearAutoCalibration(){','  async function startAutoCalibration(){')+
  part('  function openVisualCalibration(){','  function gcpMapPoint(')+
  'return {openDrawingAttributes,openVisualCalibration,inspectMapDuringAttributes};')(
  state,id=>fields[id],gcpView,raster,floatingWindows,canvas,shell,
@@ -270,7 +271,12 @@ assert.equal(fields['create-dialog'].open,false);assert.equal(gcpView.open,true)
 assert.equal(fields['raster-visual-dialog'].open,true);assert.equal(cancelled,1);
 const click={target:canvas,preventDefault(){throw Error('Attributes stole a GCP click');}};
 f.inspectMapDuringAttributes(click);
+let aborted=0;
+gcpView.autoRun={controller:{abort(){aborted++;}}};
+gcpView.autoPreview={result:{}};
 f.openDrawingAttributes('line');
+assert.equal(aborted,1,'Closing calibration aborts an in-flight automatic proposal');
+assert.equal(gcpView.autoRun,null);assert.equal(gcpView.autoPreview,null);
 assert.equal(gcpView.open,false);assert.equal(fields['raster-visual-dialog'].open,false);
 assert.equal(fields['line-dialog'].open,true);assert.equal(JSON.stringify(state.drawPoints),points);
 """)

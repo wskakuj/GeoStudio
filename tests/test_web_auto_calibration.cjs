@@ -1,0 +1,73 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const source = fs.readFileSync(path.join(__dirname, "../geostudio/web_app/static/map.js"), "utf8");
+const begin=source.indexOf("  function autoCalibrationCurrent(");
+const end=source.indexOf("  function gcpCanvasLayout()",begin);
+assert.ok(begin>=0&&end>begin);
+function setup(){
+  const raster={image:{},digest:"a".repeat(64),id:2,ticket:1,sourceWidth:600,sourceHeight:500,
+    gcps:[{u:10,v:20,x:500,y:700}],affine:[1,0,500,0,1,700],file:{}};
+  const state={edit:{documentToken:"map",revision:4},mapEPSG:2178,editBusy:false};
+  const gcpView={open:true,fitSerial:0,autoRun:null,autoPreview:null};
+  const oldAffine=raster.affine,oldPoints=raster.gcps;
+  let resolve,reject,request,saves=0,status="";
+  const result={digest:raster.digest,documentToken:"map",revision:4,sourceWidth:600,sourceHeight:500,
+    points:[{u:0,v:0,x:1,y:2},{u:600,v:0,x:1,y:602},{u:600,v:500,x:-499,y:602},{u:0,v:500,x:-499,y:2}],
+    coefficients:[0,-1,1,1,0,2],overlay:[],agreement:.95};
+  const api=(url,options)=>{request={url,options};return new Promise((ok,bad)=>{resolve=ok;reject=bad;});};
+  const controls=new Function("raster","gcpView","state","api","updateGcpUi","rememberCalibration",
+    "rasterInfo","closeVisualCalibration","requestDraw","AbortController","Blob",
+    source.slice(begin,end)+";return {startAutoCalibration,discardAutoCalibration,acceptAutoCalibration,clearAutoCalibration};")
+    (raster,gcpView,state,api,message=>{status=message;},()=>{saves++;},()=>{},()=>{gcpView.open=false;},
+    ()=>{},class{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}},class{});
+  return {raster,state,gcpView,oldAffine,oldPoints,result,controls,
+    resolve:()=>resolve(result),reject:()=>reject(Error("brak pewnego dopasowania")),
+    request:()=>request,saves:()=>saves,status:()=>status};
+}
+async function run(){
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    assert.equal(f.request().url,"/api/underlay/raster/auto-calibrate");
+    assert.equal(f.request().options.headers["X-Map-Revision"],"4");
+    assert.equal(f.raster.affine,f.oldAffine);
+    f.resolve();await pending;
+    assert.ok(f.gcpView.autoPreview);
+    assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.raster.gcps,f.oldPoints);
+    assert.equal(f.saves(),0);
+    f.controls.discardAutoCalibration();
+    assert.equal(f.gcpView.autoPreview,null);assert.equal(f.raster.affine,f.oldAffine);
+    assert.equal(f.raster.gcps,f.oldPoints);assert.equal(f.saves(),0);
+  }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();f.resolve();await pending;
+    f.controls.acceptAutoCalibration();
+    assert.deepEqual(f.raster.affine,f.result.coefficients);
+    assert.deepEqual(f.raster.gcps,f.result.points);
+    assert.equal(f.raster.automatic,true);assert.equal(f.saves(),1);
+    f.controls.acceptAutoCalibration();assert.equal(f.saves(),1);
+  }
+  for(const stale of ["revision","raster","close","cancel"]){
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    if(stale==="revision")f.state.edit.revision++;
+    if(stale==="raster")f.raster.ticket++;
+    if(stale==="close"){f.gcpView.open=false;f.controls.clearAutoCalibration();}
+    if(stale==="cancel"){f.controls.discardAutoCalibration();assert.equal(f.request().options.signal.aborted,true);}
+    f.resolve();await pending;
+    assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
+    assert.equal(f.raster.affine,f.oldAffine);
+  }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();f.resolve();await pending;
+    f.state.edit.revision++;
+    f.controls.acceptAutoCalibration();
+    assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.saves(),0);
+    assert.equal(f.gcpView.autoPreview,null);
+  }
+  {
+    const f=setup(),pending=f.controls.startAutoCalibration();f.reject();await pending;
+    assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.saves(),0);
+    assert.match(f.status(),/brak pewnego dopasowania/);
+  }
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

@@ -56,3 +56,28 @@ Na kopii przykładowej mapy skalibruj raster z 7 parami i sprawdź pozycję
 niezależnych punktów, których nie użyto do kalibracji. Zamknij i otwórz MAP,
 sprawdź ponowne nałożenie obrazu, krycie oraz widoczność działek nad rastrami.
 Sprawdź też, czy rysowanie i zaznaczanie działa nadal tak samo.
+
+
+## Automatyczna kalibracja (2.0.117, GeoStudio 2.0)
+
+Wczytaj raster i mapę z odpowiadającymi mu działkami 5216. W oknie Rastry
+wybierz **Kalibruj automatycznie (działki 5216)** lub użyj tego przycisku w
+oknie kalibracji wizualnej. Analiza odbywa się lokalnie i nie korzysta z JGW,
+OCR ani poprzedniej kalibracji. Niebieskie linie na obrazie przedstawiają
+dopasowane wektory. Przed zastosowaniem sprawdź kilka odległych granic.
+Odrzucenie propozycji nie zmienia poprzedniej kalibracji.
+
+Algorytm szuka całego zwartego obrysu działek, skali i orientacji, a następnie
+dopasowuje granice wewnętrzne. Nie jest przeznaczony do dowolnie przyciętych
+fragmentów, fotografii z perspektywą ani silnie zdeformowanych skanów.
+Przy niedostatecznym lub niejednoznacznym dopasowaniu wybierz kalibrację ręczną.
+Wskaźnik zgodności jest udziałem próbek granic bliskich liniom rastra na
+znormalizowanym podglądzie, a nie niezależnym błędem geodezyjnym.
+Cztery punkty pomocnicze zapisują wynik w dotychczasowym formacie kalibracji;
+nie są czterema osobno pomierzonymi GCP. Po ponownym otwarciu są tak oznaczane.
+Drobną niepoprawność topologiczną można uwzględnić pomocniczo przy budowaniu
+obrysu, bez jakiejkolwiek modyfikacji danych MAP.
+
+Ograniczenia pierwszego wydania: 3–5000 zamkniętych obrysów, do 50 000 węzłów,
+jeden zwarty obszar. Wstępny test na JÓZEFOWIE i przekształceniach tego rastra
+nie zastępuje walidacji na innych obrębach.

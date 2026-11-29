@@ -93,7 +93,7 @@
   const raster = {
     image:null,affine:null,epsg:null,boundEPSG:null,opacity:.72,name:"",
     sourceWidth:0,sourceHeight:0,
-    ticket:0,pendingWorld:null,visible:true,gcps:[],id:0,
+    ticket:0,pendingWorld:null,visible:true,gcps:[],id:0,automatic:false,
     layers:[],serial:0
   };
   const commands = [
@@ -3217,7 +3217,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   let calibrationWrites=Promise.resolve();
   function rememberCalibration(points){
     const item=rasterEntry(), mapToken=state.edit.documentToken;
-    const settings={name:item.name,gcps:points,opacity:item.opacity,digest:item.digest};
+    const settings={name:item.name,gcps:points,opacity:item.opacity,digest:item.digest,automatic:item.automatic===true};
     const save=async()=>{
       const json=new TextEncoder().encode(JSON.stringify(settings));
       const header=new ArrayBuffer(4);
@@ -3250,7 +3250,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
           sourceWidth:Number(response.headers.get("X-Raster-Source-Width")),
           sourceHeight:Number(response.headers.get("X-Raster-Source-Height")),
           file:null,visible:true,pendingWorld:null};
-        if(existing)Object.assign(existing,{affine:entry.affine,gcps:entry.gcps,boundEPSG:entry.boundEPSG,epsg:null});
+        if(existing)Object.assign(existing,{affine:entry.affine,gcps:entry.gcps,boundEPSG:entry.boundEPSG,epsg:null,automatic:entry.automatic===true});
         else if(raster.image)raster.layers.push(entry);else assignRaster(entry);
         state.geometrySnapshotValid=false;state.previewActive=false;
         rasterInfo("Przywrócono skalibrowany raster: "+record.name);requestDraw();
@@ -3265,13 +3265,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       opacity:raster.opacity,visible:raster.visible,
       name:raster.name,pendingWorld:raster.pendingWorld,
       sourceWidth:raster.sourceWidth,sourceHeight:raster.sourceHeight,
-      gcps:raster.gcps};
+      gcps:raster.gcps,automatic:raster.automatic===true};
   }
   function assignRaster(entry){
     for(const field of ["id","image","affine","epsg","boundEPSG",
       "opacity","visible","name","pendingWorld","gcps","file","digest",
       "sourceWidth","sourceHeight"])
       raster[field]=entry[field];
+    raster.automatic=entry.automatic===true;
     $("raster-opacity").value=Math.round(raster.opacity*100);
     $("raster-opacity-value").textContent=Math.round(raster.opacity*100)+"%";
   }
@@ -3588,7 +3589,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const title=ready?"Raster skalibrowany":crsMismatch?"Sprawdź układ współrzędnych":"Raster wymaga kalibracji";
     const detail=ready?source:crsMismatch
       ?"Wybierz EPSG:"+raster.epsg+" dla mapy lub skalibruj raster wizualnie."
-      :"Wybierz „Kalibruj wizualnie” lub wczytaj plik world.";
+       :"Wybierz „Kalibruj automatycznie”, kalibrację wizualną lub plik world.";
     rasterInfo([title+" · "+raster.name,detail,warning].filter(Boolean).join(" "));
     const summary=$("raster-summary"),heading=document.createElement("strong");
     heading.className="raster-result-heading";
@@ -3641,11 +3642,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         try{worldAffine=parseWorldFileText(world.text);}
         catch(error){warning=world.name+" — "+error.message;}
       }
+      if(gcpView.open)closeVisualCalibration();
       if(raster.image)raster.layers.push(rasterEntry());
       raster.pendingWorld=null;
       raster.image=decoded;raster.affine=affine;raster.epsg=epsg;
       raster.sourceWidth=sourceWidth;raster.sourceHeight=sourceHeight;
-      raster.boundEPSG=null;raster.gcps=[];raster.visible=true;
+      raster.boundEPSG=null;raster.gcps=[];raster.visible=true;raster.automatic=false;
       raster.opacity=.72;raster.id=++raster.serial;
       raster.name=file.name;raster.file=file;raster.digest=digest;
       if(worldAffine)raster.affine=worldAffine;
@@ -3665,7 +3667,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const coeff=parseWorldFileText(await file.text());
       raster.pendingWorld=coeff;
       if(raster.image){
-        raster.affine=coeff;
+        if(gcpView.open)closeVisualCalibration();
+        if(raster.automatic)raster.gcps=[];
+        raster.automatic=false;raster.affine=coeff;
         raster.pendingWorld=null;
         showRasterIfCalibrated();
         reportRasterPlacement("Wczytano "+file.name+".");
@@ -3678,7 +3682,70 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   // raster pixel click -> matching map click -> 3+ pairs -> affine RMSE.
   const gcpView={waiting:false,pending:null,zoom:1,panX:0,panY:0,
     dragging:null,mapDragging:null,consumeMapUp:null,activeIndex:null,
-    fitSerial:0,recalibrationActive:false,open:false,fitted:true,lastLayout:null};
+    fitSerial:0,recalibrationActive:false,open:false,fitted:true,lastLayout:null,
+    autoRun:null,autoPreview:null};
+  function autoCalibrationCurrent(context){
+    return gcpView.open&&gcpView.fitSerial===context.serial&&raster.ticket===context.ticket&&
+      raster.id===context.imageId&&raster.digest===context.digest&&
+      state.edit?.documentToken===context.documentToken&&state.edit?.revision===context.revision&&
+      state.mapEPSG===context.epsg&&raster.affine===context.affine&&raster.gcps===context.gcps&&!state.editBusy;
+  }
+  function clearAutoCalibration(){
+    gcpView.autoRun?.controller.abort();
+    gcpView.autoRun=null;gcpView.autoPreview=null;
+  }
+  async function startAutoCalibration(){
+    if(!gcpView.open||!raster.image||!raster.digest||!state.edit||state.editBusy||
+       gcpView.autoRun||gcpView.autoPreview)return;
+    const context={serial:++gcpView.fitSerial,ticket:raster.ticket,imageId:raster.id,
+      digest:raster.digest,documentToken:state.edit.documentToken,revision:state.edit.revision,
+      epsg:state.mapEPSG,affine:raster.affine,gcps:raster.gcps,controller:new AbortController()};
+    gcpView.autoRun=context;gcpView.waiting=false;gcpView.pending=null;
+    updateGcpUi("Szukam obrysu i dopasowuję granice działek 5216…");
+    try{
+      const result=await api("/api/underlay/raster/auto-calibrate",{method:"POST",
+        signal:context.controller.signal,headers:{"X-Map-Token":context.documentToken,
+          "X-Map-Revision":String(context.revision),"X-Raster-Digest":context.digest,
+          "Content-Type":"application/octet-stream"},body:raster.file||new Blob([])});
+      if(gcpView.autoRun!==context)return;
+      if(!autoCalibrationCurrent(context))throw Error("Mapa lub raster uległy zmianie.");
+      if(result.documentToken!==context.documentToken||result.revision!==context.revision||
+         result.digest!==context.digest||result.sourceWidth!==raster.sourceWidth||
+         result.sourceHeight!==raster.sourceHeight||!Array.isArray(result.coefficients)||
+         result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
+         !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay))
+        throw Error("Nie otrzymano poprawnej propozycji kalibracji.");
+      gcpView.autoRun=null;gcpView.autoPreview={context,result};
+      const agreement=Math.round(result.agreement*1000)/10;
+      updateGcpUi("Zgodność próbek linii: "+agreement+"%. Niebieskie granice to działki 5216. "+
+        "Sprawdź kilka odległych miejsc; to nie jest geodezyjny błąd RMS."+
+        (result.repaired?" Obrysy z drobnymi błędami użyte pomocniczo: "+result.repaired+".":""));
+    }catch(error){
+      if(gcpView.autoRun!==context)return;
+      gcpView.autoRun=null;
+      updateGcpUi("Automatyczna kalibracja: "+error.message+" Możesz skalibrować raster ręcznie.");
+    }
+  }
+  function discardAutoCalibration(){
+    clearAutoCalibration();gcpView.fitSerial++;
+    updateGcpUi("Odrzucono propozycję. Dotychczasowe dopasowanie pozostało bez zmian.");
+  }
+  function acceptAutoCalibration(){
+    const preview=gcpView.autoPreview;
+    if(!preview)return;
+    if(!autoCalibrationCurrent(preview.context)){
+      discardAutoCalibration();updateGcpUi("Mapa lub raster uległy zmianie. Ponów kalibrację.");return;
+    }
+    const result=preview.result;
+    clearAutoCalibration();
+    raster.affine=result.coefficients.slice();raster.gcps=result.points.map(p=>({...p}));
+    raster.automatic=true;raster.epsg=null;raster.boundEPSG=state.mapEPSG;
+    raster.visible=true;raster.pendingWorld=null;
+    rememberCalibration(raster.gcps);
+    rasterInfo("Kalibracja automatyczna: zgodność próbek linii "+
+      (Math.round(result.agreement*1000)/10)+"%. Sprawdź granice przed wkreślaniem.");
+    closeVisualCalibration();requestDraw();
+  }
   function gcpCanvasLayout(){
     const canvas=$("raster-gcp-canvas");
     const w=Math.max(1,canvas.clientWidth||450);
@@ -3750,7 +3817,18 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     g.imageSmoothingEnabled=pos.scale<2;g.imageSmoothingQuality="high";
     g.drawImage(raster.image,pos.left,pos.top,
       raster.image.width*pos.scale,raster.image.height*pos.scale);
-    const markers=raster.gcps.map((pt,i)=>({u:pt.u,v:pt.v,
+    const preview=gcpView.autoPreview;
+    if(preview&&autoCalibrationCurrent(preview.context)){
+      const sx=pos.scale*raster.image.width/(raster.sourceWidth||raster.image.width);
+      const sy=pos.scale*raster.image.height/(raster.sourceHeight||raster.image.height);
+      g.beginPath();
+      for(const ring of preview.result.overlay){
+        ring.forEach(([u,v],i)=>{const x=pos.left+u*sx,y=pos.top+v*sy;if(i)g.lineTo(x,y);else g.moveTo(x,y);});
+        g.closePath();
+      }
+      g.strokeStyle="#00a8ff";g.lineWidth=1.5;g.stroke();
+    }
+    const markers=(preview?[]:raster.gcps).map((pt,i)=>({u:pt.u,v:pt.v,
       label:String(i+1),color:i===gcpView.activeIndex?"#ffbc57":"#54ead8"}));
     if(gcpView.pending)markers.push({...gcpView.pending,label:"+",color:"#ffbc57"});
     for(const item of markers){
@@ -3788,9 +3866,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     drawGcpCanvas();
   }
   function updateGcpUi(message){
-    $("raster-gcp-cancel").disabled=!gcpView.pending;
-    $("raster-gcp-apply").disabled=raster.gcps.length<3;
-    $("raster-gcp-undo").disabled=!raster.gcps.length;
+    const auto=!!(gcpView.autoRun||gcpView.autoPreview);
+    $("raster-gcp-auto").disabled=auto||!raster.image||!raster.digest||!!state.editBusy;
+    $("raster-gcp-auto-discard").hidden=!auto;
+    $("raster-gcp-auto-apply").hidden=!gcpView.autoPreview;
+    $("raster-gcp-auto-apply").disabled=!gcpView.autoPreview||!autoCalibrationCurrent(gcpView.autoPreview.context);
+    $("raster-gcp-cancel").disabled=auto||!gcpView.pending;
+    $("raster-gcp-apply").disabled=auto||raster.gcps.length<3;
+    $("raster-gcp-undo").disabled=auto||!raster.gcps.length;
     $("raster-visual-status").textContent=message||
       (gcpView.waiting?"Teraz kliknij odpowiednik na mapie lub zmień punkt na obrazie.":
       raster.gcps.length+" par. Kliknij kolejny punkt na obrazie.");
@@ -3799,7 +3882,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const item=document.createElement("button");item.type="button";
       item.className="gcp-pair-tag";
       item.classList.toggle("selected",i===gcpView.activeIndex);
-      item.title="Przeciągnij punkt na rastrze lub mapie";
+      item.disabled=auto;
+      item.title=raster.automatic?"Punkt pomocniczy wyliczony z automatycznej transformacji; nie jest zmierzonym GCP.":"Przeciągnij punkt na rastrze lub mapie";
       item.addEventListener("click",()=>{
         gcpView.activeIndex=i;gcpView.pending=null;gcpView.waiting=false;
         updateGcpUi("Przeciągnij zaznaczony punkt "+(i+1)+" na obrazie lub mapie.");
@@ -3817,6 +3901,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     closeDrawingAttributes();
     cancelSheetTransforms();
     if($("raster-dialog").open)$("raster-dialog").close();
+    clearAutoCalibration();gcpView.fitSerial++;
     gcpView.open=true;gcpView.waiting=false;gcpView.pending=null;
     gcpView.recalibrationActive=!!raster.affine;
     gcpView.activeIndex=null;gcpView.dragging=null;gcpView.mapDragging=null;
@@ -3825,9 +3910,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // show(), not showModal(): the MAP behind the window must receive
     // the second click without closing the calibration workspace.
     floatingWindows.calibration.show();
-    updateGcpUi(raster.gcps.length+" par. Wskaż punkt charakterystyczny na obrazie.");
+    updateGcpUi(raster.automatic?"Raster skalibrowany automatycznie. Widoczne punkty są pomocnicze, nie zmierzonymi GCP.":
+      raster.gcps.length+" par. Kalibruj automatycznie lub wskaż punkt na obrazie.");
   }
   function closeVisualCalibration(){
+    clearAutoCalibration();
     gcpView.waiting=false;gcpView.pending=null;gcpView.open=false;
     gcpView.activeIndex=null;gcpView.mapDragging=null;gcpView.dragging=null;
     gcpView.consumeMapUp=null;gcpView.fitSerial++;
@@ -3897,7 +3984,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
 
   function pickGcpMapPoint(ev){
-    if(!gcpView.open||ev.button!==0||!raster.image)return;
+    if(!gcpView.open||ev.button!==0||!raster.image||gcpView.autoRun||gcpView.autoPreview)return;
     const p=eventCoords(ev),index=gcpNearestMapPoint(p.x,p.y);
     if(index<0&&(!gcpView.waiting||!gcpView.pending))return;
     ev.preventDefault();ev.stopImmediatePropagation();
@@ -3956,6 +4043,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(drag?.moved)finishGcpAdjustment();
   }
   async function applyVisualGCP(keepOpen=false){
+    if(gcpView.autoRun||gcpView.autoPreview)return;
     if(!raster.image||raster.gcps.length<3){
       inform("Do kalibracji potrzebne są minimum trzy pary punktów.",true);return;
     }
@@ -3975,11 +4063,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       raster.boundEPSG=state.mapEPSG;
       raster.visible=true;raster.pendingWorld=null;
       rememberCalibration(points);
-      rasterInfo("Wizualne GCP: "+result.count+" par, RMSE "+
-        result.rmse.toFixed(3)+" m. Sprawdź położenie na innych punktach.");
+      const fitInfo=raster.automatic?"Dopasowanie punktów pomocniczych; odchyłka nie jest niezależnym błędem GCP.":
+        "Wizualne GCP: "+result.count+" par, RMSE "+result.rmse.toFixed(3)+" m.";
+      rasterInfo(fitInfo+" Sprawdź położenie na innych punktach.");
       if(keepOpen)
-        updateGcpUi("Zaktualizowano dopasowanie: RMSE "+
-          result.rmse.toFixed(3)+" m. Możesz dalej przesuwać punkty.");
+        updateGcpUi(fitInfo+" Możesz dalej przesuwać punkty.");
       else closeVisualCalibration();
       requestDraw();
     }catch(error){
@@ -4014,7 +4102,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         gcpView.dragging={kind:"pan",id:ev.pointerId,x:ev.clientX,y:ev.clientY};
         return;
       }
-      if(ev.button!==0||!raster.image)return;
+      if(ev.button!==0||!raster.image||gcpView.autoRun||gcpView.autoPreview)return;
       const rect=imageRect();
       const x=ev.clientX-rect.left,y=ev.clientY-rect.top;
       const index=gcpNearestRasterPoint(x,y);
@@ -4085,9 +4173,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       updateGcpUi("Anulowano oczekujący punkt. Kliknij nowy na obrazie.");
     });
     link("raster-gcp-undo",()=>{
-      raster.gcps.pop();gcpView.waiting=false;gcpView.pending=null;
+      raster.gcps.pop();if(!raster.gcps.length)raster.automatic=false;
+      gcpView.waiting=false;gcpView.pending=null;
       gcpView.activeIndex=null;finishGcpAdjustment();
     });
+    link("raster-gcp-auto",startAutoCalibration);
+    link("raster-gcp-auto-discard",discardAutoCalibration);
+    link("raster-gcp-auto-apply",acceptAutoCalibration);
     link("raster-gcp-apply",()=>applyVisualGCP(false));
     link("raster-gcp-fit",()=>{
       gcpView.zoom=1;gcpView.panX=0;gcpView.panY=0;gcpView.fitted=true;drawGcpCanvas();
@@ -8307,6 +8399,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
   link("raster-remove",removeRaster);
   link("raster-calibrate",openVisualCalibration);
+  link("raster-auto-calibrate",()=>{openVisualCalibration();if(gcpView.open)startAutoCalibration();});
   setupVisualCalibration();
   installExportAreaCapture();
   // Visual calibration installs its own GCP capture handlers.
