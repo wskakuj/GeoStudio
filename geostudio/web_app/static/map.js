@@ -356,6 +356,11 @@
   function editorStatus(){
     return {name:state.meta?.name||"Nowa mapa",loaded:!!state.meta,
       dirty:!!state.edit?.dirty,theme:state.appTheme,
+      // Draft geometry / attributes may not yet be a dirty server revision.
+      // The updater must not close a tab containing unfinished manual work.
+      unfinished:!!(state.drawPoints.length||state.vertexDrag||state.moveGhost||
+        state.labelDrag||state.isDragging||activeTrace||
+        !$("inspector-edit").hidden),
       busy:pickerBusy||nativePending>0||state.editBusy||recoveryBusy||state.auditBusy||
         !$("loading-overlay").hidden||
         !!document.querySelector("dialog[open]"),

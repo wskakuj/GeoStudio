@@ -197,17 +197,25 @@ class DocumentNativeBridge:
             self._progress = {"phase": phase, "received": received, "total": total}
 
     def cancel_update(self) -> dict:
+        from .secure_update import discard_prepared
         with self._progress_lock:
-            if self._progress["phase"] not in ("checking", "downloading", "verifying"):
+            phase = self._progress["phase"]
+            if phase in ("checking", "downloading", "verifying"):
+                self._cancel_download.set()
+                return {"cancelled": True}
+            if phase != "ready":
                 return {"cancelled": False}
-            self._cancel_download.set()
-            return {"cancelled": True}
+            prepared, self._prepared_update = self._prepared_update, None
+            self._progress = {"phase": "idle", "received": 0, "total": 0}
+        discard_prepared(prepared)
+        self._registry.unfreeze_update()
+        return {"cancelled": True}
 
     def _allow_window_close(self):
         # Native X / Alt+F4 cannot interrupt the protected staging operation.
         # Closing is allowed once the user cancels or verified staging succeeds.
         with self._progress_lock:
-            return self._progress["phase"] not in ("checking", "downloading", "verifying", "ready")
+            return self._progress["phase"] not in ("checking", "downloading", "verifying", "ready", "finalizing")
 
     def install_update(self, expected_version=None) -> dict:
         from . import secure_update
@@ -266,10 +274,12 @@ class DocumentNativeBridge:
             if (prepared is None or self._progress["phase"] != "ready"
                     or prepared.version != expected_version):
                 return {"closing": False, "reason": "Brak przygotowanej aktualizacji."}
-            self._progress["phase"] = "closing"
+            self._progress["phase"] = "finalizing"
         try:
             if not self._maps_clean() or not self._update_ready():
                 raise secure_update.UpdateError("Zapisz mapy i sprawdź dostęp przed aktualizacją.")
+            with self._progress_lock:
+                self._progress["phase"] = "closing"
             if self._close_window():
                 return {"closing": True}
             raise secure_update.UpdateError("Nie udało się zamknąć okna GeoStudio.")
