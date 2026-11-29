@@ -76,7 +76,7 @@ const scenarios = {
       {shape:{suggested:true,paperDominant:true,points},
         hint:{status:'uncertain',assignmentStatus:'ok',unreadCallout:true,text:''},review:true,allowed:false},
       {shape:{suggested:true,paperDominant:true,points},
-        hint:{status:'ok',assignmentStatus:'ok',text:'7'},review:false,allowed:true},
+        hint:{status:'ok',assignmentStatus:'ok',text:'7'},review:true,allowed:false},
       {shape:{suggested:true,paperDominant:false,points},hint:null,review:false,allowed:true},
       {shape:{suggested:true,points},hint:null,review:false,allowed:true},
     ];
@@ -87,10 +87,21 @@ const scenarios = {
       const entry={...result.items[0],status:'needsA1'};
       assert.equal(api.requiresPaperReview(entry),fixture.review);
       assert.equal(api.savable([entry],true).length,Number(fixture.allowed));
-      const confirmed={...entry,a1:'7',status:'ready',chosen:true,confirmed:true};
+      if(fixture.review){
+        assert.equal(entry.chosen,false,'OCR cannot approve a paper-like outline');
+        const numberOnly={...entry,a1:'7',status:'ready',chosen:true,manual:true,confirmed:true};
+        assert.equal(api.savable([numberOnly],true).length,0);
+        assert.equal(api.savable([numberOnly],false).length,0);
+        assert.equal(api.counts([numberOnly]).selected,0);
+        assert.equal(api.counts([numberOnly]).review,1);
+      }
+      const confirmed={...entry,a1:'7',status:'ready',chosen:true,paperConfirmed:true};
       assert.equal(api.savable([confirmed],true).length,1);
       assert.equal(api.savable([{...confirmed,status:'rejected'}],true).length,0);
       assert.equal(api.savable([confirmed],false).length,1);
+      const blankConfirmed={...confirmed,a1:'',status:'needsA1',chosen:false};
+      assert.equal(api.savable([blankConfirmed],true).length,1,'Geometry review must not require A1');
+      assert.equal(api.savable([blankConfirmed],false).length,0);
     }
   },
   unassigned_unread_callouts_do_not_invent_white_field_proposals() {

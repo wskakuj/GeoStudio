@@ -77,26 +77,25 @@
           outside++;continue;
         }
       }
+      const paperReview=shape.paperDominant===true;
       items.push({id,seed,shape,a1:hint.text,a1Status:hint.status,a1Reason:hint.reason,alternatives:hint.alternatives,
-        chosen:hint.status==="ok",manual:false,
-        paperReview:shape.paperDominant===true&&hint.status!=="ok"});
+        chosen:hint.status==="ok"&&!paperReview,manual:false,paperReview,paperConfirmed:false});
     }
     if(items.length>1000)throw Error("Wykryto "+items.length+" propozycji. Limit testowego trybu to 1000. Wybierz grubsze kontury lub ogranicz analizę do obszaru działek 5216.");
     return {items,outside,occupied,unmarked,references:references.length};
   }
   function requiresPaperReview(entry){
-    return entry.paperReview===true&&!(entry.chosen&&(entry.manual||entry.confirmed));
+    return entry.paperReview===true&&entry.paperConfirmed!==true;
   }
   function savable(items,withoutA1=false){
-    return items.filter(entry=>entry.status!=="rejected"&&
-      (withoutA1?["ready","needsA1"].includes(entry.status)&&!requiresPaperReview(entry):
-        entry.chosen&&entry.a1.trim()));
+    return items.filter(entry=>entry.status!=="rejected"&&!requiresPaperReview(entry)&&
+      (withoutA1?["ready","needsA1"].includes(entry.status):entry.chosen&&entry.a1.trim()));
   }
   function counts(items){
     const ready=items.filter(item=>item.status!=="rejected"&&item.a1.trim());
-    return {total:items.length,selected:ready.filter(item=>item.chosen).length,
+    return {total:items.length,selected:savable(items).length,
       confident:ready.filter(item=>item.a1Status==="ok"&&!item.manual).length,
-      review:items.filter(item=>item.status!=="rejected"&&(!item.a1.trim()||item.a1Status!=="ok"&&!item.manual&&!item.confirmed)).length,
+      review:items.filter(item=>item.status!=="rejected"&&(requiresPaperReview(item)||!item.a1.trim()||item.a1Status!=="ok"&&!item.manual&&!item.confirmed)).length,
       rejected:items.filter(item=>item.status==="rejected").length};
   }
   root.GeoStudioRasterTraceBatch={label,collect,counts,requiresPaperReview,savable};

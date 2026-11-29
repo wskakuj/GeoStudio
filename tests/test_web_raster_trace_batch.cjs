@@ -621,6 +621,52 @@ const cases = {
     assert.equal(ui.addCalls.length,0);ui.api.close();
   },
 
+  async paper_geometry_review_cannot_be_bypassed_by_a1_and_can_be_confirmed_blank(){
+    const trace=sixFields();
+    for(const id of [1,3,4])trace.shapes.get(id).paperDominant=true;
+    const ui=createUI();
+    await start(ui,trace);
+    const approve=row=>row.row.children[4].children[0];
+    const count=n=>assert.match(button(ui,'save-empty').textContent,new RegExp('\\('+n+'\\)'));
+    let fields=rows(ui);
+    count(3);
+    assert.equal(fields[0].input.value,'17','Keep the reliable OCR reading');
+    assert.equal(fields[0].check.checked,false);
+    assert.equal(fields[0].check.disabled,true);
+    assert.match(fields[0].state.textContent,/sam numer A1 nie wystarczy/);
+    setNumber(fields[0],'901');
+    count(3);
+    assert.equal(fields[0].check.checked,false,'Editing A1 cannot approve geometry');
+    assert.equal(fields[0].check.disabled,true);
+    assert.equal(fields[2].input.value,'');
+    approve(fields[2]).onclick();
+    count(4);
+    assert.equal(fields[2].input.value,'','Geometry can be approved without A1');
+    assert.equal(fields[2].check.disabled,true,'Numbered saving still requires a number');
+    approve(fields[0]).onclick();
+    count(5);
+    assert.equal(fields[0].check.checked,true);
+    approve(fields[0]).onclick();
+    count(4);
+    assert.equal(fields[0].check.checked,false);
+    assert.equal(fields[0].check.disabled,true);
+    // Fitting can change points, so an earlier geometry approval must not
+    // silently transfer to a new outline. A1 edits remain independent.
+    ui.controls.get('.trace-parcel-distance').value='5';
+    ui.controls.get('.trace-parcel-distance').onchange();
+    await tick();
+    fields=rows(ui);
+    count(3);
+    assert.equal(fields[0].input.value,'901');
+    assert.equal(fields[0].check.disabled,true);
+    approve(fields[2]).onclick();
+    count(4);
+    await button(ui,'save-empty').onclick();
+    assert.deepEqual(plain(ui.batchAddCalls[0].map(({id,a1})=>[id,a1])),[[2,''],[3,''],[5,''],[6,'']]);
+    assert.deepEqual(plain(ui.batchAddOptions[0]),{withoutA1:true});
+    ui.api.close();
+  },
+
   async failed_no_a1_save_preserves_drafts_and_normal_selected_save(){
     const failure=deferred(),options={batchAddResult:failure.promise},ui=createUI([],options);
     await start(ui);

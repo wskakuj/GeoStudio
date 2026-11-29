@@ -32,6 +32,7 @@ import pytest
     "rejected_and_missing_a1_cannot_enter_the_saved_selection",
     "a_batch_save_submits_exact_fitted_points_once_and_disables_mutation",
     "save_all_without_a1_uses_every_valid_outline_and_no_numbers",
+    "paper_geometry_review_cannot_be_bypassed_by_a1_and_can_be_confirmed_blank",
     "failed_no_a1_save_preserves_drafts_and_normal_selected_save",
     "no_a1_save_cannot_use_pending_cancelled_or_rejected_geometry",
     "cancelling_a_pending_fit_aborts_it_and_ignores_its_late_result",

@@ -190,6 +190,9 @@ const cases={
     f.box(20,20,280,220,[255,255,255],1);
     for(let y=22;y<219;y++)for(let x=151;x<279;x++)f.put(x,y,[205,225,180]);
     f.stroke([150,21],[150,219],[175,30,35]);
+    // About 5% of the left enclosure is a coherent coloured patch: the old
+    // 2% gate was fooled by annotation swatches, even on mostly blank paper.
+    for(let y=45;y<85;y++)for(let x=45;x<77;x++)f.put(x,y,[120,160,210]);
     for(const threshold of [0,5]){
       const shapes=Array.from(f.trace(threshold).shapes.values());
       const blank=shapes.find(s=>inside([70,100],s.points));
