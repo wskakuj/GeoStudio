@@ -1,6 +1,10 @@
 name: Build GeoStudio Windows release from main
 
 on:
+  workflow_run:
+    workflows: ["Python tests"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       source_ref:
@@ -9,9 +13,9 @@ on:
         default: main
         type: string
       release_tag:
-        description: GitHub release tag (np. v2.0.111)
+        description: GitHub release tag (np. v2.0.112)
         required: true
-        default: v2.0.111
+        default: v2.0.112
         type: string
       publish:
         description: Publish a public release after all installer tests
@@ -27,31 +31,105 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
+  # Only a green push CI on the protected main branch can authorize an
+  # automatic release. A version-specific release note is explicit intent.
+  prepare:
+    name: Validate release intent and tested main commit
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ready: ${{ steps.intent.outputs.ready }}
+      source_sha: ${{ steps.intent.outputs.source_sha }}
+      release_tag: ${{ steps.intent.outputs.release_tag }}
+      publish: ${{ steps.intent.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: intent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_SOURCE: ${{ inputs.source_ref }}
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+          REQUESTED_PUBLISH: ${{ inputs.publish }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha=$(git rev-parse HEAD)
+          main_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$source_sha" != "$main_sha" ]]; then
+              echo "Main advanced; refusing to build a stale commit."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+              tag=$(python -c 'import tomllib; print("v"+tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+              publish=true
+          else
+              [[ "$REQUESTED_SOURCE" == "main" ]]
+              tag="$REQUESTED_TAG"
+              publish="$REQUESTED_PUBLISH"
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python tools/windows/check_release.py "$tag"
+          if [[ "$EVENT_NAME" == "workflow_run" && ! -s "docs/releases/$tag.md" ]]; then
+              echo "No explicit release notes for this version; skipping."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if ! python -c 'import sys; v=lambda s:tuple(map(int,s[1:].split("."))); sys.exit(0 if v(sys.argv[1])>v(sys.argv[2]) else 1)' "$tag" "$latest"; then
+              echo "Version $tag is not newer than published $latest."
+              if [[ "$EVENT_NAME" != "workflow_run" ]]; then exit 1; fi
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          if [[ "$publish" == "true" && "$EVENT_NAME" == "workflow_dispatch" ]]; then
+              # Manual publication still requires successful push CI for the exact SHA.
+              green=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$source_sha&event=push&status=success" --jq '.total_count')
+              [[ "$green" =~ ^[0-9]+$ && "$green" -gt 0 ]]
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build authenticated Windows installer
+    needs: prepare
+    if: needs.prepare.outputs.ready == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - name: Require main
-        env:
-          SOURCE_REF: ${{ inputs.source_ref }}
-          WORKFLOW_REF: ${{ github.ref }}
-        shell: pwsh
-        run: |
-          if ($env:SOURCE_REF -cne "main" -or $env:WORKFLOW_REF -cne "refs/heads/main") {
-              throw "Run this workflow on main with source_ref=main."
-          }
       - name: Check out immutable main commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Validate source version and unused release tag
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
         shell: pwsh
         run: |
           python tools/windows/check_release.py $env:RELEASE_TAG
@@ -70,7 +148,7 @@ jobs:
       - name: Build and verify authenticated installer
         timeout-minutes: 25
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           GEOSTUDIO_FIREBASE_PROJECT_ID: ${{ secrets.GEOSTUDIO_FIREBASE_PROJECT_ID }}
           GEOSTUDIO_FIREBASE_WEB_API_KEY: ${{ secrets.GEOSTUDIO_FIREBASE_WEB_API_KEY }}
           GEOSTUDIO_OFFLINE_URL: ${{ secrets.GEOSTUDIO_OFFLINE_URL }}
@@ -96,13 +174,13 @@ jobs:
 
   upgrade_test:
     name: Test existing 2.0.110 installation upgrade
-    needs: build
+    needs: [prepare, build]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -110,23 +188,23 @@ jobs:
           path: dist/installer
       - name: Install old release, update in place and verify installed EXE
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           GEOSTUDIO_UPDATE_PUBLIC_KEY: ${{ vars.GEOSTUDIO_UPDATE_PUBLIC_KEY }}
         shell: pwsh
         run: |
           ./tools/windows/test_upgrade.ps1 -Version ($env:RELEASE_TAG.Substring(1))
 
   publish:
-    name: Publish explicitly requested release
-    needs: [build, upgrade_test]
-    if: inputs.publish == true && github.ref == 'refs/heads/main'
+    name: Publish tested and signed release
+    needs: [prepare, build, upgrade_test]
+    if: needs.prepare.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -136,9 +214,18 @@ jobs:
         with:
           name: GeoStudio2-Authenticated-Installer
           path: installer
+      - name: Confirm main still matches the approved source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" == "$SOURCE_SHA" ]]
       - name: Sign the exact tested installer
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           GEOSTUDIO_UPDATE_PUBLIC_KEY: ${{ vars.GEOSTUDIO_UPDATE_PUBLIC_KEY }}
           GEOSTUDIO_UPDATE_SIGNING_KEY: ${{ secrets.GEOSTUDIO_UPDATE_SIGNING_KEY }}
         shell: bash
@@ -149,13 +236,14 @@ jobs:
       - name: Create complete draft and only then publish
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          SOURCE_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" == "$SOURCE_SHA" ]]
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
               echo "Release already exists. Do not overwrite it." >&2
               exit 1
@@ -169,10 +257,13 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           asset="GeoStudio2-Setup-${RELEASE_TAG#v}-x64.exe"
           test -f "$asset"
-          cat > notes.txt <<EOF
-          Naprawa awarii Tcl/Tk podczas otwierania plików MAP w wersji 2.0.110.
-          Natywne okna otwierania i zapisywania plików działają w oddzielnym procesie.
-          Logowanie Firebase, panel administratora, limity komputerów i licencje offline bez zmian.
+          if [[ -s "../docs/releases/$RELEASE_TAG.md" ]]; then
+              cp "../docs/releases/$RELEASE_TAG.md" notes.txt
+          else
+              printf 'Wydanie GeoStudio %s.\n' "$RELEASE_TAG" > notes.txt
+          fi
+          cat >> notes.txt <<EOF
+
           Instalator aktualizuje istniejącą instalację GeoStudio 2.0.
 
           Źródło: $SOURCE_SHA (main).

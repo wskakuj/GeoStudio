@@ -19,20 +19,29 @@ W GitHub Settings → Secrets and variables → Actions:
 
 Nie zastępuj klucza przy kolejnym wydaniu. Jego publiczna część jest na
 stałe umieszczona w instalatorach; zmiana wymaga zaplanowanej migracji
-zaufania. Klucz prywatny otrzymuje tylko krok podpisujący w ręcznie
-uruchamianym workflow wydania. Nie jest częścią programu ani instalatora.
+zaufania. Klucz prywatny otrzymuje tylko krok podpisujący w zaufanym workflow
+wydania uruchamianym z main. Nie jest częścią programu ani instalatora.
 
 ## Publikacja i użycie
 
-Po zaliczonych testach scal zmiany z main. Uruchom Build GeoStudio Windows
-release from main z source_ref=main i tagiem bieżącej wersji (v2.0.111 dla
-poprawki awarii Tcl/Tk). Najpierw można
-zbudować kandydat bez zaznaczenia publish. Publikacja wymaga poprawnego
-klucza publicznego w spakowanym EXE oraz pasującego prywatnego klucza.
-Po teście aktualizacji poprzedniej opublikowanej wersji (110 → 111)
-workflow podpisuje dokładny, już testowany
-instalator i publikuje komplet trzech plików: EXE, SHA256SUMS.txt,
-GeoStudio2-update.json. Weryfikuj ustawienia wydania, zanim zaznaczysz publish.
+Po zaliczonych testach PR scal zmiany z main. Aby zlecić automatyczne
+wydanie, podnieś zgodnie wszystkie wersje sprawdzane przez check_release.py
+i dodaj niepusty plik docs/releases/vX.Y.Z.md z opisem wydania.
+Po udanym przebiegu Python tests (push na main) workflow wydania
+weryfikuje zaufane repozytorium i dokładny SHA testowanego main, zgodność
+wersji, opis wydania oraz to, że tag jest nowszy od najnowszego wydania.
+Nieopublikowana wersja bez opisu nie jest automatycznie wydawana; zwykłe
+commity w już wydanej wersji są pomijane. Publikacja nigdy nie nadpisuje tagu.
+Przed podpisaniem i publikacją main nadal musi wskazywać testowany SHA.
+
+Tryb ręczny pozostaje dostępny z source_ref=main i właściwym release_tag.
+publish=false buduje i testuje kandydat bez publikacji. publish=true
+wymaga udanego CI dla dokładnego SHA main, poprawnego klucza publicznego
+w spakowanym EXE i pasującego prywatnego klucza. Dopiero po teście
+aktualizacji opublikowanej wersji 110 workflow podpisuje dokładny,
+już testowany instalator i publikuje komplet trzech plików: EXE,
+SHA256SUMS.txt, GeoStudio2-update.json.
+Nie przekazuj sekretów workflow PR ani nie uruchamiaj go z obcych gałęzi.
 
 109 ma wyłączony aktualizator, więc 110 instalujemy ręcznie, bez odinstalowania
 starej wersji. Od 110 edytor sprawdza nowsze podpisane wydania przy starcie
