@@ -18,6 +18,7 @@
   <div id="tab-list" class="tabs" role="tablist" aria-label="Otwarte mapy"></div>
   <button id="add-tab" type="button" title="Nowa zakładka mapy" aria-label="Nowa zakładka mapy">+</button>
   <span id="tab-count" class="tab-count"></span>
+  <button type="button" id="compare-maps" title="Porównaj geometrię dwóch otwartych map" disabled>Porównaj mapy</button>
   <details id="auth-account" hidden>
     <summary><span id="auth-account-label">Konto</span></summary>
     <div class="auth-menu">
@@ -38,6 +39,35 @@
 </div>
 <main id="editors" aria-label="Obszar roboczy"></main>
 <div id="tab-error" role="alert" hidden></div>
+<dialog id="compare-dialog" class="compare-card" aria-labelledby="compare-title">
+  <header class="compare-heading"><div><small>GEOSTUDIO · KONTROLA JAKOŚCI</small>
+    <h2 id="compare-title">Porównanie map</h2></div>
+    <button id="compare-close" type="button" aria-label="Zamknij porównanie">Zamknij</button></header>
+  <p>Wybierz ręczną mapę jako wzorzec oraz mapę automatyczną do sprawdzenia. Porównujemy bieżące geometrie P, bez zmieniania plików.</p>
+  <div class="compare-options">
+    <label>Mapa referencyjna<select id="compare-reference"></select></label>
+    <label>Mapa sprawdzana<select id="compare-candidate"></select></label>
+    <label>Kod<select id="compare-code"><option>5310</option><option>5216</option><option>5220</option><option>5230</option></select></label>
+    <button type="button" id="compare-run">Porównaj</button>
+  </div>
+  <p id="compare-status" role="status" aria-live="polite"></p>
+  <div id="compare-results" hidden>
+    <div id="compare-summary" class="compare-summary"></div>
+    <p id="compare-notes" class="compare-note"></p>
+    <div class="compare-content">
+      <div class="compare-table-wrap"><table class="compare-table">
+        <thead><tr><th>A1 wzorca</th><th>A1 sprawdzanej</th><th>Wynik</th><th>Pokrycie</th><th>IoU</th><th>Różnica m²</th></tr></thead>
+        <tbody id="compare-rows"></tbody>
+      </table></div>
+      <section class="compare-detail">
+        <p><span class="compare-key ref">Wzorzec</span> <span class="compare-key cand">Sprawdzana</span></p>
+        <svg id="compare-preview" viewBox="0 0 320 220" role="img" aria-label="Nałożone obrysy poligonów"></svg>
+        <p id="compare-detail-text"></p>
+      </section>
+    </div>
+    <p class="compare-note">IoU to pole przecięcia / pole sumy dwóch obrysów. Pokrycie liczy sumę przestrzenną nakładających się obszarów, bez podwójnego liczenia duplikatów. Obiekty poza wzorcem nie są automatycznie błędami.</p>
+  </div>
+</dialog>
 <dialog id="update-dialog" class="update-card" aria-labelledby="update-title">
   <header class="update-heading">
     <div class="update-icon" aria-hidden="true">
