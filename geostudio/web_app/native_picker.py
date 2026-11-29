@@ -19,6 +19,7 @@ from threading import RLock
 
 from .data import MAX_MAP_BYTES, PreviewWorkspace
 from .recovery import LocalRecoveryStore
+from .native_dialog import run_dialog
 
 
 def _raster_with_world(path: Path) -> dict:
@@ -131,39 +132,17 @@ def save_appearance_preference(settings: Path, theme: str, map_background: str) 
 
 
 def _ask_save_as(directory: Path, initialfile: str) -> str:
-    """Windows Save As dialog, isolated so tests never need a display."""
-    import tkinter as tk
-    from tkinter import filedialog
-    root = tk.Tk()
-    try:
-        root.withdraw()
-        root.attributes("-topmost", True)
-        root.update()
-        return filedialog.asksaveasfilename(
-            parent=root,
-            title="GeoStudio 2.0 — Zapisz kopię mapy MAP",
-            initialdir=str(directory),
-            initialfile=initialfile,
-            defaultextension=".MAP",
-            filetypes=(("Mapy GEO-MAP", "*.MAP"),),
-            confirmoverwrite=True,
-        ) or ""
-    finally:
-        root.destroy()
+    """Save As runs in an isolated dialog process."""
+    return run_dialog(
+        "save", title="GeoStudio 2.0 — Zapisz kopię mapy MAP",
+        initialdir=str(directory), initialfile=initialfile,
+        defaultextension=".MAP", filetypes=(("Mapy GEO-MAP", "*.MAP"),),
+        confirmoverwrite=True,
+    )
 
 
 def _ask_yes_no(title: str, message: str) -> bool:
-    """Tk Yes/No dialog, isolated so tests never need a display."""
-    import tkinter as tk
-    from tkinter import messagebox
-    root = tk.Tk()
-    try:
-        root.withdraw()
-        root.attributes("-topmost", True)
-        root.update()
-        return bool(messagebox.askyesno(title=title, message=message, parent=root))
-    finally:
-        root.destroy()
+    return run_dialog("yes_no", title=title, message=message)
 
 
 def _atomic_write(path: Path, content: bytes) -> None:
@@ -187,11 +166,9 @@ def _atomic_write(path: Path, content: bytes) -> None:
 class NativeMapPicker:
     """Small JS API that never exposes pywebview/WinForms COM objects.
 
-    The file picker is hosted by a short-lived Tk root instead of
-    pywebview.Window.create_file_dialog. Tk owns its dialog independently
-    of WebView2/COM; this avoids intermittent failures and thread-affinity
-    problems in the old bridge. If Tk is missing, the UI shows a separate,
-    synchronous HTML file input fallback.
+    All file dialogs run in a separate short-lived process, never in the
+    WebView2/COM worker. A Tcl crash cannot terminate the editor. If a
+    dialog fails, the UI can offer the standard HTML file input.
     """
 
     __slots__ = ("_workspace", "_settings", "_source_path", "_source_sha",
@@ -206,26 +183,12 @@ class NativeMapPicker:
         self._source_sha = None
 
     def _choose_path(self) -> str:
-        # Called on pywebview's JS API worker thread, *not* the WebView2
-        # GUI thread. Build/destroy Tk entirely on this worker thread.
-        import tkinter as tk
-        from tkinter import filedialog
-
-        root = tk.Tk()
-        try:
-            root.withdraw()
-            root.attributes("-topmost", True)
-            root.update()
-            directory = read_last_map_directory(self._settings)
-            return filedialog.askopenfilename(
-                parent=root,
-                initialdir=directory or str(Path.home()),
-                title="GeoStudio 2.0 — Wybierz mapę GEO-MAP",
-                filetypes=(("Mapy GEO-MAP", "*.MAP *.map"),
-                           ("Wszystkie pliki", "*.*")),
-            )
-        finally:
-            root.destroy()
+        directory = read_last_map_directory(self._settings)
+        return run_dialog(
+            "open", initialdir=directory or str(Path.home()),
+            title="GeoStudio 2.0 — Wybierz mapę GEO-MAP",
+            filetypes=(("Mapy GEO-MAP", "*.MAP *.map"), ("Wszystkie pliki", "*.*")),
+        )
 
     def open_map(self) -> dict:
         try:
@@ -345,39 +308,24 @@ class NativeMapPicker:
         return {"restored":True,"metadata":self._workspace.metadata()}
 
     def open_raster(self) -> dict:
-        from tkinter import Tk, filedialog
-        root = Tk()
-        try:
-            root.withdraw()
-            root.attributes("-topmost", True)
-            filename = filedialog.askopenfilename(
-                parent=root, title="Wybierz raster",
-                initialdir=str(self._source_path.parent) if self._source_path
+        filename = run_dialog(
+            "open", title="Wybierz raster",
+            initialdir=str(self._source_path.parent) if self._source_path
                 else read_last_map_directory(self._settings),
-                filetypes=(("Rastry", "*.png *.jpg *.jpeg *.webp *.tif *.tiff *.pdf"),))
-        finally:
-            root.destroy()
+            filetypes=(("Rastry", "*.png *.jpg *.jpeg *.webp *.tif *.tiff *.pdf"),),
+        )
         return _raster_with_world(Path(filename)) if filename else {"cancelled": True}
 
     def open_libraries(self) -> dict:
-        """Choose LAY/CDF/SYM with a real Windows dialog, never via JS paths."""
-        import tkinter as tk
-        from tkinter import filedialog
-        root=tk.Tk()
-        try:
-            root.withdraw()
-            root.attributes("-topmost",True)
-            root.update()
-            directory=(self._source_path.parent if self._source_path
-                       else Path(read_last_map_directory(self._settings) or
-                                 str(Path.home())))
-            paths=filedialog.askopenfilenames(
-                parent=root,initialdir=str(directory),
-                title="GeoStudio 2.0 — biblioteki kartograficzne LAY/CDF/SYM",
-                filetypes=(("Biblioteki GEO-MAP","*.LAY *.CDF *.SYM"),
-                           ("Wszystkie pliki","*.*")))
-        finally:
-            root.destroy()
+        """Choose LAY/CDF/SYM in the isolated native dialog."""
+        directory = (self._source_path.parent if self._source_path else
+                     Path(read_last_map_directory(self._settings) or str(Path.home())))
+        paths = run_dialog(
+            "multiple", initialdir=str(directory),
+            title="GeoStudio 2.0 — biblioteki kartograficzne LAY/CDF/SYM",
+            filetypes=(("Biblioteki GEO-MAP", "*.LAY *.CDF *.SYM"),
+                       ("Wszystkie pliki", "*.*")),
+        )
         if not paths:
             return {"cancelled":True}
         if len(paths)>3:
@@ -409,31 +357,21 @@ class NativeMapPicker:
         """
         if self._tile_exports is None:
             raise ValueError("Obsługa kafelkowego eksportu jest niedostępna.")
-        import tkinter as tk
-        from tkinter import filedialog
         import shutil
         suggested, source = self._tile_exports.archive(ticket)
         extension=Path(suggested).suffix.lower()
         if extension not in (".tif", ".png", ".jpg", ".zip"):
             raise ValueError("Niedozwolony format dużego eksportu.")
         label=extension[1:].upper()
-        root = tk.Tk()
-        try:
-            root.withdraw()
-            root.attributes("-topmost", True)
-            root.update()
-            directory = (self._source_path.parent if self._source_path
-                         else Path(read_last_map_directory(self._settings) or
-                                   str(Path.home() / "Documents")))
-            chosen_name = filedialog.asksaveasfilename(
-                parent=root, initialdir=str(directory),
-                initialfile=suggested,
-                title="GeoStudio 2.0 — Zapisz mapę "+label,
-                defaultextension=extension,
-                filetypes=((label, "*"+extension),),
-                confirmoverwrite=True)
-        finally:
-            root.destroy()
+        directory = (self._source_path.parent if self._source_path
+                     else Path(read_last_map_directory(self._settings) or
+                               str(Path.home() / "Documents")))
+        chosen_name = run_dialog(
+            "save", initialdir=str(directory), initialfile=suggested,
+            title="GeoStudio 2.0 — Zapisz mapę "+label,
+            defaultextension=extension, filetypes=((label, "*"+extension),),
+            confirmoverwrite=True,
+        )
         if not chosen_name:
             return {"cancelled": True}
         chosen=Path(chosen_name)
@@ -463,33 +401,22 @@ class NativeMapPicker:
 
         The trusted in-memory workspace holds bytes behind a random ticket.
         JS can never pass a file path or make the native bridge overwrite the
-        original MAP. The picker is created/destroyed on this worker thread.
+        original MAP. The dialog process returns only the selected path.
         """
-        import tkinter as tk
-        from tkinter import filedialog
-
         suggested,extension,data=self._workspace.generated_export(ticket)
         known={"png":"PNG","jpg":"JPG","tif":"TIFF","dxf":"DXF","pdf":"PDF"}
         if extension not in known:
             raise ValueError("Niedozwolony typ eksportu.")
-        root=tk.Tk()
-        try:
-            root.withdraw()
-            root.attributes("-topmost",True)
-            root.update()
-            directory=(self._source_path.parent if self._source_path
-                       else Path(read_last_map_directory(self._settings) or
-                                 str(Path.home()/"Documents")))
-            chosen_name=filedialog.asksaveasfilename(
-                parent=root,
-                initialdir=str(directory),
-                initialfile=suggested,
-                title="GeoStudio 2.0 — Zapisz eksport "+known[extension],
-                defaultextension="."+extension,
-                filetypes=((known[extension],"*."+extension),),
-                confirmoverwrite=True)
-        finally:
-            root.destroy()
+        directory=(self._source_path.parent if self._source_path
+                   else Path(read_last_map_directory(self._settings) or
+                             str(Path.home()/"Documents")))
+        chosen_name=run_dialog(
+            "save", initialdir=str(directory), initialfile=suggested,
+            title="GeoStudio 2.0 — Zapisz eksport "+known[extension],
+            defaultextension="."+extension,
+            filetypes=((known[extension],"*."+extension),),
+            confirmoverwrite=True,
+        )
         if not chosen_name:
             return {"cancelled":True}
         chosen=Path(chosen_name)
