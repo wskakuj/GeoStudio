@@ -30,21 +30,22 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build authenticated portable preview (manual main run)
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ai2/feat-signed-updates')
         env:
           GEOSTUDIO_FIREBASE_PROJECT_ID: ${{ secrets.GEOSTUDIO_FIREBASE_PROJECT_ID }}
           GEOSTUDIO_FIREBASE_WEB_API_KEY: ${{ secrets.GEOSTUDIO_FIREBASE_WEB_API_KEY }}
           GEOSTUDIO_OFFLINE_URL: ${{ secrets.GEOSTUDIO_OFFLINE_URL }}
           GEOSTUDIO_OFFLINE_PUBLIC_KEY: ${{ secrets.GEOSTUDIO_OFFLINE_PUBLIC_KEY }}
           GEOSTUDIO_ADMIN_URL: ${{ secrets.GEOSTUDIO_ADMIN_URL }}
+          GEOSTUDIO_UPDATE_PUBLIC_KEY: ${{ vars.GEOSTUDIO_UPDATE_PUBLIC_KEY }}
         shell: pwsh
         run: ./tools/windows/build.ps1 -SkipInstaller -RequireFirebaseConfig
       - name: Build locked diagnostic preview (no Firebase configuration)
-        if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main'
+        if: github.event_name != 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/ai2/feat-signed-updates')
         shell: pwsh
         run: ./tools/windows/build.ps1 -SkipInstaller
       - name: Upload authenticated portable preview
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ai2/feat-signed-updates')
         uses: actions/upload-artifact@v4
         with:
           name: GeoStudio2-Firebase-Test-portable-x64

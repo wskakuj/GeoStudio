@@ -245,6 +245,13 @@ def _selftest_release(expected_version: str) -> int:
         return 1
 
 
+def _selftest_update_key(expected: str) -> int:
+    """Check that the frozen client trusts the intended release key."""
+    from .secure_update import configured_key
+    actual = configured_key()
+    return 0 if updater.is_frozen() and actual and actual == expected else 1
+
+
 def check_updates_on_start(interactive: bool = True) -> None:
     """Sprawdza GitHub i zapamiętuje wynik dla interfejsu.
 
@@ -277,6 +284,8 @@ def main(argv=None):
                         help="Opcjonalny lokalny plik MAP do wczytania przy starcie")
     parser.add_argument("--selftest", action="store_true",
                         help="Sprawdź start bez konsoli (używane przez pakowanie)")
+    parser.add_argument("--selftest-update-key", metavar="PUBLIC_KEY",
+                        help="Sprawdź klucz publiczny aktualizatora w spakowanym EXE")
     parser.add_argument("--selftest-release", metavar="VERSION",
                         help="Sprawdź wersję i pełną konfigurację spakowanego EXE bez logowania")
     parser.add_argument("--no-update-check", action="store_true",
@@ -284,6 +293,9 @@ def main(argv=None):
     parser.add_argument("--login", action="store_true",
                         help="Pomiń zapamiętaną sesję i pokaż okno logowania")
     args = parser.parse_args(argv)
+
+    if args.selftest_update_key is not None:
+        return _selftest_update_key(args.selftest_update_key)
 
     if args.selftest_release is not None:
         return _selftest_release(args.selftest_release)

@@ -72,7 +72,9 @@ try {
     $project = $env:GEOSTUDIO_FIREBASE_PROJECT_ID
     $key = $env:GEOSTUDIO_FIREBASE_WEB_API_KEY
     if ($project -and $key) {
-        if ($RequireFirebaseConfig) {
+        if ($env:RELEASE_TAG) {
+            python tools/windows/configure_firebase.py --require-full --require-updates
+        } elseif ($RequireFirebaseConfig) {
             python tools/windows/configure_firebase.py --require-full
         } else {
             python tools/windows/configure_firebase.py
@@ -134,6 +136,10 @@ if ($RequireFirebaseConfig) {
     if ($LASTEXITCODE -ne 0) { throw "Could not read source version." }
     $authCode = Invoke-PackagedExe -Exe $Executable -Arguments @("--selftest-release", $version)
     if ($authCode -ne 0) { throw "Packaged EXE failed authentication configuration check." }
+    if ($env:RELEASE_TAG -or $env:GEOSTUDIO_UPDATE_PUBLIC_KEY) {
+        $updateCode = Invoke-PackagedExe -Exe $Executable -Arguments @("--selftest-update-key", $env:GEOSTUDIO_UPDATE_PUBLIC_KEY)
+        if ($updateCode -ne 0) { throw "Packaged EXE failed signed update key check." }
+    }
 }
 
 if (-not $SkipInstaller) {

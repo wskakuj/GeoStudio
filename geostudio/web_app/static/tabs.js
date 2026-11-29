@@ -194,6 +194,7 @@
     const runCheck=async(manual)=>{
       if(checking||staged||badge.disabled)return;
       checking=true;
+      let installing=false;
       badge.classList.add("is-checking");badge.textContent="sprawdzam…";
       try{
         const bridge=await waitForBridge();
@@ -209,6 +210,7 @@
               error("Zapisz wszystkie mapy i poczekaj na zakończenie operacji.");
               return;
             }
+            installing=true;
             badge.textContent="pobieram…";
             const result=await bridge.install_update(info.version);
             if(!result?.started)throw Error(result?.reason||"Nie udało się przygotować aktualizacji.");
@@ -223,7 +225,7 @@
           if(manual&&info.reason)error(info.reason);
         }
       }catch(err){
-        if(manual)error("Aktualizacja: "+(err.message||err));
+        if(manual||installing)error("Aktualizacja: "+(err.message||err));
       }finally{
         checking=false;
         badge.classList.remove("is-checking");

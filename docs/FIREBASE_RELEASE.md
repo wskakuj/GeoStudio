@@ -47,3 +47,8 @@ w tym konfigurację spakowanej aplikacji przed i po instalacji. Wersja
 109 ma wyłączony aktualizator, więc instalator 110 należy uruchomić
 ręcznie w tej samej lokalizacji, jeśli w międzyczasie nie powstanie
 odrębny, zweryfikowany kanał aktualizacji. Nie publikuj ponownie tagu 109.
+
+## Podpisywane aktualizacje od 110
+
+Aktualna instrukcja, zastępująca wcześniejsze informacje o wyłączonym
+aktualizatorze po 109: [SIGNED_UPDATES.md](SIGNED_UPDATES.md).

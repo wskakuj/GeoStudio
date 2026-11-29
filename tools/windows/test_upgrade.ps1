@@ -67,5 +67,7 @@ if ((Get-Content -LiteralPath $sentinel -Raw).Trim() -cne "geostudio-upgrade-tes
 }
 $exe = Join-Path $folder "GeoStudio2.exe"
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest-release", $Version)
+if (-not $env:GEOSTUDIO_UPDATE_PUBLIC_KEY) { throw "Missing public update key." }
+Invoke-CheckedProcess -Path $exe -Arguments @("--selftest-update-key", $env:GEOSTUDIO_UPDATE_PUBLIC_KEY)
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest") -TimeoutSeconds 300
 Write-Host "Verified in-place upgrade from 2.0.109 to $Version, with configured login, invitations and offline support."
