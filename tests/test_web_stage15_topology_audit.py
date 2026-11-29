@@ -155,6 +155,7 @@ def test_map_audit_ui_has_live_list_and_manual_fix_actions():
     ):
         assert f'id="{name}"' in html
     assert 'id="tool-topology-list"' not in html
+    assert "Centrum kontroli mapy" in html
     assert "Kontrola poligonów" in html
     assert "/api/topology/audit?" in js
     assert "drawTopologyHighlight(features)" in js
@@ -266,3 +267,22 @@ def test_quality_center_reports_analysis_limits_separately_from_result_limit(mon
     assert result["analysisComplete"] is False
     assert "pair_limit" in result["partialReasons"]
     assert result["omittedResults"]==0 and result["truncated"]
+
+
+
+def test_quality_center_ui_wires_scope_filters_navigation_and_stale_guard():
+    root=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
+    html=(root/"index.html").read_text(encoding="utf-8")
+    js=(root/"map.js").read_text(encoding="utf-8")
+    for name in ("topology-scope","topology-repeat-a1","topology-high","topology-medium",
+                 "topology-info","topology-search","topology-prev","topology-next",
+                 "topology-edit-label","topology-result-count"):
+        assert f'id="{name}"' in html
+        assert f'"{name}"' in js
+    assert "function topologyCurrent(" in js
+    assert "report.scope===$" in js
+    assert "function changeTopologyFilter(" in js
+    assert "report.omittedResults" in js
+    assert 'toggleInspectorEdit(true);$("edit-field-A1")?.focus()' in js
+    assert "queueMicrotask(scanTopology)" not in js
+    assert "state.auditReport!==report" in js

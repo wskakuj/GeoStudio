@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build authenticated portable preview (manual main run)
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ai2/feat-signed-updates')
+        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ai2/feat-map-quality-center')
         env:
           GEOSTUDIO_FIREBASE_PROJECT_ID: ${{ secrets.GEOSTUDIO_FIREBASE_PROJECT_ID }}
           GEOSTUDIO_FIREBASE_WEB_API_KEY: ${{ secrets.GEOSTUDIO_FIREBASE_WEB_API_KEY }}
@@ -41,11 +41,11 @@ jobs:
         shell: pwsh
         run: ./tools/windows/build.ps1 -SkipInstaller -RequireFirebaseConfig
       - name: Build locked diagnostic preview (no Firebase configuration)
-        if: github.event_name != 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/ai2/feat-signed-updates')
+        if: github.event_name != 'workflow_dispatch' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/ai2/feat-map-quality-center')
         shell: pwsh
         run: ./tools/windows/build.ps1 -SkipInstaller
       - name: Upload authenticated portable preview
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ai2/feat-signed-updates')
+        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ai2/feat-map-quality-center')
         uses: actions/upload-artifact@v4
         with:
           name: GeoStudio2-Firebase-Test-portable-x64

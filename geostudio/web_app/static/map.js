@@ -182,12 +182,9 @@
     }
     if(state.auditReport&&(status.revision!==state.auditReport.revision||
        status.documentToken!==state.auditReport.documentToken)){
-      state.auditReport=null;state.auditActiveIssue=null;
-      if(!$("topology-panel").hidden){
-        queueMicrotask(scanTopology);
-        $("topology-edit").disabled=true;
-        $("topology-delete-duplicate").hidden=true;
-      }
+      // Do not repeatedly lock a large workspace during editing. A stale
+      // report cannot select or delete objects in the new MAP revision.
+      invalidateTopology("Mapa została zmieniona. Uruchom kontrolę ponownie.");
     }
     state.edit={
       sheetItems:status.sheetItems||[],
@@ -6274,204 +6271,293 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }finally{button.disabled=false;if(printButton)printButton.disabled=false;}
   }
 
-  // Stage 15: non-destructive map audit; all positions are normal Canvas world
-  // coordinates (easting Y, -northing X), never native P record mutations.
+  // Map quality center: non-destructive, revision-bound diagnostics.
   const auditNames={
-    duplicate:"Duplikat",overlap:"Nakładka",gap:"Szczelina",
-    open:"Otwarty obrys",invalid:"Niepoprawny obrys",node:"Wspólny węzeł"
+    duplicate:"Duplikaty",overlap:"Nakładki poligonów",gap:"Szczeliny",
+    open:"Niezamknięte obrysy",invalid:"Błędne geometrie",node:"Niezgodne węzły",
+    missing_a1:"Brak A1",repeated_a1:"Powtarzający się A1",
+    missing_id:"Brak :ID",duplicate_id:"Powtórzony :ID",repeated_vertex:"Powtórzony punkt P"
   };
+  const auditSeverity={high:"Pilne",medium:"Do sprawdzenia",info:"Informacja"};
+  const auditPartialReasons={
+    object_limit:"limit obiektów",pair_limit:"limit par poligonów",
+    node_limit:"limit kontroli węzłów",complex_nodes:"bardzo złożone obrysy",
+    enclosed_gap_limit:"limit analizy zamkniętych szczelin",
+    geometry_error:"nie udało się przeanalizować części geometrii"
+  };
+  function topologyCurrent(report=state.auditReport){
+    return !!(report&&state.meta&&state.edit&&
+      report.documentToken===state.edit.documentToken&&report.revision===state.edit.revision&&
+      report.scope===$("topology-scope").value&&
+      !!report.repeatedA1===$("topology-repeat-a1").checked);
+  }
+  function resetTopologyActions(){
+    $("topology-edit").disabled=true;
+    $("topology-edit-label").textContent="Edytuj węzły";
+    $("topology-delete-duplicate").hidden=true;
+    $("topology-delete-duplicate").disabled=true;
+    $("topology-action-hint").textContent="Kliknij wynik, aby zobaczyć obiekt na mapie.";
+  }
+  function resetTopologyCounts(){
+    for(const id of ["topology-found","topology-checked","topology-high","topology-medium",
+                    "topology-info","topology-result-count"]){
+      $(id).textContent="—";
+    }
+    for(const option of $("topology-filter").options){
+      option.textContent=option.value==="all"?"Wszystkie problemy":auditNames[option.value];
+    }
+  }
+  function invalidateTopology(message){
+    state.auditReport=null;state.auditActiveIssue=null;
+    resetTopologyCounts();resetTopologyActions();
+    $("topology-issues").replaceChildren();
+    $("topology-prev").disabled=true;$("topology-next").disabled=true;
+    $("topology-status").textContent=message;
+    requestDraw();
+  }
   function openTopologyPanel(scan=false){
     $("topology-panel").hidden=false;
     if(!state.meta){
-      $("topology-status").textContent="Najpierw otwórz plik MAP.";
+      invalidateTopology("Najpierw otwórz plik MAP.");
       return;
     }
-    if(scan||!state.auditReport)scanTopology();
+    if(scan||!topologyCurrent())scanTopology();
     else renderTopologyIssues();
   }
   function closeTopologyPanel(){
     $("topology-panel").hidden=true;
-    state.auditActiveIssue=null;
+    state.auditActiveIssue=null;resetTopologyActions();
     requestDraw();
   }
   async function scanTopology(){
     if(!state.meta||!state.edit){
-      inform("Najpierw otwórz mapę do kontroli.",true);return;
+      invalidateTopology("Najpierw otwórz mapę do kontroli.");return;
     }
     if(state.auditBusy)return;
-    const tokenAtStart=state.edit.documentToken;
-    const revisionAtStart=state.edit.revision;
-    state.auditBusy=true;
-    $("topology-rescan").disabled=true;
-    $("tool-topology-scan").disabled=true;
-    $("topology-status").textContent="Sprawdzam geometrię i topologię kodu 5310…";
-    $("topology-issues").replaceChildren();
-    $("topology-edit").disabled=true;
-    $("topology-delete-duplicate").hidden=true;
+    const tokenAtStart=state.edit.documentToken,revisionAtStart=state.edit.revision;
+    const scope=$("topology-scope").value,kind=$("topology-filter").value;
+    const repeatedA1=$("topology-repeat-a1").checked;
+    state.auditBusy=true;notifyHost();
+    invalidateTopology("Sprawdzam geometrię, topologię i atrybuty…");
+    const controls=["topology-rescan","tool-topology-scan","topology-scope","topology-repeat-a1","topology-filter"];
+    for(const id of controls)$(id).disabled=true;
     try{
       const query=new URLSearchParams({
         documentToken:tokenAtStart,revision:String(revisionAtStart),
-        limit:"600"
+        limit:"600",code:scope,kind,attributes:"true",repeatedA1:String(repeatedA1)
       });
       const report=await api("/api/topology/audit?"+query);
-      if(state.edit?.documentToken!==tokenAtStart||
-         state.edit?.revision!==revisionAtStart)
+      if(!topologyCurrent(report)){
+        invalidateTopology("Mapa zmieniła się podczas analizy. Uruchom kontrolę ponownie.");
         return;
+      }
       state.auditReport=report;
-      state.auditActiveIssue=null;
       $("topology-found").textContent=display(report.detected);
-      $("topology-checked").textContent=display(report.checked);
-      const partial=report.truncated||report.skippedObjects>0;
+      $("topology-checked").textContent=display(report.checked)+"/"+display(report.totalObjects);
+      for(const severity of Object.keys(auditSeverity)){
+        $("topology-"+severity).textContent=display(report.severityCounts?.[severity]||0);
+      }
+      for(const option of $("topology-filter").options){
+        const value=option.value;
+        const count=value==="all"?report.detected:(report.counts[value]||0);
+        option.textContent=(value==="all"?"Wszystkie problemy":auditNames[value])+" · "+display(count);
+      }
+      const reasons=(report.partialReasons||[]).map(r=>auditPartialReasons[r]||r);
+      const coverage=Object.entries(report.checkedByCode||{}).map(([code,n])=>code+": "+display(n)).join(" · ");
       $("topology-status").textContent=
-        "Znaleziono "+display(report.detected)+" potencjalnych problemów."+
-        (partial?" Raport częściowy — osiągnięto limit analizy.":"")+
-        " Kliknij wynik, aby go zobaczyć na mapie.";
+        (report.analysisComplete
+          ?(report.detected?"Znaleziono "+display(report.detected)+" zgłoszeń.":"Brak zgłoszeń w sprawdzonym zakresie.")
+          :"Analiza częściowa: "+reasons.join(", ")+". Wynik nie oznacza braku innych błędów.")+
+        (report.omittedResults?" Wyświetlono "+display(report.returned)+" z "+display(report.matching)+
+          " wyników typu. Zawęź zakres lub rodzaj.":"")+
+        (coverage?" "+coverage+".":"");
+      $("topology-status").classList.toggle("quality-partial",!report.analysisComplete||!!report.omittedResults);
       renderTopologyIssues();
     }catch(error){
-      $("topology-status").textContent="Nie można ukończyć kontroli: "+error.message;
+      invalidateTopology("Nie można ukończyć kontroli: "+error.message);
       inform("Kontrola mapy: "+error.message,true);
     }finally{
       state.auditBusy=false;
-      if(!$("topology-panel").hidden && (state.edit?.revision!==revisionAtStart || state.edit?.documentToken!==tokenAtStart))queueMicrotask(scanTopology);
-      $("topology-rescan").disabled=false;
-      $("tool-topology-scan").disabled=false;
+      for(const id of controls)$(id).disabled=false;
+      notifyHost();
     }
+  }
+  function shownTopologyIssues(){
+    if(!topologyCurrent())return [];
+    const filter=$("topology-filter").value;
+    const needle=$("topology-search").value.trim().toLocaleLowerCase("pl-PL");
+    return state.auditReport.issues.filter(issue=>
+      (filter==="all"||issue.kind===filter)&&(!needle||
+        [issue.title,issue.description,issue.code,...issue.ids,...(issue.nativeIds||[]),...(issue.a1||[])]
+          .join(" ").toLocaleLowerCase("pl-PL").includes(needle))
+    ).sort((a,b)=>({high:0,medium:1,info:2}[a.severity]??3)-({high:0,medium:1,info:2}[b.severity]??3));
   }
   function renderTopologyIssues(){
     const list=$("topology-issues");
+    const scroll=list.scrollTop;
     list.replaceChildren();
     const report=state.auditReport;
-    if(!report)return;
-    const filter=$("topology-filter").value;
-    const shown=report.issues.filter(issue=>
-      filter==="all"||issue.kind===filter);
+    if(!topologyCurrent(report))return;
+    const shown=shownTopologyIssues();
+    const active=shown.findIndex(issue=>state.auditActiveIssue?.id===issue.id);
+    if(active<0&&state.auditActiveIssue){
+      state.auditActiveIssue=null;resetTopologyActions();requestDraw();
+    }
+    const expected=$("topology-filter").value==="all"?report.detected:
+      report.counts[$("topology-filter").value]||0;
+    $("topology-result-count").textContent=display(shown.length)+"/"+display(expected);
+    $("topology-prev").disabled=active<=0;
+    $("topology-next").disabled=!shown.length||active>=shown.length-1;
     if(!shown.length){
       const message=document.createElement("p");
       message.className="topology-empty";
-      message.textContent=report.issues.length
-        ?"Brak wyników tego typu. Wybierz inny filtr."
-        :"Nie znaleziono błędów w sprawdzonym zakresie.";
+      message.textContent=expected
+        ?(report.omittedResults?"Brak pasujących wyników na liście. Zawęź zakres lub rodzaj i ponów kontrolę.":"Brak dopasowania w wynikach.")
+        :(report.analysisComplete?"Brak zgłoszeń tego typu w sprawdzonym zakresie.":"Brak zgłoszeń tego typu w częściowym raporcie.");
       list.append(message);
       return;
     }
+    const fragment=document.createDocumentFragment();
     for(const issue of shown){
       const button=document.createElement("button");
       button.type="button";button.className="topology-issue";
       button.classList.toggle("active",state.auditActiveIssue?.id===issue.id);
-      button.dataset.kind=issue.kind;
-      button.setAttribute("aria-label",issue.title+
-        ". Kod "+issue.code+". "+issue.description);
+      button.dataset.kind=issue.kind;button.dataset.severity=issue.severity;
+      button.dataset.issueId=issue.id;
+      button.setAttribute("aria-label",issue.title+". Kod "+issue.code+". "+issue.description);
       const top=document.createElement("span");
       top.className="topology-issue-top";
       const kind=document.createElement("span");
-      kind.className="topology-type";kind.textContent=auditNames[issue.kind]||issue.kind;
+      kind.className="topology-type";kind.textContent=auditSeverity[issue.severity]||"Do sprawdzenia";
       const code=document.createElement("span");
       code.className="topology-code";code.textContent="Kod "+issue.code;
       top.append(kind,code);
       const title=document.createElement("strong");title.textContent=issue.title;
       const detail=document.createElement("span");
-      detail.className="topology-issue-detail";
-      detail.textContent=issue.description;
+      detail.className="topology-issue-detail";detail.textContent=issue.description;
       const ids=document.createElement("small");
-      ids.textContent="Obiekty: "+issue.ids.join(", ")+
-        (Number.isFinite(issue.areaM2)?" · "+issue.areaM2+" m²":"");
+      const native=issue.nativeIds||[];
+      const numbers=issue.a1||[];
+      ids.textContent="ID: "+issue.ids.map((id,i)=>native[i]||id).join(", ")+
+        (numbers.some(Boolean)?" · A1: "+numbers.map(v=>v||"—").join(" / "):"")+
+        (Number.isFinite(issue.areaM2)?" · "+display(issue.areaM2)+" m²":"");
       button.append(top,title,detail,ids);
       button.addEventListener("click",()=>focusTopologyIssue(issue));
-      list.append(button);
+      fragment.append(button);
     }
+    list.append(fragment);list.scrollTop=scroll;
+  }
+  function changeTopologyFilter(){
+    if(!topologyCurrent())return;
+    const report=state.auditReport,kind=$("topology-filter").value;
+    // A type can be absent from the capped "all" list even if its count
+    // is nonzero. Fetch that type directly, not just the first 600 rows.
+    if(report.kind!==kind&&(report.kind!=="all"||report.omittedResults)){
+      scanTopology();return;
+    }
+    state.auditActiveIssue=null;resetTopologyActions();renderTopologyIssues();requestDraw();
+  }
+  function navigateTopology(direction){
+    if(state.auditBusy)return;
+    const shown=shownTopologyIssues();
+    if(!shown.length)return;
+    const index=shown.findIndex(issue=>state.auditActiveIssue?.id===issue.id);
+    const next=index<0?0:Math.min(shown.length-1,Math.max(0,index+direction));
+    focusTopologyIssue(shown[next]);
   }
   async function focusTopologyIssue(issue){
-    if(!state.meta||!state.auditReport||
-       state.edit?.revision!==state.auditReport.revision||
-       state.edit?.documentToken!==state.auditReport.documentToken){
-      inform("Raport jest nieaktualny. Uruchom kontrolę ponownie.",true);
+    if(state.auditBusy||state.editBusy||!topologyCurrent()){
+      inform("Raport jest nieaktualny lub trwa edycja. Ponów kontrolę.",true);
       return;
     }
+    const report=state.auditReport;
     state.auditActiveIssue=issue;
+    resetTopologyActions();renderTopologyIssues();
+    const fid=issue.canDeleteDuplicate&&issue.ids.length===2?issue.ids[1]:issue.ids[0];
+    state.pinned.clear();
+    await selectFeature(fid);
+    if(state.auditActiveIssue!==issue||state.auditReport!==report||!topologyCurrent()||state.active!==fid||
+       $("topology-panel").hidden)return;
     const box=issue.bounds;
     if(Array.isArray(box)&&box.length===4){
-      const dx=Math.max(.05,box[2]-box[0]);
-      const dy=Math.max(.05,box[3]-box[1]);
-      state.center={
-        x:(box[0]+box[2])/2,
-        y:(box[1]+box[3])/2
-      };
-      let target=Math.min(
-        Math.max(100,state.width-120)/dx,
-        Math.max(100,state.height-120)/dy
-      );
-      if(["gap","node"].includes(issue.kind)){
-        if(issue.location){
-          state.center={x:issue.location.x,y:issue.location.y};
-        }
+      const dx=Math.max(.05,box[2]-box[0]),dy=Math.max(.05,box[3]-box[1]);
+      // Center the issue in the map space NOT covered by the floating panel.
+      const canvasRect=canvas.getBoundingClientRect();
+      const panelRect=$("topology-panel").getBoundingClientRect();
+      const freeWidth=panelRect.left-canvasRect.left;
+      const visibleWidth=freeWidth>=140?Math.min(state.width,freeWidth):state.width;
+      const center={x:(box[0]+box[2])/2,y:(box[1]+box[3])/2};
+      let target=Math.min(Math.max(100,visibleWidth-80)/dx,Math.max(100,state.height-120)/dy);
+      if(["gap","node","repeated_vertex"].includes(issue.kind)&&issue.location){
+        center.x=issue.location.x;center.y=issue.location.y;
         target=Math.max(target,Math.min(1000,Math.max(12,state.scale)));
       }
       state.scale=Math.max(.000001,Math.min(3500,target));
-      requestDraw();
-      scheduleViewport(true);
+      state.center={x:center.x+(state.width-visibleWidth)/(2*state.scale),y:center.y};
+      requestDraw();scheduleViewport(true);
     }
-    // For duplicates always select the SECOND instance so the first remains
-    // the protected reference in the explicit "Usuń duplikat" workflow.
-    const fid=issue.canDeleteDuplicate&&issue.ids.length===2
-      ?issue.ids[1]:issue.ids[0];
-    state.pinned.clear();
-    await selectFeature(fid);
-    renderTopologyIssues();
-    $("topology-edit").disabled=issue.kind==="open";
-    const remove=$("topology-delete-duplicate");
-    remove.hidden=!issue.canDeleteDuplicate;
-    remove.disabled=!issue.canDeleteDuplicate||state.editBusy;
+    const edit=$("topology-edit"),remove=$("topology-delete-duplicate");
+    const attribute=["missing_a1","repeated_a1"].includes(issue.kind);
+    const idIssue=["missing_id","duplicate_id"].includes(issue.kind);
+    const hasDetail=state.detail?.id===fid;
+    $("topology-edit-label").textContent=attribute?"Edytuj A1":"Edytuj węzły";
+    edit.disabled=!hasDetail||idIssue||issue.kind==="open"||
+      (attribute&&!(state.detail.editableFields||[]).includes("A1"));
+    remove.hidden=!issue.canDeleteDuplicate;remove.disabled=!hasDetail||!issue.canDeleteDuplicate;
     $("topology-action-hint").textContent=
       issue.canDeleteDuplicate
-        ?"Wskazano drugi, powielony obiekt. Możesz go usunąć w kopii roboczej. Ctrl+Z cofa."
-        :issue.kind==="open"
-          ?"Obrys nie jest zamknięty. Sprawdź linię i popraw jej geometrię w narzędziach rysowania."
-          :"Przejdź do edycji węzłów (P), sprawdź połączenie i popraw ręcznie. Ctrl+Z cofa.";
+        ?"Wskazano drugi identyczny obiekt. Usuń go tylko po sprawdzeniu. Ctrl+Z cofa."
+        :idIssue?"Niejednoznaczne ID może blokować edycję. Nie zmieniamy ID automatycznie."
+        :attribute?"Sprawdź numer na źródłowej mapie i użyj „Edytuj A1”."
+        :issue.kind==="open"?"Zweryfikuj, czy obiekt powinien być linią czy poligonem."
+        :"Sprawdź geometrię. Nakładki, luki i styki mogą być zamierzone.";
+    renderTopologyIssues();
+    const selected=[...$("topology-issues").children].find(el=>el.dataset.issueId===issue.id);
+    selected?.scrollIntoView({block:"nearest"});
   }
   function editTopologyIssue(){
     const issue=state.auditActiveIssue;
-    if(!issue||state.editBusy)return;
-    if(issue.kind==="open"){
-      inform("Ten obiekt jest otwarty. Zweryfikuj, czy powinien być linią czy poligonem.",true);
+    if(!issue||state.auditBusy||state.editBusy||!topologyCurrent())return;
+    const fid=issue.canDeleteDuplicate?issue.ids[1]:issue.ids[0];
+    if(state.active!==fid||state.detail?.id!==fid){
+      inform("Ponownie kliknij zgłoszenie, aby wskazać właściwy obiekt.",true);return;
+    }
+    if(["missing_a1","repeated_a1"].includes(issue.kind)){
+      if(!(state.detail.editableFields||[]).includes("A1"))return;
+      toggleInspectorEdit(true);$("edit-field-A1")?.focus();
       return;
     }
+    if(["open","missing_id","duplicate_id"].includes(issue.kind))return;
     setTool("nodes");
-    inform("Edycja problemu topologicznego: użyj trybu P, "+
-      "wspólnych węzłów wyłącznie dla tego samego kodu i Ctrl+Z.");
+    inform("Edytuj węzły P. Po poprawce uruchom kontrolę ponownie. Ctrl+Z cofa.");
   }
   async function removeTopologyDuplicate(){
-    const issue=state.auditActiveIssue;
-    const report=state.auditReport;
+    const issue=state.auditActiveIssue,report=state.auditReport;
     if(!issue||!issue.canDeleteDuplicate||issue.ids.length!==2||
-       !report||state.edit?.revision!==report.revision||
-       state.edit?.documentToken!==report.documentToken){
-      inform("Najpierw ponów kontrolę mapy.",true);
-      return;
+       !topologyCurrent(report)||state.editBusy||state.auditBusy){
+      inform("Najpierw ponów kontrolę mapy.",true);return;
     }
-    if(state.editBusy)return;
-    // Deleting through the existing preview/apply workflow preserves
-    // the same MAP transaction history and undo rules as the Del key.
-    const revision=state.edit.revision;
+    const fid=issue.ids[1],native=issue.nativeIds?.[1]||fid;
+    if(!window.confirm("Usunąć wyłącznie wskazany duplikat "+native+
+      " z kopii roboczej? Sprawdź jego dane i styl. Ctrl+Z przywraca."))return;
     state.pinned.clear();
-    const fid=issue.ids[1];
     await selectFeature(fid);
-    if(state.edit?.revision!==revision)return;
+    if(state.auditReport!==report||state.auditActiveIssue!==issue||!topologyCurrent(report)||
+       state.active!==fid||selectedObjectIds().length!==1||selectedObjectIds()[0]!==fid)return;
     await deleteObjects();
-    if(state.edit?.revision!==revision){
-      $("topology-action-hint").textContent=
-        "Usunięto wskazany duplikat w kopii roboczej. Ctrl+Z przywraca.";
-      await scanTopology();
+    if(!topologyCurrent(report)){
+      $("topology-status").textContent="Usunięto wskazany duplikat. Ctrl+Z przywraca. Uruchom kontrolę ponownie.";
     }
   }
   function drawTopologyHighlight(features){
     const issue=state.auditActiveIssue;
-    if(!issue||!state.auditReport||
-       state.auditReport.revision!==state.edit?.revision)return;
+    if(!issue||!topologyCurrent()||$("topology-panel").hidden)return;
     const marked=new Set(issue.ids);
     ctx.save();
     ctx.lineWidth=3.3;ctx.strokeStyle="#f06438";
     ctx.setLineDash([9,5]);
-    for(const feature of features){
+    // Include hidden layers for this explicit diagnostic outline only.
+    for(const feature of state.features){
       if(!marked.has(feature.id))continue;
       for(const part of feature.geometry){
         if(!part.length)continue;
@@ -8463,7 +8549,13 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("topology-rescan",scanTopology);
   link("topology-edit",editTopologyIssue);
   link("topology-delete-duplicate",removeTopologyDuplicate);
-  $("topology-filter").addEventListener("change",renderTopologyIssues);
+  $("topology-filter").addEventListener("change",changeTopologyFilter);
+  $("topology-search").addEventListener("input",renderTopologyIssues);
+  for(const id of ["topology-scope","topology-repeat-a1"]){
+    $(id).addEventListener("change",()=>{invalidateTopology("Zmieniono zakres kontroli.");scanTopology();});
+  }
+  link("topology-prev",()=>navigateTopology(-1));
+  link("topology-next",()=>navigateTopology(1));
     link("btn-theme",toggleTheme);
   $("map-background-color").addEventListener("input",ev=>
     changeMapBackground(ev.target.value));
