@@ -1204,13 +1204,22 @@
       <div class="visual-calibration-actions">
         <button type="button" id="raster-gcp-auto" class="button primary">Kalibruj automatycznie</button>
         <button type="button" id="raster-gcp-auto-discard" class="button ghost" hidden>Odrzuć / anuluj</button>
-        <button type="button" id="raster-gcp-auto-apply" class="button primary" hidden>Zastosuj proponowaną kalibrację</button>
+        <button type="button" id="raster-gcp-auto-apply" class="button primary" hidden>Zastosuj wybraną kalibrację</button>
       </div>
       <section id="raster-auto-progress" class="calibration-progress" hidden aria-label="Postęp automatycznej kalibracji">
         <div class="calibration-progress-head"><strong>Automatyczna kalibracja w toku</strong><output id="raster-auto-elapsed">0 s</output></div>
         <progress aria-label="Trwa obliczanie dopasowania"></progress>
         <div id="raster-auto-stage" role="status" aria-live="polite">Wczytywanie danych</div>
         <small>Program próbuje kolejnych metod. Dotychczasowa kalibracja pozostaje bez zmian do zatwierdzenia.</small>
+      </section>
+      <section id="raster-gcp-proposals" class="calibration-proposals" hidden aria-label="Propozycje kalibracji">
+        <div class="calibration-progress-head"><strong>Wybierz dopasowanie</strong><output id="raster-gcp-proposal-count" aria-live="polite"></output></div>
+        <div class="calibration-proposal-nav">
+          <button type="button" class="button ghost" id="raster-gcp-proposal-prev" aria-label="Poprzednia propozycja">‹</button>
+          <select id="raster-gcp-proposal-select" aria-label="Propozycja kalibracji"></select>
+          <button type="button" class="button ghost" id="raster-gcp-proposal-next" aria-label="Następna propozycja">›</button>
+        </div>
+        <small>Przełączaj wyniki i przybliżaj granice na obrazie. Dopiero „Zastosuj wybraną kalibrację” zapisze wybór.</small>
       </section>
       <div class="visual-calibration-zoom" role="group" aria-label="Powiększenie obrazu">
         <button type="button" id="raster-gcp-zoom-out" class="button ghost" aria-label="Oddal obraz">−</button>

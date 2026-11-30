@@ -3694,9 +3694,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function autoCalibrationSummary(result){
     const percent=value=>(Math.round(value*1000)/10)+"%";
-    if(result.darkOutline)return "Dopasowanie po odfiltrowaniu jasnych linii. Zgodność: "+percent(result.agreement)+
-      ". Kontrola pełniejszej rozdzielczości: "+percent(result.fineAgreement)+
-      "; obrys: "+percent(result.fineOutlineAgreement)+". Sprawdź propozycję.";
+    if(result.darkOutline||Number.isFinite(result.fineOutlineAgreement))return (result.darkOutline?"Dopasowanie po odfiltrowaniu jasnych linii. ":"Dopasowanie całego obrysu. ")+
+      "Zgodność: "+percent(result.agreement)+". Kontrola pełniejszej rozdzielczości: "+percent(result.fineAgreement)+
+      "; obrys: "+percent(result.fineOutlineAgreement)+"."+
+      (result.approximateProposal?" Wynik wstępny — wymaga szczególnie uważnej kontroli.":" Sprawdź propozycję.");
     if(result.detailMatch){
       const mode=result.visibleFraction<.85?"Kalibracja fragmentu obrębu. ":"Dopasowanie granic wewnętrznych. ";
       return mode+"Zgodność widocznych próbek linii: "+percent(result.agreement)+
@@ -3730,9 +3731,44 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(context?.timer!=null)clearInterval(context.timer);
   }
   function clearAutoCalibration(){
-    stopAutoProgress(gcpView.autoRun);
+    if(gcpView.autoRun?.timer!=null)clearInterval(gcpView.autoRun.timer);
     gcpView.autoRun?.controller.abort();
     gcpView.autoRun=null;gcpView.autoPreview=null;
+  }
+  function validAutoCalibrationProposal(result){
+    if(!result||typeof result!=="object")return false;
+    return !(!Array.isArray(result.coefficients)||
+         result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
+         !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay)||
+         !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
+         (result.approximateProposal!==undefined&&typeof result.approximateProposal!=="boolean")||
+         (result.darkOutline!==undefined&&typeof result.darkOutline!=="boolean")||
+         ((result.darkOutline||result.fineOutlineAgreement!==undefined||result.approximateProposal!==undefined)&&
+           (result.detailMatch||result.clippedSide||result.paperEdge||
+           ![result.fineAgreement,result.fineOutlineAgreement].every(v=>Number.isFinite(v)&&v>=(result.approximateProposal?.75:.9)&&v<=1)))||
+         (result.detailMatch!==undefined&&typeof result.detailMatch!=="boolean")||
+         (result.detailMatch&&(result.clippedSide||result.paperEdge||
+           typeof result.approximate!=="boolean"||
+           ![result.visibleFraction,result.fineAgreement].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||
+           result.visibleFraction<.40||(!result.approximate&&(result.visibleFraction<.85||result.fineAgreement<.93))))||
+         (result.paperEdge!==undefined&&typeof result.paperEdge!=="boolean")||
+         (result.paperEdge&&!result.clippedSide)||
+         (result.clippedSide&&(!["left","right","top","bottom"].includes(result.clippedSide)||
+           ![result.visibleFraction,result.visibleOutlineFraction].every(v=>Number.isFinite(v)&&v>=0&&v<=1))));
+  }
+  function showAutoCalibrationProposal(index){
+    const preview=gcpView.autoPreview;
+    if(!preview)return;
+    if(!autoCalibrationCurrent(preview.context)){
+      discardAutoCalibration();updateGcpUi("Mapa lub raster uległy zmianie. Ponów kalibrację.");return;
+    }
+    if(!Number.isInteger(index)||index<0||index>=preview.proposals.length)return;
+    preview.index=index;
+    preview.result=preview.proposals[index];
+    const result=preview.result;
+    updateGcpUi("Propozycja "+(index+1)+" z "+preview.proposals.length+". "+autoCalibrationSummary(result)+
+      " Niebieskie granice to działki 5216. Sprawdź kilka odległych miejsc; to nie jest geodezyjny błąd RMS."+
+      (result.repaired?" Obrysy z drobnymi błędami użyte pomocniczo: "+result.repaired+".":""));
   }
   async function startAutoCalibration(){
     if(!gcpView.open||!raster.image||!raster.digest||!state.edit||state.editBusy||
@@ -3760,34 +3796,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     },750);
     try{
       const result=await api("/api/underlay/raster/auto-calibrate",{method:"POST",
-        signal:context.controller.signal,headers:{...headers,
+        signal:context.controller.signal,headers:{...headers,"X-Calibration-Proposals":"1",
           "Content-Type":"application/octet-stream"},body:raster.file||new Blob([])});
       if(gcpView.autoRun!==context)return;
       if(!autoCalibrationCurrent(context))throw Error("Mapa lub raster uległy zmianie.");
       if(result.documentToken!==context.documentToken||result.revision!==context.revision||
          result.digest!==context.digest||result.sourceWidth!==raster.sourceWidth||
-         result.sourceHeight!==raster.sourceHeight||!Array.isArray(result.coefficients)||
-         result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
-         !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay)||
-         !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
-         (result.darkOutline!==undefined&&typeof result.darkOutline!=="boolean")||
-         (result.darkOutline&&(result.detailMatch||result.clippedSide||
-           ![result.fineAgreement,result.fineOutlineAgreement].every(v=>Number.isFinite(v)&&v>=.9&&v<=1)))||
-         (result.detailMatch!==undefined&&typeof result.detailMatch!=="boolean")||
-         (result.detailMatch&&(result.clippedSide||result.paperEdge||
-           typeof result.approximate!=="boolean"||
-           ![result.visibleFraction,result.fineAgreement].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||
-           result.visibleFraction<.40||(!result.approximate&&(result.visibleFraction<.85||result.fineAgreement<.93))))||
-         (result.paperEdge!==undefined&&typeof result.paperEdge!=="boolean")||
-         (result.paperEdge&&!result.clippedSide)||
-         (result.clippedSide&&(!["left","right","top","bottom"].includes(result.clippedSide)||
-           ![result.visibleFraction,result.visibleOutlineFraction].every(v=>Number.isFinite(v)&&v>=0&&v<=1))))
+         result.sourceHeight!==raster.sourceHeight)
         throw Error("Nie otrzymano poprawnej propozycji kalibracji.");
+      const proposals=result.proposals===undefined?[result]:result.proposals;
+      if(!Array.isArray(proposals)||!proposals.length||proposals.length>4||
+         !proposals.every(validAutoCalibrationProposal))
+        throw Error("Nie otrzymano poprawnych propozycji kalibracji.");
       stopAutoProgress(context);
-      gcpView.autoRun=null;gcpView.autoPreview={context,result};
-      updateGcpUi(autoCalibrationSummary(result)+" Niebieskie granice to działki 5216. "+
-        "Sprawdź kilka odległych miejsc; to nie jest geodezyjny błąd RMS."+
-        (result.repaired?" Obrysy z drobnymi błędami użyte pomocniczo: "+result.repaired+".":""));
+      gcpView.autoRun=null;gcpView.autoPreview={context,result:proposals[0],proposals,index:0};
+      showAutoCalibrationProposal(0);
     }catch(error){
       if(gcpView.autoRun!==context)return;
       stopAutoProgress(context);
@@ -3800,7 +3823,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const running=!!gcpView.autoRun;
     clearAutoCalibration();gcpView.fitSerial++;
     updateGcpUi(running?"Przerwano oczekiwanie. Obliczenia mogą jeszcze kończyć się w tle; dotychczasowe dopasowanie bez zmian.":
-      "Odrzucono propozycję. Dotychczasowe dopasowanie pozostało bez zmian.");
+      "Odrzucono propozycje. Kliknij punkt obrazu, a następnie jego odpowiednik na mapie, aby kalibrować ręcznie. Dotychczasowe dopasowanie pozostało bez zmian.");
   }
   function acceptAutoCalibration(){
     const preview=gcpView.autoPreview;
@@ -3944,15 +3967,33 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const running=gcpView.autoRun;
     $("raster-auto-progress").hidden=!running;
     $("raster-gcp-auto").textContent=running?"Kalibrowanie…":"Kalibruj automatycznie";
-    $("raster-gcp-auto-discard").textContent=running?"Przerwij oczekiwanie":"Odrzuć propozycję";
+    $("raster-gcp-auto-discard").textContent=running?"Przerwij oczekiwanie":"Żadna nie pasuje — ręcznie";
     if(running){
       $("raster-auto-stage").textContent=calibrationStages[running.stage]||calibrationStages.upload;
       $("raster-auto-elapsed").textContent=Math.floor((Date.now()-running.started)/1000)+" s";
     }
     $("raster-gcp-auto").disabled=auto||!raster.image||!raster.digest||!!state.editBusy;
     $("raster-gcp-auto-discard").hidden=!auto;
-    $("raster-gcp-auto-apply").hidden=!gcpView.autoPreview;
-    $("raster-gcp-auto-apply").disabled=!gcpView.autoPreview||!autoCalibrationCurrent(gcpView.autoPreview.context);
+    const preview=gcpView.autoPreview;
+    $("raster-gcp-auto-apply").hidden=!preview;
+    $("raster-gcp-auto-apply").disabled=!preview||!autoCalibrationCurrent(preview.context);
+    $("raster-gcp-proposals").hidden=!preview;
+    if(preview){
+      const select=$("raster-gcp-proposal-select");
+      select.replaceChildren();
+      for(const [i,result] of preview.proposals.entries()){
+        const option=document.createElement("option");
+        option.value=String(i);
+        const agreement=Math.round((result.fineAgreement??result.agreement)*1000)/10;
+        const mode=result.darkOutline?"kontrast":result.detailMatch?"fragment":result.clippedSide?"ucięta mapa":"cały obrys";
+        option.textContent=(i+1)+". "+mode+" · "+agreement+"%"+(result.approximateProposal||result.approximate?" · wstępna":"");
+        select.append(option);
+      }
+      select.value=String(preview.index);
+      $("raster-gcp-proposal-count").textContent=(preview.index+1)+" / "+preview.proposals.length;
+      $("raster-gcp-proposal-prev").disabled=preview.index===0;
+      $("raster-gcp-proposal-next").disabled=preview.index===preview.proposals.length-1;
+    }
     $("raster-gcp-cancel").disabled=auto||!gcpView.pending;
     $("raster-gcp-apply").disabled=auto||raster.gcps.length<3;
     $("raster-gcp-undo").disabled=auto||!raster.gcps.length;
@@ -4270,6 +4311,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     link("raster-gcp-auto",startAutoCalibration);
     link("raster-gcp-auto-discard",discardAutoCalibration);
     link("raster-gcp-auto-apply",acceptAutoCalibration);
+    link("raster-gcp-proposal-prev",()=>showAutoCalibrationProposal((gcpView.autoPreview?.index??0)-1));
+    link("raster-gcp-proposal-next",()=>showAutoCalibrationProposal((gcpView.autoPreview?.index??0)+1));
+    $("raster-gcp-proposal-select").addEventListener("change",event=>showAutoCalibrationProposal(Number(event.target.value)));
     link("raster-gcp-apply",()=>applyVisualGCP(false));
     link("raster-gcp-fit",()=>{
       gcpView.zoom=1;gcpView.panX=0;gcpView.panY=0;gcpView.fitted=true;drawGcpCanvas();
