@@ -283,7 +283,7 @@ def check_updates_on_start(interactive: bool = True) -> None:
     updater.set_pending_update(info)
 
 
-def main(argv=None):
+def _parse_arguments(argv=None):
     parser = argparse.ArgumentParser(
         description="GeoStudio 2.0 — testowy interfejs GIS (edycja kopii w pamięci)"
     )
@@ -302,7 +302,36 @@ def main(argv=None):
                         help="Nie sprawdzaj aktualizacji przy starcie")
     parser.add_argument("--login", action="store_true",
                         help="Pomiń zapamiętaną sesję i pokaż okno logowania")
+    parser.add_argument("map_path", nargs="?", type=Path,
+                        help="Plik MAP przekazany np. przez Eksplorator Windows")
     args = parser.parse_args(argv)
+    if args.map is not None and args.map_path is not None:
+        parser.error("Wskaż tylko jeden plik MAP: przez --map lub jako ścieżkę.")
+    if args.map is None:
+        args.map = args.map_path
+    return args
+
+
+def _load_startup_map(app, path, gate):
+    """Reuse the native source loader, after login, with no path exposed to JS."""
+    if not gate.allows_native("open_map"):
+        raise PermissionError("Brak aktywnego dostępu.")
+    registry = app.state.documents
+    session = registry.get(registry.initial_id)
+    return session.native._open_map_path(path)
+
+
+def _show_startup_map_error(error):
+    message = "Nie udało się otworzyć pliku MAP: " + str(error)
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, "GeoStudio — otwieranie mapy", 0x10)
+    else:
+        _say(message)
+
+
+def main(argv=None):
+    args = _parse_arguments(argv)
 
     if args.native_dialog is not None:
         from .native_dialog import handle_request
@@ -327,12 +356,15 @@ def main(argv=None):
     if gate is None:
         return 0
     workspace = PreviewWorkspace()
-    if args.map is not None:
-        workspace.load_map(args.map.read_bytes(), args.map.name)
-
     # Only the signed update path in DocumentNativeBridge may install releases.
     app = create_app(workspace, multi_document=True, access_gate=gate,
                      recovery_enabled=not args.browser)
+    if args.map is not None:
+        try:
+            _load_startup_map(app, args.map, gate)
+        except Exception as exc:
+            _show_startup_map_error(exc)
+            return 1
     stop_auth = threading.Event()
     auth_worker = threading.Thread(target=gate.run, args=(stop_auth,),
                                    daemon=True, name="GeoStudioFirebase")

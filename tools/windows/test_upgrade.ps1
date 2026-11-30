@@ -61,6 +61,10 @@ Invoke-CheckedProcess -Path (Join-Path $folder "GeoStudio2.exe") -Arguments @("-
 # A synthetic untracked work file must survive upgrading the existing folder.
 $sentinel = Join-Path $folder "ci-preserve-user-file.txt"
 Set-Content -LiteralPath $sentinel -Encoding ascii "geostudio-upgrade-test"
+# Preserve an existing legacy default; the installer must not take it over.
+$mapKey = "HKCU:\Software\Classes\.map"
+New-Item -Path $mapKey -Force | Out-Null
+Set-Item -LiteralPath $mapKey -Value "GeoStudio.TestExistingMap"
 # Verify that a normal in-place installer upgrade retains the registered directory.
 Invoke-CheckedProcess -Path $installer.FullName -Arguments ($silent + @($newLog))
 Assert-Installation $Version
@@ -68,6 +72,27 @@ if ((Get-Content -LiteralPath $sentinel -Raw).Trim() -cne "geostudio-upgrade-tes
     throw "An unrelated file was not preserved."
 }
 $exe = Join-Path $folder "GeoStudio2.exe"
+$expectedCommand = '"' + $exe + '" "%1"'
+foreach ($key in @(
+    "HKCU:\Software\Classes\GeoStudio2.MAP\shell\open\command",
+    "HKCU:\Software\Classes\Applications\GeoStudio2.exe\shell\open\command"
+)) {
+    if ((Get-Item -LiteralPath $key).GetValue("") -cne $expectedCommand) {
+        throw "Incorrect MAP shell command: $key"
+    }
+}
+if ((Get-Item -LiteralPath $mapKey).GetValue("") -cne "GeoStudio.TestExistingMap") {
+    throw "Installer overwrote a preexisting MAP association."
+}
+if ((Get-Item -LiteralPath "HKCU:\Software\Classes\.map\OpenWithProgids").GetValueNames() -cnotcontains "GeoStudio2.MAP") {
+    throw "Missing MAP Open With registration."
+}
+if ((Get-Item -LiteralPath "HKCU:\Software\GeoStudio2\Capabilities\FileAssociations").GetValue(".map") -cne "GeoStudio2.MAP") {
+    throw "Missing MAP file association capability."
+}
+if ((Get-Item -LiteralPath "HKCU:\Software\RegisteredApplications").GetValue("GeoStudio 2.0") -cne "Software\GeoStudio2\Capabilities") {
+    throw "Missing default app registration."
+}
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest-release", $Version)
 if (-not $env:GEOSTUDIO_UPDATE_PUBLIC_KEY) { throw "Missing public update key." }
 Invoke-CheckedProcess -Path $exe -Arguments @("--selftest-update-key=$env:GEOSTUDIO_UPDATE_PUBLIC_KEY")

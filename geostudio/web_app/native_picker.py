@@ -57,15 +57,22 @@ def preference_file() -> Path:
     return root / "geostudio2" / "preferences.json"
 
 
-def read_last_map_directory(settings: Path) -> str:
+def _read_last_directory(settings: Path, key: str) -> str:
+    last = _read_preferences(settings).get(key)
     try:
-        value = json.loads(settings.read_text(encoding="utf-8"))
-        last = value.get("last_map_directory")
-        if isinstance(last, str) and Path(last).is_dir():
+        if isinstance(last, str) and last and Path(last).is_dir():
             return last
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError):
         pass
     return ""
+
+
+def read_last_map_directory(settings: Path) -> str:
+    return _read_last_directory(settings, "last_map_directory")
+
+
+def read_last_raster_directory(settings: Path) -> str:
+    return _read_last_directory(settings, "last_raster_directory")
 
 
 _PREFERENCES_LOCK = RLock()
@@ -107,6 +114,11 @@ def save_last_map_directory(settings: Path, directory: Path) -> None:
     if directory.is_dir():
         # Keep the existing appearance settings when a new MAP is opened.
         _save_preferences(settings, {"last_map_directory": str(directory)})
+
+
+def save_last_raster_directory(settings: Path, directory: Path) -> None:
+    if directory.is_dir():
+        _save_preferences(settings, {"last_raster_directory": str(directory)})
 
 
 def read_appearance_preference(settings: Path) -> dict:
@@ -209,7 +221,11 @@ class NativeMapPicker:
             ) from exc
         if not filename:
             return {"cancelled": True}
-        chosen = Path(filename)
+        return self._open_map_path(Path(filename))
+
+    def _open_map_path(self, chosen: Path) -> dict:
+        """Trusted OS picker or desktop command line only; never a JS method."""
+        chosen = chosen.resolve()
         if chosen.suffix.casefold() != ".map" or not chosen.is_file():
             raise ValueError("Wybierz prawidłowy plik GEO-MAP .MAP.")
         if not 0 < chosen.stat().st_size <= MAX_MAP_BYTES:
@@ -433,13 +449,25 @@ class NativeMapPicker:
         return {"restored":True,"metadata":self._workspace.metadata()}
 
     def open_raster(self) -> dict:
+        directory = read_last_raster_directory(self._settings)
+        if not directory and self._source_path and self._source_path.parent.is_dir():
+            directory = str(self._source_path.parent)
         filename = run_dialog(
             "open", title="Wybierz raster",
-            initialdir=str(self._source_path.parent) if self._source_path
-                else read_last_map_directory(self._settings),
+            initialdir=directory or read_last_map_directory(self._settings) or str(Path.home()),
             filetypes=(("Rastry", "*.png *.jpg *.jpeg *.webp *.tif *.tiff *.pdf"),),
         )
-        return _raster_with_world(Path(filename)) if filename else {"cancelled": True}
+        if not filename:
+            return {"cancelled": True}
+        chosen = Path(filename).resolve()
+        result = _raster_with_world(chosen)
+        # Dialog cancellation, read errors and other file pickers must not
+        # change this independent, per-user preference.
+        try:
+            save_last_raster_directory(self._settings, chosen.parent)
+        except OSError:
+            pass
+        return result
 
     def open_libraries(self) -> dict:
         """Choose LAY/CDF/SYM in the isolated native dialog."""

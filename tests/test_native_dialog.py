@@ -118,3 +118,46 @@ def test_editor_picker_never_constructs_tk_roots():
     assert "from tkinter" not in source
     assert "tk.Tk(" not in source
     assert "run_dialog(" in source
+
+def test_raster_directory_is_independent_persisted_and_shared_between_tabs(monkeypatch, tmp_path):
+    maps = tmp_path / "Mapy"
+    rasters = tmp_path / "Rastry Łódź"
+    other = tmp_path / "Inne rastry"
+    for folder in (maps, rasters, other):
+        folder.mkdir()
+    settings = tmp_path / "preferences.json"
+    picker.save_last_map_directory(settings, maps)
+    picker.save_appearance_preference(settings, "light", "#112233")
+    jpg = rasters / "plan.JpG"
+    jpg.write_bytes(b"test raster")
+    jpg.with_suffix(".jgw").write_text("1\\n0\\n0\\n-1\\n1\\n1\\n")
+    pdf = other / "arkusz.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    bad = maps / "bad.txt"
+    bad.write_bytes(b"bad")
+    calls = []
+    selected = iter([str(jpg), "", str(bad), str(pdf), ""])
+    def choose(operation, **options):
+        assert operation == "open"
+        calls.append(options["initialdir"])
+        return next(selected)
+    monkeypatch.setattr(picker, "run_dialog", choose)
+    first = picker.NativeMapPicker(PreviewWorkspace(), settings=settings)
+    first._source_path = maps / "map.MAP"
+    result = first.open_raster()
+    assert result["world"]["name"] == "plan.jgw"
+    assert picker.read_last_raster_directory(settings) == str(rasters)
+    reopened = picker.NativeMapPicker(PreviewWorkspace(), settings=settings)
+    reopened._source_path = maps / "different.MAP"
+    assert reopened.open_raster() == {"cancelled": True}
+    with pytest.raises(ValueError):
+        reopened.open_raster()
+    assert picker.read_last_raster_directory(settings) == str(rasters)
+    assert reopened.open_raster()["name"] == pdf.name
+    assert picker.read_last_raster_directory(settings) == str(other)
+    pdf.unlink()
+    other.rmdir()
+    assert reopened.open_raster() == {"cancelled": True}
+    assert calls == [str(maps), str(rasters), str(rasters), str(rasters), str(maps)]
+    assert picker.read_last_map_directory(settings) == str(maps)
+    assert picker.read_appearance_preference(settings) == {"theme": "light", "mapBackground": "#112233"}
