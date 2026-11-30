@@ -1,0 +1,241 @@
+"""Contour-aware node operations for native GEO-MAP P0 polygons.
+
+Only the relevant native P records are changed. Ring closures, separators,
+GMW's extra whole-object closing P, and point suffixes are kept consistent.
+Called within the workspace's atomic history transaction.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from math import hypot, isfinite
+from shapely.geometry import Polygon
+from shapely.errors import GEOSException
+
+from geostudio.geomap import POINT_RE
+from geostudio.interactions import closest_point_on_edge
+from .geometry_6a import geometry_of
+
+
+def _rings(obj):
+    indices=obj.ring_indices
+    return [Polygon([(obj.points[i].x,obj.points[i].y) for i in ring])
+            for ring in indices]
+
+
+def _relation(a,b):
+    if a.equals(b):
+        return "equal"
+    if a.contains(b) and a.boundary.disjoint(b):
+        return "contains"
+    if b.contains(a) and b.boundary.disjoint(a):
+        return "within"
+    if a.disjoint(b):
+        return "disjoint"
+    if a.touches(b) and a.intersection(b).geom_type in ("Point","MultiPoint"):
+        return "touch"
+    return "invalid"
+
+
+def _depth(shapes,i):
+    return sum(_relation(other,shapes[i])=="contains"
+               for j,other in enumerate(shapes) if j!=i)
+
+
+def enclave_neighbors(doc,obj,index,candidates):
+    """Match a complete hole ring to an opposite-parity same-code shell.
+
+    An enclave and its matching hole always share their border, even when
+    the general shared-node switch is off. Ordinary adjacent polygons don't
+    acquire this behavior. Collinear extra vertices do not defeat equality.
+    """
+    eligible=[o for o in candidates if o is not obj and o.code==obj.code
+              and o.is_closed and (len(obj.display_parts)>1 or len(o.display_parts)>1)]
+    if not eligible:
+        return set()
+    parts=obj.ring_indices
+    selected=next((i for i,r in enumerate(parts) if index in r[:-1]),None)
+    if selected is None:
+        raise ValueError("Wskazany punkt nie jest węzłem konturu.")
+    shapes=_rings(obj)
+    shape=shapes[selected]
+    if not shape.is_valid:
+        return set()
+    depth=_depth(shapes,selected)%2
+    matches=[]
+    for other in eligible:
+        try:
+            rings=_rings(other)
+            for i,ring in enumerate(rings):
+                if (ring.is_valid and ring.equals(shape) and
+                        _depth(rings,i)%2!=depth):
+                    matches.append(other)
+                    break
+        except GEOSException:
+            continue
+    if len(matches)>1:
+        raise ValueError("Granica enklawy jest niejednoznaczna.")
+    if not matches:
+        return set()
+    other=matches[0]
+    if not other.uid or doc.by_id.get(other.uid) is not other or sum(
+            o.uid==other.uid for o in doc.objects)!=1:
+        raise ValueError("Niejednoznaczny identyfikator enklawy lub jej otworu.")
+    return {other.uid}
+
+
+def _coordinates(raw,x,y):
+    match=POINT_RE.match(raw.rstrip(b"\r\n"))
+    eol=raw[len(raw.rstrip(b"\r\n")):]
+    return (raw[:match.start(2)]+f"{x:.3f}   {y:.3f}".encode("ascii")
+            +match.group(4)+eol)
+
+
+def _flag(raw,flag):
+    match=POINT_RE.match(raw.rstrip(b"\r\n"))
+    if int(match.group(1))==flag:
+        return raw
+    return raw[:match.start(1)]+str(flag).encode("ascii")+raw[match.end(1):]
+
+
+def _new(raw,x,y):
+    match=POINT_RE.match(raw.rstrip(b"\r\n"))
+    eol=raw[len(raw.rstrip(b"\r\n")):] or b"\n"
+    return f"P {int(match.group(1))}   {x:.3f}   {y:.3f}".encode("ascii")+eol
+
+
+def edit_multipart(doc,uid,*,moves=None,insert=None,delete=None):
+    """Edit one multipart object; return 1 only when an empty hole is removed.
+
+    Each unique native vertex is addressable by its original raw P index.
+    A triangular hole may be removed; a triangular exterior never may.
+    The caller checks whether added area would overlap another same-code
+    polygon before committing the history transaction.
+    """
+    obj=doc.by_id[uid]
+    parts=obj.ring_indices
+    if len(parts)<2 or sum(v is not None for v in (moves,insert,delete))!=1:
+        raise ValueError("Nieprawidłowa edycja konturu wieloczęściowego.")
+    indices=[i for part in parts for i in part]
+    if indices!=list(range(len(indices))):
+        raise ValueError("Nietypowe rekordy P0. Nie można bezpiecznie edytować.")
+    tail=obj.points[len(indices):]
+    if tail and (len(tail)!=1 or tail[0].point_type!=1 or
+                 (tail[0].x,tail[0].y)!=(obj.points[0].x,obj.points[0].y)):
+        raise ValueError("Nieprawidłowe globalne domknięcie P0.")
+    records=[i for i in range(obj.start+1,obj.end)
+             if POINT_RE.match(doc.lines[i].rstrip(b"\r\n"))]
+    if (len(records)!=len(obj.points) or not records or
+            records[-1]-records[0]+1!=len(records)):
+        raise ValueError("Przeplatane rekordy P. Nie można bezpiecznie edytować.")
+    raw=[doc.lines[i] for i in records]
+    coords=[[(obj.points[i].x,obj.points[i].y) for i in ring[:-1]]
+            for ring in parts]
+    rows=[[raw[i] for i in ring] for ring in parts]
+    old=_rings(obj)
+    geometry_of(obj)
+    kept=list(range(len(parts)))
+    removed=0
+
+    def locate(index):
+        for r,part in enumerate(parts):
+            if index in part[:-1]:
+                return r,part.index(index)
+        raise ValueError("Punkt zamykający kontur nie jest osobnym węzłem.")
+
+    def valid_point(point):
+        x,y=point
+        if not all(isfinite(v) and abs(v)<1e9 for v in (x,y)):
+            raise ValueError("Nieprawidłowe współrzędne.")
+        return round(x,3),round(y,3)
+
+    if moves is not None:
+        for index,point in moves.items():
+            r,i=locate(index)
+            x,y=valid_point(point)
+            coords[r][i]=(x,y)
+            rows[r][i]=_coordinates(rows[r][i],x,y)
+            if i==0:
+                rows[r][-1]=_coordinates(rows[r][-1],x,y)
+    elif insert is not None:
+        index,points=insert
+        r,i=locate(index)
+        new=[valid_point(point) for point in points]
+        if not new:
+            raise ValueError("Brak punktów do wstawienia.")
+        coords[r][i+1:i+1]=new
+        rows[r][i+1:i+1]=[_new(rows[r][i],x,y) for x,y in new]
+    else:
+        r,i=locate(delete)
+        if len(coords[r])<=3:
+            if _depth(old,r)%2!=1:
+                raise ValueError("Nie można usunąć węzła z poligonu trójkątnego.")
+            if any(_relation(old[r],other)=="contains"
+                   for j,other in enumerate(old) if j!=r):
+                raise ValueError("Otwór zawiera inny kontur. Usuń go najpierw.")
+            del coords[r],rows[r],kept[r]
+            removed=1
+        else:
+            del coords[r][i]
+            del rows[r][i]
+            if i==0:
+                rows[r][-1]=_coordinates(rows[r][-1],*coords[r][0])
+
+    new=[Polygon(ring) for ring in coords]
+    for ring,shape in zip(coords,new):
+        if (len(ring)<3 or len(set(ring))!=len(ring) or
+                not shape.is_valid or shape.area<.000001):
+            raise ValueError("Edycja stworzyłaby nieprawidłowy kontur.")
+    # Don't allow a hole to escape its shell, touch its edge, or intersect
+    # another ring. Existing point-touching separate islands stay valid.
+    for i,shape in enumerate(new):
+        for j in range(i):
+            before=_relation(old[kept[i]],old[kept[j]])
+            after=_relation(shape,new[j])
+            if after=="invalid" or before=="invalid" or (
+                    after!=before and {before,after}!={"touch","disjoint"}):
+                raise ValueError("Edycja naruszyłaby granice otworów lub konturów.")
+    # Keep every untouched P byte. Only closing flags may need adjustment
+    # when a ring disappears. The final global sentinel is structural.
+    for i,ring in enumerate(rows):
+        ring[-1]=_flag(ring[-1],0 if i<len(rows)-1 else 1)
+    output=[line for ring in rows for line in ring]
+    if tail and len(rows)>1:
+        output.append(_coordinates(raw[-1],*coords[0][0]))
+    doc.lines[records[0]:records[-1]+1]=output
+    doc._parse()
+    geometry_of(doc.by_id[uid])
+    return removed
+
+
+def before_shapes(doc,uids):
+    """Only enable additional overlap checks for multipart/enclave edits."""
+    uids=set(uids)
+    if not any(len(doc.by_id[uid].display_parts)>1 for uid in uids):
+        return {}
+    return {uid:geometry_of(doc.by_id[uid]) for uid in uids}
+
+
+def validate_added_area(doc,before,code):
+    """Do not fill a hole (or move its border) over an existing same-code object.
+
+    Check actual new area after ALL linked objects have been changed, so the
+    valid coordinated movement of an enclave and its hole remains possible.
+    Existing unrelated overlaps are not modified or silently repaired.
+    """
+    if not before:
+        return
+    for uid,old in before.items():
+        new=geometry_of(doc.by_id[uid])
+        added=new.difference(old)
+        if added.is_empty or added.area<=1e-10:
+            continue
+        x0,y0,x1,y1=added.bounds
+        for other in doc.objects:
+            if other.uid==uid or other.code!=code or not other.is_closed:
+                continue
+            if (max(p.x for p in other.points)<=x0 or min(p.x for p in other.points)>=x1
+                    or max(p.y for p in other.points)<=y0 or min(p.y for p in other.points)>=y1):
+                continue
+            if added.intersection(geometry_of(other)).area>1e-9:
+                raise ValueError("Zmiana nakłada się na inny poligon tego samego kodu. "
+                                 "Aby wypełnić otwór, usuń najpierw jego enklawę.")

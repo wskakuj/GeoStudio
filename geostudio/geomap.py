@@ -136,6 +136,23 @@ class GeoObject:
         return parts
 
     @property
+    def ring_indices(self) -> list[list[int]]:
+        """Native P indices of each closed contour, including its closure.
+
+        The extra GMW global closing record and P0 bridges are not editable
+        vertices or edges. Keep raw indices stable for the node API.
+        """
+        if not self.is_closed:
+            return []
+        positions={id(point):i for i,point in enumerate(self.points)}
+        return [[positions[id(point)] for point in part]
+                for part in self.display_parts]
+
+    @property
+    def vertex_indices(self) -> list[int]:
+        return [i for ring in self.ring_indices for i in ring[:-1]]
+
+    @property
     def area_m2(self) -> float | None:
         if not self.is_closed:
             return None
