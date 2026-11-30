@@ -195,6 +195,20 @@ def test_blank_and_symmetric_sheets_abstain():
                          True,0,3)
     with pytest.raises(ValueError,match="niepewne|dopasowania"):
         estimate_calibration(image,rings,(640,640))
+    # Symmetric linework has several distinct valid orientations. The
+    # ordinary strict API abstains; the opt-in review mode keeps them.
+    candidates = estimate_calibration(image,rings,(640,640),proposals=True)
+    assert 2 <= len(candidates) <= 4
+    for candidate in candidates:
+        assert candidate["fineAgreement"] >= .90
+        assert candidate["fineOutlineAgreement"] >= .90
+        assert "rmse" not in candidate
+    for i,candidate in enumerate(candidates):
+        for other in candidates[:i]:
+            delta=np.linalg.norm(np.vstack(candidate["overlay"])-np.vstack(other["overlay"]),axis=1)
+            assert np.quantile(delta,.90)>6
+    with pytest.raises(ValueError):
+        estimate_calibration(np.full_like(image,255),rings,(640,640),proposals=True)
 
 
 def test_api_is_revision_bound_and_read_only(tmp_path, monkeypatch):
@@ -235,6 +249,19 @@ def test_api_is_revision_bound_and_read_only(tmp_path, monkeypatch):
         assert saved["automatic"] is True
         assert saved["affine"] == pytest.approx(result["coefficients"])
         assert client.post(path,headers=headers).status_code == 200
+        multi=client.post(path,headers={**headers,"X-Calibration-Proposals":"1"})
+        assert multi.status_code == 200,multi.text
+        payload=multi.json()
+        assert payload["documentToken"] == identity[0]
+        assert payload["revision"] == identity[1]
+        assert payload["digest"] == digest
+        assert 1 <= len(payload["proposals"]) <= 4
+        assert min(np.linalg.norm(np.vstack(r["overlay"])-expected,axis=1).max()
+                   for r in payload["proposals"]) < 5
+        for item in payload["proposals"]:
+            assert len(item["coefficients"]) == 6
+            assert len(item["points"]) == 4
+        assert workspace.comparison_identity() == identity
 
 
 def test_preview_is_explicit_and_stale_results_are_discarded():
@@ -244,3 +271,68 @@ def test_preview_is_explicit_and_stale_results_are_discarded():
     result = subprocess.run([node,str(Path(__file__).with_suffix(".cjs"))],
                             capture_output=True,text=True,timeout=20)
     assert result.returncode == 0,result.stdout+result.stderr
+
+def test_faint_external_frame_does_not_hide_dark_parcel_footprint():
+    _, rings, expected, _ = synthetic_sheet()
+    image = np.full((640,720),247,np.uint8)
+    cv.rectangle(image,(10,10),(709,629),195,1,cv.LINE_8)
+    # Faint external lines connect the map to a scanner/page frame.
+    offset = 0
+    contours = []
+    for ring in rings:
+        xy = np.rint(expected[offset:offset+len(ring)]-.5).astype(np.int32)
+        offset += len(ring)
+        contours.append(xy)
+        for x,y in xy[:-1]:
+            cv.line(image,(10,int(y)),(int(x),int(y)),195,1,cv.LINE_8)
+    for xy in contours:
+        cv.polylines(image,[xy],True,30,3,cv.LINE_AA)
+    stages = []
+    results = estimate_calibration(image,rings,(720,640),progress=stages.append,proposals=True)
+    # An ordinary fit can also succeed. Both methods are tried; identical
+    # geometries must not be presented as separate choices merely by method.
+    assert 1 <= len(results) <= 4
+    good = min(results,key=lambda r:np.linalg.norm(np.vstack(r["overlay"])-expected,axis=1).max())
+    assert good["fineAgreement"] >= .90
+    assert good["fineOutlineAgreement"] >= .90
+    assert np.linalg.norm(np.vstack(good["overlay"])-expected,axis=1).max() < 7
+    assert stages[0] == "geometry"
+    assert stages.index("outline") < stages.index("contrast")
+    assert stages.index("contrast") < stages.index("contrast_fine") < stages.index("verify")
+
+
+def test_progress_reports_active_stage_and_is_scoped(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from geostudio.web_app import server
+    _,_,_,map_bytes = synthetic_sheet()
+    workspace = PreviewWorkspace()
+    workspace.load_map(map_bytes,"synthetic.MAP")
+    app = create_app(workspace)
+    raw = b"synthetic raster"
+    identity = workspace.comparison_identity()
+    headers = {"X-GeoStudio-Token":app.state.api_token,"X-Map-Token":identity[0],
+               "X-Map-Revision":str(identity[1]),"X-Raster-Digest":sha256(raw).hexdigest(),
+               "X-Calibration-Run":"test-run"}
+    entered, finish = Event(), Event()
+    def mock_calibrate(content, objects, *, progress):
+        assert content == raw
+        progress("contrast")
+        entered.set()
+        if not finish.wait(10):
+            raise ValueError("test timed out")
+        return {"agreement":.95}
+    monkeypatch.setattr(server,"auto_gcp_payload",mock_calibrate)
+    path = "/api/underlay/raster/auto-calibrate"
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(client.post,path,content=raw,headers=headers)
+        try:
+            assert entered.wait(5)
+            assert client.get(path+"/progress").status_code == 403
+            assert client.get(path+"/progress",headers=headers).json() == {"stage":"contrast"}
+            for changed in ({"X-Calibration-Run":"other"},{"X-Raster-Digest":"0"*64}):
+                assert client.get(path+"/progress",headers={**headers,**changed}).json() == {"stage":"waiting"}
+        finally:
+            finish.set()
+        assert future.result(timeout=10).status_code == 200
+        assert client.get(path+"/progress",headers=headers).json() == {"stage":"waiting"}

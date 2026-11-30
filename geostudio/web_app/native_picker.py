@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+from math import isfinite
 import re
 from threading import RLock
 
@@ -119,6 +120,24 @@ def save_last_map_directory(settings: Path, directory: Path) -> None:
 def save_last_raster_directory(settings: Path, directory: Path) -> None:
     if directory.is_dir():
         _save_preferences(settings, {"last_raster_directory": str(directory)})
+
+
+def _valid_number_size(size):
+    # The upper geometry bound already applies to sheet objects. Keep the
+    # same finite range for preferences, not the old 72-point GUI limit.
+    return type(size) in (int,float) and 0 < size < 1e9 and isfinite(size)
+
+
+def read_number_size(settings: Path) -> float:
+    size = _read_preferences(settings).get("last_number_size", 12)
+    return float(size) if _valid_number_size(size) else 12.0
+
+
+def save_number_size(settings: Path, size) -> float:
+    if not _valid_number_size(size):
+        raise ValueError("Nieprawidłowy rozmiar numeru.")
+    _save_preferences(settings, {"last_number_size": float(size)})
+    return float(size)
 
 
 def read_appearance_preference(settings: Path) -> dict:
