@@ -257,16 +257,17 @@ class GeoMap:
         self.lines.insert(insertion,replacement)
         self._parse()
 
-    def bulk_update_fields(self, values: dict[tuple[str, str], str]):
-        """Apply multiple existing-attribute changes atomically, with one parse.
+    def bulk_update_fields(self, values: dict[tuple[str, str], str], *,
+                           create_missing: bool = False):
+        """Apply attribute changes atomically, with one parse.
 
-        Only replaces fields that already exist: a substring-replacement
-        command never creates new attributes and never touches unrelated
-        GEO-MAP records. Validation and cp1250 encoding are completed before
-        modifying source lines.
+        The default remains replacement-only (including the phrase editor).
+        Explicit A1/A2 bulk assignment may insert missing native records.
+        Validate and encode every edit before touching any source line.
         """
         allowed = {'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'TX', 'MP', 'KR'}
         pending: dict[int, bytes] = {}
+        insertions: dict[int, list[bytes]] = {}
         for (uid, field), value in values.items():
             if field not in allowed or not isinstance(value, str):
                 raise ValueError('Unsupported replacement field')
@@ -274,6 +275,14 @@ class GeoMap:
                 raise ValueError('Replacement may not contain newlines or closing brackets')
             obj = self.by_id[uid]
             prefix = f':{field}['.encode('ascii')
+            encoded = prefix + value.encode('cp1250', errors='strict') + b']'
+            if create_missing:
+                matches = [i for i in range(obj.start+1, obj.end)
+                           if (m := FIELD_RE.match(self.lines[i].rstrip(b'\r\n')))
+                           and m.group(1).upper() == field.encode('ascii')]
+                if len(matches) > 1 or (matches and
+                        not self.lines[matches[0]].startswith(prefix)):
+                    raise ValueError(f'Niejednoznaczny zapis pola {field}.')
             found = False
             for line_no in range(obj.start + 1, obj.end):
                 original = self.lines[line_no]
@@ -281,14 +290,36 @@ class GeoMap:
                     continue
                 eol = (b'\r\n' if original.endswith(b'\r\n') else
                        b'\n' if original.endswith(b'\n') else b'')
-                pending[line_no] = prefix + value.encode('cp1250', errors='strict') + b']' + eol
+                pending[line_no] = encoded + eol
                 found = True
                 break
-            if not found:
+            if found:
+                continue
+            if not create_missing or field not in {'A1', 'A2'}:
                 raise ValueError('Attribute does not exist in GEO-MAP record')
-        for line_no, content in pending.items():
-            self.lines[line_no] = content
-        if pending:
+            # Insert ahead of the first P record, or directly after the
+            # object header for non-geometric records. Preserve local EOL.
+            index = next((i for i in range(obj.start+1, obj.end)
+                          if self.lines[i].startswith(b'P ')), obj.start+1)
+            previous = self.lines[index-1]
+            eol = (b'\r\n' if previous.endswith(b'\r\n') else
+                   b'\n' if previous.endswith(b'\n') else b'')
+            if not eol:
+                raise ValueError('Nie można bezpiecznie dodać atrybutu bez końca wiersza.')
+            insertions.setdefault(index, []).append(encoded + eol)
+        if insertions:
+            # One linear rewrite rather than reparsing or shifting a large
+            # MAP for each selected object.
+            output = []
+            for i, original in enumerate(self.lines):
+                output.extend(insertions.get(i, ()))
+                output.append(pending.get(i, original))
+            output.extend(insertions.get(len(self.lines), ()))
+            self.lines[:] = output
+        else:
+            for line_no, content in pending.items():
+                self.lines[line_no] = content
+        if pending or insertions:
             self._parse()
 
     def move_polygon_vertices(self, changes: dict[str, dict[int, tuple[float, float]]], *, reparse: bool = True):

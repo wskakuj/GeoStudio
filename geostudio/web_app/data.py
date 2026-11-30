@@ -22,7 +22,7 @@ import base64
 
 from .sheet_marks import (KINDS as SHEET_SIGNS, NUMBER as SHEET_NUMBER,
                           ROTATABLE as SHEET_ROTATABLE, primitives as sheet_primitives)
-from geostudio.geomap import GeoMap
+from geostudio.geomap import GeoMap, FIELD_RE
 from geostudio.forest_classes import forest_class_value
 from geostudio.map_layout import detect_source_compilation_scale, validated_compilation_scale, DEFAULT_SCALE
 from geostudio.geometry_index import GeometryIndex
@@ -1536,7 +1536,8 @@ class PreviewWorkspace:
                 raise ValueError(f"Wartość pola {field} przekracza 512 bajtów.")
 
         edits: dict[tuple[str, str], str] = {}
-        skipped: Counter = Counter()
+        missing: Counter = Counter()
+        added: Counter = Counter()
         unchanged: Counter = Counter()
         code_counts: Counter = Counter()
         samples: list[dict] = []
@@ -1554,16 +1555,27 @@ class PreviewWorkspace:
                     "Przerwano całą operację.")
             unique_ids.add(obj.uid)
             field_changes = {}
+            # Refuse ambiguous native attributes before offering a preview.
+            native_fields = Counter(
+                m.group(1).upper().decode("ascii")
+                for raw in self._doc.lines[obj.start+1:obj.end]
+                if (m := FIELD_RE.match(raw.rstrip(b"\r\n"))))
             for field, value in changes.items():
-                if field not in obj.fields:
-                    skipped[field] += 1
-                    continue
-                old = obj.fields[field]
+                exists = field in obj.fields
+                if native_fields[field] != int(exists):
+                    raise ValueError(f"Niejednoznaczny zapis pola {field} obiektu {obj.uid}.")
+                old = obj.fields.get(field, "")
+                if not exists:
+                    missing[field] += 1
+                    # Clearing an absent value is a no-op, not an empty
+                    # record insertion. Non-empty assignments create it.
                 if old == value:
                     unchanged[field] += 1
                     continue
                 edits[(obj.uid, field)] = value
-                field_changes[field] = {"before": old, "after": value}
+                if not exists:
+                    added[field] += 1
+                field_changes[field] = {"before": old if exists else None, "after": value}
             if field_changes:
                 code_counts[obj.code] += 1
                 if len(samples) < 12:
@@ -1583,7 +1595,8 @@ class PreviewWorkspace:
             "edits": edits, "selectedIds": list(ids),
             "report": {
                 "selected": len(ids), "changedObjects": sum(code_counts.values()),
-                "changedFields": len(edits), "missingFields": dict(skipped),
+                "changedFields": len(edits), "missingFields": dict(missing),
+                "addedFields": dict(added),
                 "alreadyEqualFields": dict(unchanged),
                 "codes": dict(sorted(code_counts.items())),
                 "samples": samples, "previewKey": preview_key,
@@ -1669,7 +1682,22 @@ class PreviewWorkspace:
                 "Zbiorowa edycja A1/A2 ("+str(report["changedObjects"])+")",
                 selection_before=tuple(edited_uids),
             ):
-                self._doc.bulk_update_fields(plan["edits"])
+                self._doc.bulk_update_fields(plan["edits"], create_missing=True)
+                # As in ordinary attribute editing, native 5310 labels need
+                # their L records when a value is supplied. Preserve existing
+                # positions and use the established native label helper.
+                label_uids = {uid for (uid, field), value in plan["edits"].items()
+                              if value.strip() and self._doc.by_id[uid].code == "5310"}
+                added_labels = 0
+                for uid in sorted(label_uids,
+                                  key=lambda uid: self._doc.by_id[uid].start,
+                                  reverse=True):
+                    added_labels += self._doc.ensure_native_label_records(uid, reparse=False)
+                if added_labels:
+                    self._doc._parse()
+                for (uid, field), value in plan["edits"].items():
+                    if self._doc.by_id[uid].fields.get(field) != value:
+                        raise ValueError("Kontrola zapisu A1/A2 nie powiodła się.")
                 after_hash = sha256()
                 for obj in self._doc.objects:
                     if obj.uid not in edited_uids:
@@ -1687,6 +1715,8 @@ class PreviewWorkspace:
                 "changedObjects": report["changedObjects"],
                 "changedFields": report["changedFields"],
                 "missingFields": report["missingFields"],
+                "addedFields": report["addedFields"],
+                "nativeLabelsAdded": added_labels,
                 "affected": plan["selectedIds"],
             }
 

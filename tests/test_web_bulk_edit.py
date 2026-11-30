@@ -52,8 +52,10 @@ def test_preview_only_changes_nothing_and_reports_missing_fields(ws):
         selection, {"A1": "b1", "A2": "Żółć"}, **kwargs(ws))
     assert preview["selected"] == 3
     assert preview["changedObjects"] == 3
-    assert preview["changedFields"] == 5
+    assert preview["changedFields"] == 6
     assert preview["missingFields"] == {"A2": 1}
+    assert preview["addedFields"] == {"A2": 1}
+    assert preview["samples"][2]["fields"]["A2"] == {"before": None, "after": "Żółć"}
     assert preview["alreadyEqualFields"] == {}
     assert preview["codes"] == {"5310": 3}
     assert preview["canApply"] is True
@@ -73,10 +75,11 @@ def test_batch_update_undo_redo_preserves_5220_5230_exactly(ws):
         selection, new, preview_key=preview["previewKey"], **kwargs(ws))
     assert response["changed"]
     assert response["changedObjects"] == 3
-    assert response["changedFields"] == 5
+    assert response["changedFields"] == 6
     assert response["dirty"] and response["canUndo"]
     assert response["revision"] == 1
     assert response["missingFields"] == {"A2": 1}
+    assert response["addedFields"] == {"A2": 1}
     filename, serialized = ws.export_copy(kwargs(ws)["document_token"])
     assert filename == "MOKRA WIEŚ_GeoStudio2_kopia.MAP"
     doc, before = GeoMap(serialized), GeoMap(initial)
@@ -86,7 +89,7 @@ def test_batch_update_undo_redo_preserves_5220_5230_exactly(ws):
         assert doc.by_id[uid].fields["A1"] == "Żółć"
         assert [(p.x, p.y) for p in doc.by_id[uid].points] == [
             (p.x, p.y) for p in before.by_id[uid].points]
-    assert doc.by_id["BLD-C"].fields.get("A2") is None
+    assert doc.by_id["BLD-C"].fields["A2"] == "Dom / Garaż"
     assert doc.by_id["BLD-A"].fields["A2"] == "Dom / Garaż"
     for uid in ("PARCEL", "ROAD"):
         assert objlines(doc, uid) == objlines(before, uid)
@@ -98,6 +101,7 @@ def test_batch_update_undo_redo_preserves_5220_5230_exactly(ws):
     assert redo["changed"] and redo["dirty"]
     final = GeoMap(ws.export_copy(kwargs(ws)["document_token"])[1])
     assert final.by_id["BLD-A"].fields["A1"] == "Żółć"
+    assert final.by_id["BLD-C"].fields["A2"] == "Dom / Garaż"
     assert objlines(final, "PARCEL") == objlines(before, "PARCEL")
 
 
@@ -241,7 +245,8 @@ def test_http_preview_apply_auth_checksum_and_exact_unselected_bytes():
                               headers=auth, json=requested)
         assert applied.status_code == 200, applied.text
         assert applied.json()["revision"] == 1
-        assert applied.json()["changedFields"] == 5
+        assert applied.json()["changedFields"] == 6
+        assert applied.json()["addedFields"] == {"A2": 1}
         old = client.post("/api/bulk/apply", headers=auth, json=requested)
         assert old.status_code == 409
         exported = client.get("/api/export/map", headers=auth, params={
@@ -249,6 +254,7 @@ def test_http_preview_apply_auth_checksum_and_exact_unselected_bytes():
         assert exported.status_code == 200
         modified = GeoMap(exported.content)
         assert modified.checksum_valid
+        assert modified.by_id["BLD-C"].fields["A2"] == "Łódź"
         before = GeoMap(raw)
         assert objlines(modified, "PARCEL") == objlines(before, "PARCEL")
         assert objlines(modified, "ROAD") == objlines(before, "ROAD")
@@ -271,4 +277,89 @@ def test_ui_has_opt_in_preview_before_apply():
     assert "/api/bulk/preview" in js
     assert "/api/bulk/apply" in js
     assert "state.bulkPreview" in js
+    assert "Dodane brakujące pola" in js
+    assert "Tylko jeśli pole już istnieje" not in html
     assert 'ev.shiftKey&&ev.key.toLowerCase()==="e"' in js
+
+
+@pytest.mark.parametrize("eol", ["\r\n", "\n"])
+def test_bulk_adds_both_missing_fields_and_fills_empty_values(eol):
+    original = (MapBuilder(eol=eol)
+        .object("5310", "MISSING", {"A3": "zachowaj", "TX": "7"})
+        .raw("L 2 0.000 -1.500 0.0000000 1.0000000 21")
+        .object("5310", "EMPTY", {"A1": "", "A2": ""})
+        .object("5220", "PARTIAL", {"A1": "1"})
+        .object("5310", "ALREADY", {"A1": "1", "A2": "Ls"})
+        .object("5310", "UNSELECTED", {})
+        .build(trailing_newline=False))
+    w = PreviewWorkspace()
+    w.load_map(original, "bulk.MAP")
+    ids = ["f0", "f1", "f2", "f3"]
+    changes = {"A1": "1", "A2": "Ls"}
+    preview = w.preview_bulk_fields(ids, changes, **kwargs(w))
+    assert preview["changedObjects"] == 3
+    assert preview["changedFields"] == 5
+    assert preview["addedFields"] == {"A1": 1, "A2": 2}
+    assert preview["alreadyEqualFields"] == {"A1": 2, "A2": 1}
+    assert preview["samples"][0]["fields"]["A1"]["before"] is None
+    assert preview["samples"][1]["fields"]["A1"]["before"] == ""
+    assert w.export_copy(kwargs(w)["document_token"])[1] == original
+    result = w.apply_bulk_fields(ids, changes, preview_key=preview["previewKey"], **kwargs(w))
+    assert result["addedFields"] == preview["addedFields"]
+    serialized = w.export_copy(kwargs(w)["document_token"])[1]
+    doc, before = GeoMap(serialized), GeoMap(original)
+    assert doc.checksum_valid and doc.declared_lines == len(doc.lines)
+    for uid in ("MISSING", "EMPTY", "PARTIAL", "ALREADY"):
+        assert doc.by_id[uid].fields["A1"] == "1"
+        assert doc.by_id[uid].fields["A2"] == "Ls"
+        assert doc.by_id[uid].points == before.by_id[uid].points
+    assert b":A1[1]" + eol.encode() in objlines(doc, "MISSING")
+    assert b":A2[Ls]" + eol.encode() in objlines(doc, "MISSING")
+    assert doc.by_id["MISSING"].fields["A3"] == "zachowaj"
+    assert doc.by_id["MISSING"].fields["TX"] == "7"
+    assert b"L 2 0.000 -1.500 0.0000000 1.0000000 21" + eol.encode() in objlines(doc, "MISSING")
+    for uid in ("MISSING", "EMPTY"):
+        assert {line.split()[1] for line in objlines(doc, uid) if line.startswith(b"L ")} == {b"1", b"2", b"3"}
+    assert not any(line.startswith(b"L ") for line in objlines(doc, "PARTIAL"))
+    for uid in ("ALREADY", "UNSELECTED"):
+        assert objlines(doc, uid) == objlines(before, uid)
+    w.step_history("undo", **kwargs(w))
+    assert w.export_copy(kwargs(w)["document_token"])[1] == original
+    w.step_history("redo", **kwargs(w))
+    assert w.export_copy(kwargs(w)["document_token"])[1] == serialized
+
+
+def test_clearing_missing_field_is_noop_and_never_creates_empty_record():
+    original = MapBuilder().object("5310", "MISSING", {}).build()
+    w = PreviewWorkspace()
+    w.load_map(original, "empty.MAP")
+    preview = w.preview_bulk_fields(["f0"], {"A1": ""}, **kwargs(w))
+    assert not preview["canApply"]
+    assert preview["addedFields"] == {}
+    assert preview["alreadyEqualFields"] == {"A1": 1}
+    result = w.apply_bulk_fields(["f0"], {"A1": ""}, preview_key=preview["previewKey"], **kwargs(w))
+    assert not result["changed"]
+    assert w.export_copy(kwargs(w)["document_token"])[1] == original
+    assert not w.editing_status()["canUndo"]
+
+
+@pytest.mark.parametrize("ambiguous", [":A1[duplicate]", ":a1[lowercase]"])
+def test_ambiguous_native_attribute_blocks_entire_bulk_preview(ambiguous):
+    original = (MapBuilder().object("5310", "GOOD", {})
+        .object("5310", "BAD", {"A1": "old"}).raw(ambiguous).build())
+    w = PreviewWorkspace()
+    w.load_map(original, "ambiguous.MAP")
+    with pytest.raises(ValueError, match="Niejednoznaczny"):
+        w.preview_bulk_fields(["f0", "f1"], {"A1": "new"}, **kwargs(w))
+    assert w.export_copy(kwargs(w)["document_token"])[1] == original
+
+
+def test_native_bulk_writer_default_does_not_create_fields_and_is_atomic():
+    original = MapBuilder().object("5310", "X", {"A1": "old"}).build()
+    doc = GeoMap(original)
+    with pytest.raises(ValueError, match="does not exist"):
+        doc.bulk_update_fields({("X", "A1"): "new", ("X", "A2"): "new"})
+    assert b"".join(doc.lines) == original
+    with pytest.raises(ValueError):
+        doc.bulk_update_fields({("X", "A2"): "new", ("X", "A1"): "bad]"}, create_missing=True)
+    assert b"".join(doc.lines) == original
