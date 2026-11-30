@@ -250,6 +250,11 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
                 return
         pool.append((rank,anchors,result))
 
+    def strong_count():
+        return sum(not item[2].get("approximateProposal",False) and
+                   min(item[2].get("fineAgreement",0),item[2].get("fineOutlineAgreement",0))>=.90
+                   for item in pool)
+
     def selected_proposals():
         if not pool:
             raise ValueError(fail)
@@ -287,13 +292,15 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
                     break
                 # Only a successfully validated placement may suppress a
                 # similar one. A rejected contour is not evidence against it.
-                if any(np.linalg.norm(v-old)<10 for old in seen):
+                support=min(forward,backward)
+                if any(np.linalg.norm(v-old)<10 and old_support>=support
+                       for old,old_support in seen):
                     continue
                 candidate=finish_full(v,forward,backward,loss,dark=dark)
                 if candidate is not None:
-                    seen.append(v)
+                    seen.append((v,support))
                     add_candidate(candidate)
-                if len(pool)>=4:
+                if strong_count()>=4:
                     break
             return None
         if loss>.28:
@@ -402,7 +409,7 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         # Faint external ink can join the true map to the paper border.
         # Search independently at multiple contrast thresholds. In review
         # mode run this even if the ordinary method found a candidate.
-        if not proposals or len(pool)<4:
+        if not proposals or strong_count()<4:
             report("contrast")
             check_time()
             dark_contours=_contrast_contours(image,ink,absolute=proposals)

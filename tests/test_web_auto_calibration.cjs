@@ -116,6 +116,20 @@ async function run(){
     assert.equal(f.saves(),0);
     if(good)assert.match(f.status(),/odfiltrowaniu jasnych linii/);
   }
+  for(const good of [true,false]){
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    const rough={...f.result,agreement:.71,fineAgreement:.63,fineOutlineAgreement:good ? .59 : .50,
+      approximateProposal:true,contourForward:.91,contourBackward:.32,darkOutline:true};
+    f.resolve({...f.result,proposals:[rough]});await pending;
+    assert.equal(!!f.gcpView.autoPreview,good);
+    assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.saves(),0);
+    if(good){
+      assert.match(f.status(),/Wynik wstępny/);
+      assert.match(f.status(),/32% zgodności odwrotnej/);
+      f.controls.discardAutoCalibration();
+      assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
+    }
+  }
   for(const accept of [true,false]){
     const f=setup(),pending=f.controls.startAutoCalibration();
     const first={...f.result,rotationDegrees:0,fineAgreement:.96,fineOutlineAgreement:.95,approximateProposal:false};
