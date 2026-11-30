@@ -178,3 +178,123 @@ def test_ui_has_object_tools_and_actions():
         assert 'id="'+part+'"' in html
     assert "/api/objects/preview" in js and "/api/objects/apply" in js
     assert "function drawDraftPolygon" in js
+
+def enclave(points=None, *, code="5310", fields=None, merge=True):
+    return {"action":"create","code":code,
+            "points":points if points is not None else [[2,2],[2,4],[4,4],[4,2]],
+            "fields":fields if fields is not None else {"A1":"Enklawa","A2":"Ls"},
+            "cutContained":True,"mergeSameA1":merge}
+
+
+def test_draw_enclave_creates_native_hole_and_keeps_other_records(ws):
+    from geostudio.geomap import POINT_RE
+    from geostudio.web_app.geometry_6a import geometry_of
+    operation=enclave()
+    original=ws.export_copy(auth(ws)["document_token"])[1]
+    report=ws.preview_object_operation(operation,**auth(ws))
+    assert report["cutParent"]=={"uid":"A","areaBeforeM2":100.0,
+                                  "areaAfterM2":96.0,"holeAreaM2":4.0}
+    assert ws.export_copy(auth(ws)["document_token"])[1]==original
+    outcome=ws.apply_object_operation(operation,preview_key=report["previewKey"],**auth(ws))
+    assert outcome["cutParent"]==report["cutParent"]
+    assert outcome["mergedSameA1"]==0
+    uid=outcome["createdUids"][0]
+    saved=ws.export_copy(auth(ws)["document_token"])[1]
+    doc=GeoMap(saved)
+    before=GeoMap(original)
+    assert doc.checksum_valid and doc.declared_lines==len(doc.lines)
+    assert set(doc.by_id)=={"A","B","R",uid}
+    parent,child=doc.by_id["A"],doc.by_id[uid]
+    assert parent.fields==before.by_id["A"].fields
+    assert parent.style==before.by_id["A"].style
+    assert child.fields["A1"]=="Enklawa" and child.fields["A2"]=="Ls"
+    assert parent.area_m2==pytest.approx(96)
+    assert child.area_m2==pytest.approx(4)
+    shape,inside=geometry_of(parent),geometry_of(child)
+    assert len(shape.interiors)==1 and shape.intersection(inside).area==0
+    assert shape.union(inside).equals(geometry_of(before.by_id["A"]))
+    assert any(p.point_type==0 for p in parent.points)
+    for name in ("B","R"):
+        assert objlines(doc,name)==objlines(before,name)
+    def non_p(lines):
+        return [line for line in lines if not POINT_RE.match(line.rstrip(b'\r\n'))]
+    assert non_p(objlines(doc,"A"))==non_p(objlines(before,"A"))
+    assert ws.details("f0")["areaM2"]==pytest.approx(96)
+    reopened=PreviewWorkspace()
+    reopened.load_map(saved,"reopened.MAP")
+    assert reopened.details("f0")["areaM2"]==pytest.approx(96)
+    assert reopened.details(outcome["createdIds"][0])["areaM2"]==pytest.approx(4)
+    features=reopened.viewport((-100,-100,100,100))["features"]
+    outer=next(f for f in features if f["sourceUid"]=="A")
+    assert len(outer["geometry"])==2 and outer["visibleAreaM2"]==pytest.approx(96)
+    ws.step_history("undo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==original
+    ws.step_history("redo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==saved
+
+
+def test_several_enclaves_and_enclave_inside_enclave_remain_separate(ws):
+    from geostudio.web_app.geometry_6a import geometry_of
+    # Even same A1 with merge checked is a new, independent enclave.
+    first=change(ws,enclave(fields={"A1":"Dom","A2":"oddzielny"}))
+    assert first["mergedSameA1"]==0
+    first_uid=first["createdUids"][0]
+    second=change(ws,enclave([[6,6],[6,8],[8,8],[8,6]]))
+    second_uid=second["createdUids"][0]
+    nested=change(ws,enclave([[2.5,2.5],[2.5,3.5],[3.5,3.5],[3.5,2.5]]))
+    assert nested["cutParent"]["uid"]==first_uid
+    doc=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
+    ids=["A",first_uid,second_uid,nested["createdUids"][0]]
+    shapes=[geometry_of(doc.by_id[uid]) for uid in ids]
+    assert [s.area for s in shapes]==pytest.approx([92,3,4,1])
+    assert len(shapes[0].interiors)==2
+    assert len(shapes[1].interiors)==1
+    for i,shape in enumerate(shapes):
+        for other in shapes[:i]:
+            assert shape.intersection(other).area==0
+    from shapely.ops import unary_union
+    assert unary_union(shapes).equals(geometry_of(GeoMap(source()).by_id["A"]))
+
+
+@pytest.mark.parametrize("points",[
+    [[0,0],[0,10],[10,10],[10,0]],   # duplicate
+    [[0,2],[0,4],[4,4],[4,2]],      # touches parent edge
+    [[8,8],[8,12],[12,12],[12,8]],  # crosses parent edge
+    [[-1,-1],[-1,11],[11,11],[11,-1]], # surrounds existing polygon
+])
+def test_enclave_flag_does_not_allow_other_overlaps(ws,points):
+    original=ws.export_copy(auth(ws)["document_token"])[1]
+    with pytest.raises(ValueError,match="nakłada"):
+        ws.preview_object_operation(enclave(points),**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==original
+
+
+def test_different_code_does_not_cut_parent(ws):
+    result=change(ws,enclave(code="5216",merge=False))
+    assert "cutParent" not in result
+    doc=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
+    assert objlines(doc,"A")==objlines(GeoMap(source()),"A")
+    assert doc.by_id["A"].area_m2==100
+
+
+def test_enclave_in_ambiguous_overlapping_parents_is_rejected(ws):
+    change(ws,{"action":"copy","ids":["f0"],"dx":1,"dy":1})
+    original=ws.export_copy(auth(ws)["document_token"])[1]
+    with pytest.raises(ValueError,match="kilku"):
+        ws.preview_object_operation(enclave(),**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==original
+
+
+def test_manual_enclave_cannot_enable_raster_overlap_clipping(ws):
+    with pytest.raises(ValueError,match="ręcznie"):
+        ws.preview_object_operation({**enclave(),"clipRasterOverlap":True},**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==source()
+
+
+def test_manual_drawing_sends_cut_flag_but_raster_trace_does_not():
+    from pathlib import Path
+    script=(Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js").read_text("utf-8")
+    manual=script[script.index("  function objectOperation("):script.index("  function invalidateObjectPreview(")]
+    assert "cutContained:true" in manual
+    assert script.count("cutContained:true")==1
+    assert "clipRasterOverlap:true" in script
