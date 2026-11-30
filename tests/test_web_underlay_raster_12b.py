@@ -104,7 +104,17 @@ def test_raster_canvas_uses_georeferenced_affine_and_not_export():
     static=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
     js=(static/"map.js").read_text("utf-8")
     html=(static/"index.html").read_text("utf-8")
-    assert 'id="underlay-world-file"' in html
+    assert 'id="underlay-world-file"' not in html
+    assert 'id="choose-world"' not in html
+    assert 'id="raster-opacity"' not in html
+    assert 'id="raster-opacity-value"' not in html
+    assert not any(name in js for name in ("underlay-world-file","choose-world","raster-opacity","openWorldFile"))
+    # The automatic matching-sidecar import and per-layer opacity remain.
+    assert 'id="underlay-raster-file" multiple accept=' in html
+    assert 'worldAffine=parseWorldFileText(world.text)' in js
+    assert 'files.find(item=>item.name.toLowerCase()===stem+"."+suffix)' in js
+    assert 'if(target)target.opacity=value;' in js
+    assert 'slider.setAttribute("aria-label","Krycie "+item.title);' in js
     assert 'id="raster-gcp-canvas"' in html
     assert "paintUnderlay();paintRaster();drawGrid();" in js
     assert "ctx.transform(d*sourceX*state.scale,-a*sourceX*state.scale" in js

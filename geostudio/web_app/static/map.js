@@ -3275,8 +3275,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       "sourceWidth","sourceHeight"])
       raster[field]=entry[field];
     raster.automatic=entry.automatic===true;
-    $("raster-opacity").value=Math.round(raster.opacity*100);
-    $("raster-opacity-value").textContent=Math.round(raster.opacity*100)+"%";
   }
   function selectRasterLayer(id){
     if(id===raster.id)return;
@@ -3513,10 +3511,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         }else {
           const target=item.id===raster.id?raster:raster.layers.find(x=>x.id===item.id);
           if(target)target.opacity=value;
-          if(item.id===raster.id){
-            $("raster-opacity").value=slider.value;
-            $("raster-opacity-value").textContent=slider.value+"%";
-          }
         }
         requestDraw();
       });
@@ -3591,7 +3585,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const title=ready?"Raster skalibrowany":crsMismatch?"Sprawdź układ współrzędnych":"Raster wymaga kalibracji";
     const detail=ready?source:crsMismatch
       ?"Wybierz EPSG:"+raster.epsg+" dla mapy lub skalibruj raster wizualnie."
-       :"Wybierz „Kalibruj automatycznie”, kalibrację wizualną lub plik world.";
+       :"Wybierz „Kalibruj automatycznie” lub kalibrację wizualną.";
     rasterInfo([title+" · "+raster.name,detail,warning].filter(Boolean).join(" "));
     const summary=$("raster-summary"),heading=document.createElement("strong");
     heading.className="raster-result-heading";
@@ -3662,23 +3656,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       rasterInfo("Nie udało się otworzyć rastra: "+error.message);
       inform("Błąd rastra: "+error.message,true);
     }
-  }
-  async function openWorldFile(file){
-    if(!file)return;
-    try{
-      const coeff=parseWorldFileText(await file.text());
-      raster.pendingWorld=coeff;
-      if(raster.image){
-        if(gcpView.open)closeVisualCalibration();
-        if(raster.automatic)raster.gcps=[];
-        raster.automatic=false;raster.affine=coeff;
-        raster.pendingWorld=null;
-        showRasterIfCalibrated();
-        reportRasterPlacement("Wczytano "+file.name+".");
-      }else{
-        rasterInfo("Wczytano world. Wybierz teraz obraz rastra.");
-      }
-    }catch(error){rasterInfo("World: "+error.message);inform(error.message,true);}
   }
   // Non-modal visual calibration follows the classic Qt workflow:
   // raster pixel click -> matching map click -> 3+ pairs -> affine RMSE.
@@ -8594,7 +8571,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     $(id).addEventListener("change",ev=>setMapEPSG(ev.target.value));
   const rasterInput=$("underlay-raster-file");
   $("choose-raster").onclick=()=>rasterInput.click();
-  $("choose-world").onclick=()=>$("underlay-world-file").click();
   let rasterPickerBusy=false;
   rasterInput.addEventListener("click",async ev=>{
     const api=nativeAPI();
@@ -8633,9 +8609,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
     if(documentToken===state.edit?.documentToken)await openRasterFile(file,world,warning);
   });
-  $("underlay-world-file").addEventListener("change",ev=>{
-    openWorldFile(ev.target.files?.[0]);ev.target.value="";
-  });
   link("raster-remove",removeRaster);
   link("raster-calibrate",openVisualCalibration);
   link("raster-auto-calibrate",()=>{openVisualCalibration();if(gcpView.open)startAutoCalibration();});
@@ -8643,11 +8616,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   installExportAreaCapture();
   // Visual calibration installs its own GCP capture handlers.
   setupFloatingWindows();
-  $("raster-opacity").addEventListener("input",ev=>{
-    raster.opacity=Number(ev.target.value)/100;
-    $("raster-opacity-value").textContent=ev.target.value+"%";
-    requestDraw();renderRasterLayers();
-  });
   $("underlay-opacity").addEventListener("input",ev=>{
     const value=Number(ev.target.value)/100;
     underlay.opacity=value;
