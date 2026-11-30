@@ -67,7 +67,8 @@
     geometryPreview:null,cutIds:[],lineEditId:null,
     auditReport:null, auditBusy:false, auditActiveIssue:null,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
-    hoverInsert: null, selectedVertex: null, mapEPSG:""
+    hoverInsert: null, selectedVertex: null, mapEPSG:"",
+    blockRectPicking:false,blockRectDrag:null
   };
   let activeTrace=null;
   const floatingWindows={};
@@ -76,6 +77,8 @@
   // Capture before label/sheet/node tools: inspecting must not alter geometry.
   for(const name of ["pointerdown","pointermove","pointerup","pointercancel","dblclick"])
     window.addEventListener(name,inspectMapDuringAttributes,true);
+  // Block selection captures first, before sheet/label/node and calibration tools.
+  installBlockRectangleCapture();
   // WMS is a read-only background; never part of MAP, geometry or export.
   const underlay = {
     enabled:false, image:null, bounds:null, opacity:.75, preset:"standard",
@@ -177,6 +180,7 @@
        state.edit.documentToken!==status.documentToken))
       state.viewportFeatureCache.clear();
     if(state.edit&&state.edit.documentToken!==status.documentToken){
+      if(state.blockRectPicking)cancelBlockRectangle();
       state.exportAreaBounds=null;state.exportAreaPicking=false;
       state.exportAreaDrag=null;
     }
@@ -1419,9 +1423,96 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       inform("Wpisz kod obiektu, np. 5310.",true);
       return;
     }
+    if(!state.meta||state.editBusy)return;
+    if(gcpView.open||state.exportAreaPicking||drawingAttributesOpen()||activeTrace){
+      inform("Zakończ bieżącą operację przed wyborem prostokąta.",true);return;
+    }
+    cancelBlockRectangle();
     state.blockRectPicking=true;state.blockRectDrag=null;
-    canvas.style.cursor="none";   // rysujemy własny, widoczny krzyżyk
-    inform("Przeciągnij prostokąt na mapie — zaznaczę obiekty o kodzie "+code+".");
+    shell.classList.add("block-rect-picking");
+    inform("Przeciągnij prostokąt na mapie — zaznaczę obiekty o kodzie "+code+". Esc — anuluj.");
+    requestDraw();
+  }
+  function cancelBlockRectangle(){
+    if(!state.blockRectPicking&&!state.blockRectDrag)return;
+    const id=state.blockRectDrag?.id;
+    state.blockRectPicking=false;state.blockRectDrag=null;
+    shell.classList.remove("block-rect-picking");
+    if(id!==undefined&&canvas.hasPointerCapture?.(id)){
+      try{canvas.releasePointerCapture(id);}catch(_){}
+    }
+    requestDraw();
+  }
+  function drawBlockRectangle(){
+    const d=state.blockRectDrag;
+    if(!d)return;
+    const x=Math.min(d.start.x,d.end.x),y=Math.min(d.start.y,d.end.y);
+    const w=Math.abs(d.end.x-d.start.x),h=Math.abs(d.end.y-d.start.y);
+    // Above map labels, with a bright outline and dark dashed edge on any raster.
+    labelCtx.save();
+    labelCtx.fillStyle="rgba(38,100,219,.10)";
+    labelCtx.fillRect(x,y,w,h);
+    labelCtx.setLineDash([]);
+    labelCtx.strokeStyle="#ffffff";labelCtx.lineWidth=4;
+    labelCtx.strokeRect(x,y,w,h);
+    labelCtx.setLineDash([6,4]);
+    labelCtx.strokeStyle="#174aab";labelCtx.lineWidth=2;
+    labelCtx.strokeRect(x,y,w,h);
+    labelCtx.restore();
+  }
+  function installBlockRectangleCapture(){
+    function consume(ev){ev.preventDefault();ev.stopImmediatePropagation();}
+    canvas.addEventListener("pointerdown",ev=>{
+      if(!state.blockRectPicking)return;
+      consume(ev);
+      if(ev.button!==0||state.blockRectDrag)return;
+      const p=eventCoords(ev);
+      state.blockRectDrag={id:ev.pointerId,start:p,end:p};
+      try{canvas.setPointerCapture(ev.pointerId);}catch(_){}
+      requestDraw();
+    },true);
+    canvas.addEventListener("pointermove",ev=>{
+      if(!state.blockRectPicking)return;
+      consume(ev);
+      const p=eventCoords(ev),world=screenToWorld(p.x,p.y);
+      $("cursor-coords").textContent="X: "+(-world.y).toFixed(3)+"   Y: "+world.x.toFixed(3);
+      if(state.blockRectDrag?.id!==ev.pointerId)return;
+      state.blockRectDrag.end=p;requestDraw();
+    },true);
+    canvas.addEventListener("pointerup",async ev=>{
+      if(!state.blockRectPicking)return;
+      consume(ev);
+      const drag=state.blockRectDrag;
+      if(!drag||drag.id!==ev.pointerId)return;
+      // Use the actual release position, including a fast drag's last movement.
+      const end=eventCoords(ev);
+      const a=screenToWorld(drag.start.x,drag.start.y);
+      const b=screenToWorld(end.x,end.y);
+      cancelBlockRectangle();
+      if(!state.meta||state.editBusy||
+         (Math.abs(a.x-b.x)<0.01&&Math.abs(a.y-b.y)<0.01))return;
+      await selectByCode([Math.min(a.x,b.x),Math.min(a.y,b.y),
+                          Math.max(a.x,b.x),Math.max(a.y,b.y)]);
+    },true);
+    canvas.addEventListener("pointercancel",ev=>{
+      if(state.blockRectDrag?.id!==ev.pointerId)return;
+      consume(ev);cancelBlockRectangle();
+    },true);
+    canvas.addEventListener("lostpointercapture",ev=>{
+      if(state.blockRectDrag?.id===ev.pointerId)cancelBlockRectangle();
+    });
+    canvas.addEventListener("pointerleave",()=>{
+      const id=state.blockRectDrag?.id;
+      if(id!==undefined&&!canvas.hasPointerCapture?.(id))cancelBlockRectangle();
+    });
+    document.addEventListener("keydown",ev=>{
+      if(!state.blockRectPicking||ev.key!=="Escape")return;
+      consume(ev);cancelBlockRectangle();inform("Anulowano wybieranie prostokąta.");
+    },true);
+    window.addEventListener("blur",cancelBlockRectangle);
+    document.addEventListener("visibilitychange",()=>{
+      if(document.hidden)cancelBlockRectangle();
+    });
   }
   function selectedObjectIds() {
     const ids=new Set(state.pinned);
@@ -4204,6 +4295,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function openVisualCalibration(){
     if(!raster.image){inform("Najpierw dodaj obraz rastra.",true);return;}
     if(state.editBusy){inform("Poczekaj na zakończenie zapisu.");return;}
+    cancelBlockRectangle();
     closeDrawingAttributes();
     cancelSheetTransforms();
     if($("raster-dialog").open)$("raster-dialog").close();
@@ -4226,7 +4318,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     gcpView.consumeMapUp=null;gcpView.fitSerial++;
     gcpView.lastLayout=null;
     canvas.style.cursor="";
-    $("raster-gcp-canvas").style.cursor="crosshair";
+    $("raster-gcp-canvas").style.cursor="var(--gs-crosshair)";
     if($("raster-visual-dialog").open)$("raster-visual-dialog").close();
     requestDraw();
   }
@@ -4237,27 +4329,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   // Mocny magnes dla kalibracji rastra: kliknięcie trafia w najbliższy WĘZEŁ
   // mapy (nie w krawędź), z dużym promieniem. Alt wyłącza przyciąganie.
   const GCP_SNAP_PX=26;
-  // Dwukolorowy krzyżyk rysowany na kanwie: ciemna obwódka + jasny rdzeń.
-  // Kursor systemowy bywa biały i zlewa się z jasną mapą.
-  function paintCrosshair(){
-    if(typeof state==="undefined"||!state.crosshairAt)return;
-    const {x,y}=state.crosshairAt;
-    const arm=14, gap=3;
-    ctx.save();
-    ctx.lineCap="butt";
-    for(const [color,width] of [["#0b1a26",3],["#ffffff",1.4]]){
-      ctx.strokeStyle=color;ctx.lineWidth=width;
-      ctx.beginPath();
-      ctx.moveTo(x-arm,y);ctx.lineTo(x-gap,y);
-      ctx.moveTo(x+gap,y);ctx.lineTo(x+arm,y);
-      ctx.moveTo(x,y-arm);ctx.lineTo(x,y-gap);
-      ctx.moveTo(x,y+gap);ctx.lineTo(x,y+arm);
-      ctx.stroke();
-      ctx.beginPath();ctx.arc(x,y,2.6,0,Math.PI*2);ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   function gcpSnapPoint(world,altKey){
     if(altKey)return {point:world,kind:null};
     if(typeof state==="undefined"||!state.features)return {point:world,kind:null};
@@ -4322,7 +4393,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(gcpView.open&&raster.image){
         const p=eventCoords(ev);
         const close=gcpNearestMapPoint(p.x,p.y)>=0;
-        canvas.style.cursor=close?"grab":gcpView.waiting?"none":"";
+        canvas.style.cursor=close?"grab":gcpView.waiting?"var(--gs-crosshair)":"";
       }
       return;
     }
@@ -4435,7 +4506,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(!drag){
         const rect=imageRect();
         canvas.style.cursor=gcpNearestRasterPoint(
-          ev.clientX-rect.left,ev.clientY-rect.top)>=0?"grab":"crosshair";
+          ev.clientX-rect.left,ev.clientY-rect.top)>=0?"grab":"var(--gs-crosshair)";
         return;
       }
       if(drag.id!==ev.pointerId)return;
@@ -4533,7 +4604,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     ctx.restore();
   }
   function paintRaster(){
-    // (krzyżyk rysowany jest na końcu paintScene)
     for(const item of [...raster.layers,...(raster.image?[rasterEntry()]:[])]){
       if(!rasterCanShow(item))continue;
       const [a,b,c,d,e,f]=item.affine;
@@ -4743,6 +4813,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function setTool(tool,quiet=false) {
     if(state.editBusy)return;
+    if(state.blockRectPicking)cancelBlockRectangle();
     if(activeTrace&&!activeTrace.close())return;
     if(tool!==state.tool&&drawingAttributesOpen()){
       closeDrawingAttributes(null,true);state.drawPoints=[];state.lineEditId=null;
@@ -5712,16 +5783,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // The map remains rendered in native screen-space vector precision.
     renderScreenLabels(features);drawGcpMapMarkers();
     drawSheetItems();
-    if(state.blockRectDrag){
-      const d=state.blockRectDrag;
-      ctx.save();ctx.strokeStyle="#2664db";ctx.lineWidth=1.5;ctx.setLineDash([6,4]);
-      ctx.strokeRect(Math.min(d.start.x,d.end.x),Math.min(d.start.y,d.end.y),
-                     Math.abs(d.end.x-d.start.x),Math.abs(d.end.y-d.start.y));
-      ctx.restore();
-    }
     drawExportAreaOverlay();
     drawDraftPolygon();drawMagnetMarker();drawVertexTool();
-    paintCrosshair();
+    drawBlockRectangle();
     updateScaleReadout();
     $("count-visible").textContent=display(features.length);
     $("render-hint").textContent=state.limited
@@ -5856,9 +5920,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function beginExportAreaSelection(){
     if(!state.meta||state.editBusy)return;
     if($("layout-dialog").open)$("layout-dialog").close();
+    cancelBlockRectangle();
     state.exportAreaPicking=true;
     state.exportAreaDrag=null;
-    canvas.style.cursor="none";   // rysujemy własny, widoczny krzyżyk
+    canvas.style.cursor="var(--gs-crosshair)";
     inform("Przytrzymaj mysz i narysuj prostokąt eksportu. Esc — anuluj.");
     requestDraw();
   }
@@ -7548,7 +7613,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.drag=null;state.labelDrag=null;state.anchorDrag=null;
     state.vertexDrag=null;state.moveGhost=null;state.sheetRotate=null;
     sheetRotate=null;sheetDrag=null;cancelSheetAngle();
-    state.blockRectDrag=null;state.blockRectPicking=false;
+    cancelBlockRectangle();
     shell.classList.remove("dragging");
     try{canvas.releasePointerCapture?.(0);}catch(_){}
     requestDraw();
@@ -7819,33 +7884,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     canvas.setPointerCapture(ev.pointerId);requestDraw();
   },true);
   // Przeciąganie punktu zaczepienia wysięgnika (tryb „Etykiety”).
-  // Prostokąt blokowy: rysowanie i zatwierdzenie.
-  canvas.addEventListener("pointerdown",ev=>{
-    if(!state.blockRectPicking||ev.button!==0)return;
-    ev.stopImmediatePropagation();ev.preventDefault();
-    const p=eventCoords(ev);
-    state.blockRectDrag={id:ev.pointerId,start:p,end:p};
-    try{canvas.setPointerCapture(ev.pointerId);}catch(_){}
-  },true);
-  canvas.addEventListener("pointermove",ev=>{
-    if(!state.blockRectDrag||state.blockRectDrag.id!==ev.pointerId)return;
-    ev.stopImmediatePropagation();
-    state.blockRectDrag.end=eventCoords(ev);
-    requestDraw();
-  },true);
-  canvas.addEventListener("pointerup",async ev=>{
-    if(!state.blockRectDrag||state.blockRectDrag.id!==ev.pointerId)return;
-    ev.stopImmediatePropagation();
-    const drag=state.blockRectDrag;state.blockRectDrag=null;
-    state.blockRectPicking=false;canvas.style.cursor="";
-    const a=screenToWorld(drag.start.x,drag.start.y);
-    const b=screenToWorld(drag.end.x,drag.end.y);
-    if(Math.abs(a.x-b.x)<0.01&&Math.abs(a.y-b.y)<0.01){requestDraw();return;}
-    const bbox=[Math.min(a.x,b.x),Math.min(a.y,b.y),
-                Math.max(a.x,b.x),Math.max(a.y,b.y)];
-    requestDraw();
-    await selectByCode(bbox);
-  },true);
   // Tryb „Wysięgniki”: kółko ustawia punkt zaczepienia, Q/W zmienia stronę.
   let leaderPress=null;
   canvas.addEventListener("pointerdown",ev=>{
@@ -8263,13 +8301,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
   canvas.addEventListener("pointermove", ev=>{
     const p=eventCoords(ev),world=screenToWorld(p.x,p.y);
-    // Własny krzyżyk: w trybach precyzyjnych rysujemy go sami, bo kursor
-    // systemowy bywa biały i ginie na jasnej mapie.
-    const precisionMode=gcpView.open||
-      ["draw","cut","line","line-edit","link"].includes(state.tool)||
-      state.leaderMode;
-    state.crosshairAt=precisionMode?{x:p.x,y:p.y}:null;
-    if(precisionMode)requestDraw();
     $("cursor-coords").textContent="X: "+(-world.y).toFixed(3)+
                                    "   Y: "+world.x.toFixed(3);
     if(["draw","cut","line","line-edit"].includes(state.tool)&&!state.editBusy){
@@ -9031,7 +9062,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     // Tryb wysięgników NIE przejmuje narzędzia: działa jako nakładka, więc
     // zaznaczanie i rysowanie poligonów działa dalej. Wcześniej ustawiał
     // state.tool="labels" i po edycji etykiet mapa przestawała reagować.
-    canvas.style.cursor=state.leaderMode?"none":"";
+    canvas.style.cursor=state.leaderMode?"var(--gs-crosshair)":"";
     inform(state.leaderMode?
       "Tryb wysięgników: LPM przesuwa etykietę, kółko ustawia zaczepienie, Q/W zmienia stronę.":
       "Tryb wysięgników wyłączony.");
@@ -9067,9 +9098,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     ev.preventDefault();
     toggleLeaderMode();
   });
-  link("block-select-all",()=>selectByCode(null));
+  link("block-select-all",()=>{cancelBlockRectangle();selectByCode(null);});
   link("block-select-rect",startBlockRectangle);
-  link("block-clear",()=>{state.pinned=new Set();selectFeature(null);
+  link("block-clear",()=>{cancelBlockRectangle();state.pinned=new Set();selectFeature(null);
     inform("Wyczyszczono zaznaczenie.");});
   link("leader-a1",()=>toggleLeader("A1"));
   link("leader-a2",()=>toggleLeader("A2"));
