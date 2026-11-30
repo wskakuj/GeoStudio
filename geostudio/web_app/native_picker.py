@@ -275,7 +275,7 @@ class NativeMapPicker:
         self._bind_recovery(chosen.resolve(),sha256(raw).hexdigest(),
                             LocalRecoveryStore._key(chosen))
         available=self._recovery_store().candidate_source(
-            self._recovery_source_key,self._source_sha)
+            self._recovery_source_key,self._source_sha,include_skipped=False)
         self._recovery_offer=available
         if available:
             meta["recoveryAvailable"]=available
@@ -305,7 +305,8 @@ class NativeMapPicker:
         meta=self._workspace.load_map(raw,name)
         identity=sha256(raw).hexdigest()
         self._bind_recovery(None,identity,LocalRecoveryStore.upload_key(meta["name"],identity))
-        available=self._recovery_store().candidate_source(self._recovery_source_key,identity)
+        available=self._recovery_store().candidate_source(
+            self._recovery_source_key,identity,include_skipped=False)
         self._recovery_offer=available
         if available:
             meta["recoveryAvailable"]=available

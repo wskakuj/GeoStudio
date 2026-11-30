@@ -449,17 +449,17 @@
   }
   const recoveryDialog=$("recovery-dialog");
   let recoveryRecords=[],recoveryRestoring=false;
-  async function refreshRecovery(){
+  async function refreshRecovery(automatic=false){
     const bridge=await waitForBridge();
     if(!bridge?.list_recoveries||!accessActive)return false;
-    recoveryRecords=await bridge.list_recoveries();
+    recoveryRecords=await bridge.list_recoveries(automatic);
     $("recover-maps").hidden=false;
     const list=$("recovery-list");list.replaceChildren();
     for(const entry of recoveryRecords){
       const option=document.createElement("option");
       option.value=entry.key;
       const date=new Date(entry.savedAt);
-      option.textContent=entry.name+" — "+(Number.isNaN(date.getTime())?entry.savedAt:date.toLocaleString("pl-PL"))+" (wersja "+entry.revision+")";
+      option.textContent=entry.name+" — "+(Number.isNaN(date.getTime())?entry.savedAt:date.toLocaleString("pl-PL"))+" (wersja "+entry.revision+")"+(entry.skipped?" · pominięta":"");
       list.append(option);
     }
     if(recoveryRecords.length)list.selectedIndex=0;
@@ -479,8 +479,29 @@
   $("recover-maps").addEventListener("click",async()=>{
     if(!await openRecoveryDialog())error("Brak dostępnych lokalnych kopii awaryjnych.");
   });
-  $("recovery-later").addEventListener("click",()=>{if(!recoveryRestoring)recoveryDialog.close();});
-  recoveryDialog.addEventListener("cancel",ev=>{if(recoveryRestoring)ev.preventDefault();});
+  async function skipRecovery(){
+    if(recoveryRestoring)return;
+    const displayed=recoveryRecords.map(({key,generation})=>({key,generation}));
+    recoveryRestoring=true;
+    $("recovery-later").disabled=true;$("recovery-restore").disabled=true;
+    $("recovery-status").textContent="Zapamiętywanie pominiętych kopii…";
+    try{
+      const bridge=await waitForBridge();
+      if(!bridge?.skip_recoveries)throw Error("Nie można zapamiętać pominiętych kopii.");
+      await bridge.skip_recoveries(displayed);
+      recoveryDialog.close();
+    }catch(e){
+      $("recovery-status").textContent="Nie zapisano pominięcia: "+e.message;
+    }finally{
+      recoveryRestoring=false;
+      $("recovery-later").disabled=false;
+      $("recovery-restore").disabled=!recoveryRecords.length;
+    }
+  }
+  $("recovery-later").addEventListener("click",skipRecovery);
+  recoveryDialog.addEventListener("cancel",ev=>{
+    ev.preventDefault();if(!recoveryRestoring)void skipRecovery();
+  });
   $("recovery-restore").addEventListener("click",async()=>{
     if(recoveryRestoring)return;
     const record=recoveryRecords.find(r=>r.key===$("recovery-list").value);
@@ -654,7 +675,7 @@
       updateControls();
       await Promise.all([...tabs.values()].map(tab=>tab.loaded));
       if(!startupUsed){
-        const available=await refreshRecovery().catch(e=>{error("Kopie awaryjne: "+e.message);return false;});
+        const available=await refreshRecovery(true).catch(e=>{error("Kopie awaryjne: "+e.message);return false;});
         if(available&&!startupUsed){
           recoveryDialog.showModal();
           await new Promise(resolve=>recoveryDialog.addEventListener("close",resolve,{once:true}));
