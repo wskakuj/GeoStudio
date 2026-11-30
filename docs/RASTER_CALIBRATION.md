@@ -8,7 +8,8 @@ rysować na obrazie podobnie jak na kalce. Plik źródłowy `.MAP` pozostaje nie
 1. Otwórz mapę `.MAP` i upewnij się, że jej współrzędne są poprawne.
 2. W zakładce **Dane → Rastry → Dodaj raster** wybierz PNG, JPEG, TIFF lub BMP.
 3. Jeśli obok obrazu istnieje `.tfw`, `.jgw`, `.pgw` lub `.wld`, podkład
-   zostanie ustawiony według georeferencji z pliku world.
+   zostanie ustawiony według georeferencji z pliku world (automatyczny
+   odczyt przy wyborze rastra; osobny przycisk nie jest potrzebny).
 4. Bez pliku world otworzy się okno **Kalibracja rastra**. Kliknij szczegół
    na obrazie (np. narożnik budynku lub punkt graniczny), następnie kliknij
    **Wybierz odpowiednik na mapie** i wskaż ten sam punkt na mapie GEO-MAP.
@@ -61,7 +62,7 @@ Sprawdź też, czy rysowanie i zaznaczanie działa nadal tak samo.
 ## Automatyczna kalibracja (2.0.117, GeoStudio 2.0)
 
 Wczytaj raster i mapę z odpowiadającymi mu działkami 5216. W oknie Rastry
-wybierz **Kalibruj automatycznie (działki 5216)** lub użyj tego przycisku w
+wybierz **Kalibruj automatycznie** lub użyj tego przycisku w
 oknie kalibracji wizualnej. Analiza odbywa się lokalnie i nie korzysta z JGW,
 OCR ani poprzedniej kalibracji. Niebieskie linie na obrazie przedstawiają
 dopasowane wektory. Przed zastosowaniem sprawdź kilka odległych granic.

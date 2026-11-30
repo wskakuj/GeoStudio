@@ -1,6 +1,6 @@
 """GeoStudio Stage 12 interface: no horizontally scrolling tool shelf.
 
-Every existing action remains in the DOM exactly once, but the user sees
+Every retained ribbon action remains in the DOM exactly once, but the user sees
 only the controls belonging to the selected ribbon tab. Keyboard navigation
 is accessible; WMS, local raster and CRS have separate dialogs.
 """
@@ -85,8 +85,13 @@ def test_wms_raster_crs_have_independent_task_dialogs():
     assert 'id="underlay-opacity"' in wms_block
     assert 'id="raster-gcp"' not in wms_block
     assert 'id="underlay-raster-file"' in raster_block
-    assert 'id="underlay-world-file"' in raster_block
-    assert 'id="raster-opacity"' in raster_block
+    # Raster import no longer duplicates the opacity slider in the layers
+    # panel or exposes a standalone world-file picker.
+    for removed in ("choose-world","underlay-world-file","raster-opacity","raster-opacity-value"):
+        assert f'id="{removed}"' not in raster_block
+    assert "<h2>Raster i kalibracja</h2>" in raster_block
+    assert 'id="raster-auto-calibrate">Kalibruj automatycznie</button>' in raster_block
+    assert 'id="raster-calibrate"' in raster_block
     assert 'id="raster-gcp-canvas"' in raster_block
     assert 'id="raster-gcp-apply"' in raster_block
     assert '<textarea id="raster-gcp"' not in raster_block

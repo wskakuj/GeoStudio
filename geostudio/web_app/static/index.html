@@ -1084,7 +1084,7 @@
   </dialog>
   <dialog id="raster-dialog" class="advanced-select-dialog bulk-dialog layer-source-dialog">
     <div class="select-head">
-      <div><div class="eyebrow">PODKŁADY · RASTER</div><h2>Raster i kalibracja GCP</h2></div>
+      <div><div class="eyebrow">PODKŁADY · RASTER</div><h2>Raster i kalibracja</h2></div>
       <button type="button" id="raster-close" class="select-close" aria-label="Zamknij Raster">×</button>
     </div>
     <div class="select-content">
@@ -1094,14 +1094,8 @@
       <button type="button" class="button primary" id="choose-raster">Wybierz plik rastrowy…</button>
       <input type="file" hidden id="underlay-raster-file" multiple accept=".png,.jpg,.jpeg,.webp,.tif,.tiff,.pdf,.pgw,.jgw,.tfw,.wpw,.wld,.pngw,.jpgw,.jpegw,.tifw,.tiffw,.webpw">
       <p id="raster-summary" class="select-preview" role="status" hidden></p>
-      <label for="raster-opacity">Krycie rastra: <strong id="raster-opacity-value">72%</strong></label>
-      <input id="raster-opacity" type="range" min="0" max="100" value="72" step="5">
-      <button type="button" class="button primary raster-calibrate-launch" id="raster-auto-calibrate">Kalibruj automatycznie (działki 5216)</button>
+      <button type="button" class="button primary raster-calibrate-launch" id="raster-auto-calibrate">Kalibruj automatycznie</button>
       <button type="button" class="button ghost raster-calibrate-launch" id="raster-calibrate">Kalibruj wizualnie — kliknij punkty na obrazie i mapie</button>
-      <div class="raster-world-action">
-        <button type="button" class="button ghost" id="choose-world">Wczytaj plik world…</button>
-        <input type="file" hidden id="underlay-world-file" accept=".pgw,.jgw,.tfw,.wpw,.wld,.pngw,.jpgw,.jpegw,.tifw,.tiffw,.webpw">
-      </div>
     </div>
     <div class="select-actions">
       <button type="button" class="button ghost" id="raster-remove">Usuń raster z widoku</button>
