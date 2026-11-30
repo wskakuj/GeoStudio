@@ -1447,7 +1447,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!value||!/^\d+(?:\.\d+)?$/.test(value)||
        !Number.isFinite(tolerance)||tolerance<0||tolerance>1000)
       throw Error("Podaj tolerancję od 0 do 1000 m.");
-    return {...editRequestBody(),tolerance};
+    const fallbackOddzial=$("literowanie-fallback-oddzial").value.trim();
+    if(fallbackOddzial&&!/^[0-9]{1,128}$/.test(fallbackOddzial))
+      throw Error("Numer oddziału dla brakujących wydzieleń musi zawierać tylko cyfry.");
+    return {...editRequestBody(),tolerance,fallbackOddzial};
   }
   function literowanieCurrent(){
     const p=literowaniePreview;
@@ -1460,6 +1463,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const busy=literowanieBusy||state.editBusy;
     $("literowanie-close").disabled=busy;
     $("literowanie-tolerance").disabled=busy;
+    $("literowanie-fallback-oddzial").disabled=busy;
     $("literowanie-preview").disabled=busy;
     $("literowanie-apply").disabled=busy||!current||p.applied||!p.report.canApply;
     $("literowanie-csv").disabled=busy||!current;
@@ -1484,6 +1488,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("literowanie-map").textContent="Aktywna mapa: "+state.meta.name+
       ". Zakres: wszystkie wydzielenia 5310, także poza widocznym obszarem. "+
       "Zmiany zatwierdzisz dopiero po podglądzie; Ctrl+Z cofa całą operację.";
+    $("literowanie-fallback-oddzial").value="";
     invalidateLiterowanie();
     $("literowanie-dialog").showModal();
     $("literowanie-tolerance").focus();
@@ -1511,9 +1516,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const rows=literowaniePreview.report.rows;
     const start=literowaniePage*LITEROWANIE_PAGE_SIZE;
     literowanieTable("literowanie-rows",
-      ["Oddział","Kompleks","Kolejność","TX","Było A1","Będzie A1","Pow. m²"],
+      ["Oddział","Kompleks","Kolejność","TX","Było A1","Będzie A1","Źródło oddziału","Pow. m²"],
       rows.slice(start,start+LITEROWANIE_PAGE_SIZE).map(r=>[
-        r.oddzial,r.complex,r.sequence,r.tx||"—",r.before||"—",r.after,display(r.areaM2)
+        r.oddzial,r.complex,r.sequence,r.tx||"—",r.before||"—",r.after,
+        r.oddzialSource==="manual"?"Uzupełniono ręcznie":r.oddzialSource||"—",display(r.areaM2)
       ]));
     $("literowanie-pagination").hidden=false;
     $("literowanie-page").textContent=display(start+1)+"–"+
@@ -1549,6 +1555,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         "Wydzielenia: "+display(report.selected)+" · oddziały: "+display(report.groups.length)+
         " · kompleksy: "+display(report.complexes)+"\n"+
         "Zmieni się A1: "+display(report.changedObjects)+" · już poprawne: "+display(report.unchanged)+
+        (report.fallbackCount?"\nUzupełniony oddział "+report.fallbackOddzial+": "+display(report.fallbackCount)+" wydzieleń bez numeru w A1/A6.":"")+
         (report.canApply?"\nSprawdź kolejność i zatwierdź literowanie.":"\nWszystkie litery są już zgodne z algorytmem.");
       literowanieTable("literowanie-groups",
         ["Oddział","Wydzielenia","Kompleksy","Zmiany","Od – do"],
@@ -1598,9 +1605,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       return '"'+text.replaceAll('"','""')+'"';
     };
     const header=["oddzial","kompleks","kolejnosc_w_oddziale","TX_numer_dzialki",
-      "stary_A1","nowy_A1","litera","powierzchnia_m2","X","Y","linia_w_pliku","ID"];
+      "stary_A1","nowy_A1","litera","powierzchnia_m2","X","Y","linia_w_pliku","ID","zrodlo_oddzialu"];
     const rows=report.rows.map(r=>[r.oddzial,r.complex,r.sequence,r.tx,r.before,r.after,
-      r.after.slice(r.oddzial.length),r.areaM2,r.x,r.y,r.line,r.uid]);
+      r.after.slice(r.oddzial.length),r.areaM2,r.x,r.y,r.line,r.uid,r.oddzialSource]);
     return "\uFEFF"+[header,...rows].map(row=>row.map(cell).join(";")).join("\r\n")+"\r\n";
   }
   async function saveLiterowanieCsv(){
@@ -8763,6 +8770,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }});
   $("literowanie-form").addEventListener("submit",applyLiterowanie);
   $("literowanie-tolerance").addEventListener("input",()=>invalidateLiterowanie());
+  $("literowanie-fallback-oddzial").addEventListener("input",()=>invalidateLiterowanie());
   $("literowanie-dialog").addEventListener("cancel",ev=>{if(literowanieBusy)ev.preventDefault();});
   $("literowanie-dialog").addEventListener("close",()=>{literowaniePreview=null;});
   link("bulk-close",()=>$("bulk-dialog").close());

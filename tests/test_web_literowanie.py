@@ -39,7 +39,8 @@ def workspace(data):
 
 
 def apply(ws,report):
-    return ws.apply_literation(report["tolerance"],preview_key=report["previewKey"],**auth(ws))
+    return ws.apply_literation(report["tolerance"],preview_key=report["previewKey"],
+                              fallback_oddzial=report["fallbackOddzial"],**auth(ws))
 
 
 def records(doc,uid):
@@ -201,6 +202,57 @@ def test_invalid_map_is_not_partially_literated(fields,points,closed,duplicate,e
     assert not ws.editing_status()["canUndo"]
 
 
+def test_explicit_missing_oddzial_is_applied_only_to_missing_numbers_and_undoable():
+    b=MapBuilder()
+    b.object("5310","GOOD",{"A1":"1"},square(0,0))
+    b.object("5310","BLANK",{"A1":""},square(10,0))
+    b.object("5310","ABSENT",{"TX":"3"},square(20,0))
+    b.object("5310","LETTER",{"A1":"b","A6":"z"},square(30,0))
+    b.object("5310","A6",{"A1":"z","A6":"8a"},square(40,0))
+    b.object("5310","OTHER",{"A1":"9","A6":"1"},square(50,0))
+    b.object("5220","FOREIGN",{},square(60,0))
+    ws=workspace(b.build())
+    original=raw(ws)
+    with pytest.raises(ValueError,match=r"Brak numeru.*BLANK.*A1=''"):
+        ws.preview_literation(1,**auth(ws))
+    assert raw(ws)==original
+    report=ws.preview_literation(1,fallback_oddzial="1",**auth(ws))
+    assert report["fallbackCount"]==3 and report["fallbackOddzial"]=="1"
+    rows={r["uid"]:r for r in report["rows"]}
+    assert set(rows)=={"GOOD","BLANK","ABSENT","LETTER","A6","OTHER"}
+    for uid in ("BLANK","ABSENT","LETTER"):
+        assert rows[uid]["oddzial"]=="1" and rows[uid]["oddzialSource"]=="manual"
+    assert rows["GOOD"]["oddzialSource"]=="A1"
+    assert rows["A6"]["oddzial"]=="8" and rows["A6"]["oddzialSource"]=="A6"
+    assert rows["OTHER"]["oddzial"]=="9"
+    assert raw(ws)==original and not ws.editing_status()["dirty"]
+    with pytest.raises(RuntimeError,match="Podgląd"):
+        ws.apply_literation(1,preview_key=report["previewKey"],fallback_oddzial="2",**auth(ws))
+    assert raw(ws)==original
+    apply(ws,report)
+    after=GeoMap(raw(ws))
+    assert {after.by_id[uid].fields["A1"] for uid in ("GOOD","BLANK","ABSENT","LETTER")}=={"1a","1b","1c","1d"}
+    assert after.by_id["A6"].fields["A1"]=="8a"
+    assert after.by_id["OTHER"].fields["A1"]=="9a"
+    assert records(after,"FOREIGN")==records(GeoMap(original),"FOREIGN")
+    ws.step_history("undo",**auth(ws))
+    assert raw(ws)==original
+
+
+@pytest.mark.parametrize("value",[1,True,"1a","-1","1.2","1"*129,{},[]])
+def test_invalid_fallback_oddzial_rejected(value):
+    ws=workspace(fixture())
+    with pytest.raises(ValueError,match="Numer oddziału"):
+        ws.preview_literation(1,fallback_oddzial=value,**auth(ws))
+
+
+def test_explicit_fallback_does_not_bypass_invalid_geometry():
+    b=MapBuilder().object("5310","BAD",{},square(0,0),closed=False)
+    ws=workspace(b.build())
+    with pytest.raises(ValueError,match="geometria"):
+        ws.preview_literation(1,fallback_oddzial="1",**auth(ws))
+
+
 @pytest.mark.parametrize("tol",[-1,1001,"1",float("nan"),float("inf"),True,None,10**500])
 def test_invalid_tolerance_rejected(tol):
     ws=workspace(fixture())
@@ -257,6 +309,7 @@ def test_literation_modal_preview_apply_and_safe_csv():
     assert 'id="tool-literowanie"' in html
     assert 'id="literowanie-tolerance" type="text" inputmode="decimal" maxlength="12" value="1.0"' in html
     assert 'id="literowanie-apply" class="button primary" disabled' in html
+    assert 'id="literowanie-fallback-oddzial"' in html
     node=shutil.which("node")
     if not node:pytest.skip("Node.js is required")
     script=r"""
@@ -269,13 +322,14 @@ const create=()=>({children:[],append(...v){this.children.push(...v);},
   replaceChildren(){this.children=[];},textContent:"",hidden:false,disabled:false});
 const $=id=>elements[id]||(elements[id]=create());
 $("literowanie-tolerance").value="1,0";
+$("literowanie-fallback-oddzial").value="7";
 $("literowanie-dialog").open=true;
 const state={meta:{name:"test.MAP"},edit:{documentToken:"map",revision:0},editBusy:false,active:"f0"};
 const report={documentToken:"map",revision:0,previewKey:"one",selected:1,
-  changedObjects:1,unchanged:0,complexes:1,canApply:true,groups:[
+  changedObjects:1,unchanged:0,complexes:1,canApply:true,fallbackCount:1,fallbackOddzial:"7",groups:[
     {oddzial:"7",count:1,complexes:1,changed:1,first:"7a",last:"7a"}],
   rows:[{oddzial:"7",complex:1,sequence:1,tx:"=1+1",before:"7z",after:"7a",
-    areaM2:5,x:-2,y:3,line:3,uid:'U"ID'}]};
+    areaM2:5,x:-2,y:3,line:3,uid:'U"ID',oddzialSource:"manual"}]};
 const calls=[],refresh=[],notices=[];
 const api=async(path,options)=>{
  const request=JSON.parse(options.body);calls.push({path,request});
@@ -290,6 +344,8 @@ const f=new Function("$","state","document","display","editRequestBody","updateE
  f.updateLiterowanieControls();assert.equal($("literowanie-apply").disabled,true);
  await f.previewLiterowanie();
  assert.equal(calls[0].request.tolerance,1);
+ assert.equal(calls[0].request.fallbackOddzial,"7");
+ assert.ok($("literowanie-summary").textContent.includes("Uzupełniony oddział 7"));
  assert.equal($("literowanie-apply").disabled,false);
  assert.equal($("literowanie-csv").disabled,false);
  const csv=f.literowanieCsv(report);
@@ -299,6 +355,8 @@ const f=new Function("$","state","document","display","editRequestBody","updateE
  assert.ok(csv.includes('"-2"'));
  await f.applyLiterowanie({preventDefault(){}});
  assert.equal(calls[1].request.previewKey,"one");
+ assert.equal(calls[1].request.fallbackOddzial,"7");
+ assert.ok(csv.includes('"manual"'));
  assert.deepEqual(refresh,["f0"]);
  assert.equal($("literowanie-apply").disabled,true);
  assert.equal($("literowanie-csv").disabled,false);

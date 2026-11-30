@@ -2726,7 +2726,8 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 /* Literowanie: the report stays in the active map's modal, with bounded pages. */
 .literowanie-dialog {width:min(870px,calc(100vw - 32px));}
 .literowanie-dialog .select-content {max-height: min(64vh, 640px);overflow-y:auto;}
-.literowanie-dialog #literowanie-tolerance {max-width:180px;}
+.literowanie-dialog #literowanie-tolerance,
+.literowanie-dialog #literowanie-fallback-oddzial {max-width:180px;}
 .literowanie-dialog #literowanie-summary {white-space:pre-line;}
 .literowanie-dialog #literowanie-groups {max-height:125px;}
 .literowanie-dialog #literowanie-rows {max-height:260px;}
