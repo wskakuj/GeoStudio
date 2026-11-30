@@ -34,3 +34,30 @@ def test_double_click_edits_number_and_size():
 def test_dialog_labels_match_the_new_flow():
     assert "Numer oddziału · 6900" in HTML
     assert "Dalej — wskaż miejsce" in HTML
+
+def test_custom_large_number_size_survives_map_and_sidecar_roundtrip():
+    import pytest
+    from conftest import MapBuilder
+    from geostudio.web_app.data import PreviewWorkspace
+
+    ws = PreviewWorkspace()
+    ws.load_map(MapBuilder().object().build(), "test.MAP")
+    item = dict(id="number", kind="compartment", x=10., y=20.,
+                w=240., h=200., text="123a", fontSize=160.5)
+    status = ws.editing_status()
+    result = ws.set_sheet_items([item], document_token=status["documentToken"],
+                                revision=status["revision"])
+    assert result["sheetItems"] == [item]
+    obj = next(o for o in ws._doc.objects if o.code == "6900")
+    assert obj.fields["A1"] == "160.5"
+    raw = ws._doc.to_bytes()
+    restored = PreviewWorkspace()
+    restored.load_map(raw, "test.MAP")
+    restored.set_visual_sidecar(ws.export_visual_sidecar(raw))
+    assert restored.editing_status()["sheetItems"] == [item]
+    for bad in (0, -1, float("nan"), float("inf"), True, "100"):
+        with pytest.raises(ValueError):
+            ws._validate_sheet_items([dict(item, fontSize=bad)])
+    ws._validate_sheet_items([dict(item, fontSize=5000.25)])
+    control = HTML.split('id="sheet-number-size"', 1)[1].split(">", 1)[0]
+    assert 'max=' not in control and 'step="any"' in control

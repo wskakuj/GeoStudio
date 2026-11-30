@@ -1408,6 +1408,20 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             headers={"Content-Disposition":("attachment; filename=GeoStudio2_arkusz.pdf; "+
                 "filename*=UTF-8''"+quote(filename,safe=""))})
 
+    @app.get("/api/export/shp")
+    async def download_shp(documentToken: str, revision: int, bounds: str | None = None,
+                           epsg: int | None = None):
+        try:
+            region=json.loads(bounds) if bounds is not None else None
+            name, content=await run_in_threadpool(state.export_shp,documentToken,revision,region,epsg)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+        return Response(content,media_type="application/zip",headers={
+            "Content-Disposition":("attachment; filename=GeoStudio2_SHP.zip; "+
+                "filename*=UTF-8\x27\x27"+quote(name,safe=""))})
+
     @app.get("/api/export/dxf")
     async def download_dxf(documentToken: str, bounds: str | None = None):
         try:

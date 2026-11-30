@@ -110,7 +110,6 @@
     {name:"Kopiuj z dokładnym przesunięciem", hint:"X/Y", run:openCopyEditor},
     {name:"Scal zaznaczone poligony", hint:"Ctrl+Shift+G", run:mergePolygons},
     {name:"Podziel poligon linią", hint:"Ctrl+Shift+X", run:startSplit},
-    {name:"Napraw kierunek obrysu (dodatnia powierzchnia)", hint:"Pole +", run:repairWinding},
     {name:"Rysuj nową linię", hint:"L", run:()=>setTool("line")},
     {name:"Edytuj wybraną linię", hint:"Shift+L", run:startEditLine},
     {name:"Usuń wybrane obiekty", hint:"Ctrl+Delete", run:deleteObjects},
@@ -124,7 +123,7 @@
     {name:"Cofnij ostatnią zmianę", hint:"Ctrl+Z", run:()=>historyStep("undo")},
     {name:"Ponów zmianę", hint:"Ctrl+Y", run:()=>historyStep("redo")},
     {name:"Pobierz osobną kopię MAP", hint:"Ctrl+Shift+S", run:downloadMapCopy},
-    {name:"Eksportuj PNG/JPG/TIFF/DXF lub drukuj mapę", hint:"Ctrl+P", run:openLayoutDialog},
+    {name:"Eksportuj PNG/JPG/TIFF/DXF/SHP lub drukuj mapę", hint:"Ctrl+P", run:openLayoutDialog},
     {name:"Awaryjna kopia MAP bez wycięć", hint:"Baza", run:downloadBaseMapCopy},
     {name:"Zapisz natywne wycięcia MAP i kopię konturów", hint:"6B", run:downloadNativeCutouts},
     {name:"Zaznaczanie obiektów", hint:"S", run:()=>setTool("select")},
@@ -2170,7 +2169,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const result=await post("/api/geometry/apply",{...body,previewKey:preview.previewKey});
       updateEditState(result);
       state.drawPoints=[];state.drawSnap=null;state.drawHover=null;
-      await refreshLabelsNow();
+      // A new 4100 code may introduce a layer and expand the MAP extent.
+      // Refresh metadata/visibility as well as geometry, just like other edits.
+      await refreshEditedDocument(null,{documentToken:result.documentToken,revision:result.revision});
       inform("Dodano łącznik (4100). Ctrl+Z cofa.");
     }catch(error){
       inform("Nie udało się dodać łącznika: "+error.message,true);
@@ -2431,7 +2432,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }finally{state.editBusy=false;updateEditState(state.edit);}
   }
   function mergePolygons(){return simpleGeometryAction("merge");}
-  function repairWinding(){return simpleGeometryAction("repair");}
   function toggleDrawMagnet() {
     state.drawMagnet=!state.drawMagnet;
     for(const id of ["tool-draw-snap","float-snap"]){
@@ -6322,10 +6322,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const button=$("layout-export"),printButton=null;
     let options;
     try{
-      options=$("layout-format").value==="pdf"
-        ?pdfLayoutOptions():layoutOptions();
+      const format=$("layout-format").value;
+      options=format==="shp"?{format,tiled:false,bounds:$("layout-scope").value==="rect"?selectedExportBounds():null}:
+        format==="pdf"?pdfLayoutOptions():layoutOptions();
     }catch(error){exportInfo(error.message);inform(error.message,true);return;}
-    if(print&&options.format==="dxf"){
+    if(print&&["dxf","shp"].includes(options.format)){
       inform("Druk wymaga obrazu. Wybierz PNG, JPG, TIFF lub PDF.",true);return;
     }
     if(print&&options.tiled){
@@ -6358,6 +6359,24 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         if(!ok){exportInfo("Anulowano zapis PDF.");return;}
         if(print)inform("Zapisano wektorowy PDF. Otwórz go i drukuj "+
           "w rozmiarze 100% bez dopasowania do papieru.");
+      }else if(!print&&options.format==="shp"){
+        exportInfo("Generowanie warstw SHP…");
+        const guard=editRequestBody();
+        const query=new URLSearchParams(guard);
+        if(options.bounds)query.set("bounds",JSON.stringify(options.bounds));
+        if(state.mapEPSG)query.set("epsg",state.mapEPSG);
+        const response=await documentFetch("/api/export/shp?"+query.toString(),{
+          headers:{"X-GeoStudio-Token":token},cache:"no-store"});
+        if(!response.ok){
+          const data=await response.json().catch(()=>({}));
+          throw Error(data.detail||"Nie udało się wyeksportować SHP.");
+        }
+        const blob=await response.blob();
+        if(guard.documentToken!==state.edit?.documentToken||guard.revision!==state.edit?.revision)
+          throw Error("Mapa zmieniła się podczas eksportu SHP.");
+        if(!await downloadLayoutFile(blob,basename+"_SHP.zip")){
+          exportInfo("Anulowano zapis SHP.");return;
+        }
       }else if(!print&&options.format==="dxf"){
         exportInfo("Generowanie edytowalnego DXF…");
         const query=new URLSearchParams({
@@ -7199,7 +7218,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   // Pudełko numeru 6900 = faktyczny rozmiar napisu (nie całe pole arkusza).
   function compartmentBox(text, fontSize){
     const chars=Math.max(1,String(text||"").trim().length||1);
-    const size=Math.max(6,Number(fontSize)||12);
+    const size=Number(fontSize);
     const unitsW=Math.max(size*0.75,chars*size*0.62);
     const unitsH=size*1.3;
     const per=sheetWorldPerPixel();
@@ -7277,11 +7296,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if($("sheet-number-dialog").returnValue!=="save")return;
     const text=$("sheet-number").value.trim();
     if(!text)return;
-    const size=Number($("sheet-number-size").value)||12;
+    const size=Number($("sheet-number-size").value);
+    const dimensions=compartmentBox(text,size);
+    if(!Number.isFinite(size)||size<=0||![dimensions.w,dimensions.h].every(v=>Number.isFinite(v)&&v>=.004&&v<1e9)){
+      inform("Wpisz dodatni rozmiar tekstu mieszczący się w zakresie współrzędnych mapy.",true);
+      return;
+    }
     if(editing){
       // Edycja istniejącego numeru (dwuklik na mapie).
-      const box=compartmentBox(text,size);
-      const item={...editing,text,fontSize:size,w:box.w,h:box.h};
+      const item={...editing,text,fontSize:size,w:dimensions.w,h:dimensions.h};
       saveSheet([...sheetItems().filter(i=>i.id!==item.id),item]);
       inform("Zmieniono numer na "+text+".");
       return;
@@ -8250,7 +8273,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("tool-draw-snap",toggleDrawMagnet);
   link("tool-merge",mergePolygons);
   link("tool-split",startSplit);
-  link("tool-winding",repairWinding);
   link("tool-line",()=>setTool("line"));
   link("tool-link",()=>setTool("link"));
   // ── Skupienie i zwijanie paneli ──────────────────────────────────────

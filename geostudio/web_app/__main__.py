@@ -145,6 +145,15 @@ def _selftest(workspace) -> int:
                 (metadata["width"], metadata["height"]) != (100, 100) or
                 (metadata["sourceWidth"], metadata["sourceHeight"]) != (100, 100)):
             return 1
+        # Exercise the new Shapefile writer and bundled PROJ definitions.
+        from zipfile import ZipFile
+        from geostudio.geomap import GeoObject, GeoPoint
+        from .shapefile_export import export_archive
+        point = GeoObject("1246", "0", 0, 0, uid="selftest",
+                          points=[GeoPoint(500000., 600000.)])
+        with ZipFile(BytesIO(export_archive([("f0", point)], epsg=2180))) as archive:
+            if not {"punkty.shp", "punkty.shx", "punkty.dbf", "punkty.prj", "punkty.cpg"} <= set(archive.namelist()):
+                return 1
         # Verify the bundled ONNX DLLs, both local models and real OCR, using
         # a generated number/circle fixture. No user raster or network is used.
         from .raster_a1 import selftest_raster_a1

@@ -168,9 +168,10 @@ def test_ui_stage6_controls_and_magnet():
     root=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
     h=(root/"index.html").read_text(encoding="utf-8")
     j=(root/"map.js").read_text(encoding="utf-8")
-    for item in ("tool-merge","tool-split","tool-winding","tool-line",
+    for item in ("tool-merge","tool-split","tool-line",
                  "split-dialog","line-dialog"):
         assert 'id="'+item+'"' in h
+    assert 'id="tool-winding"' not in h
     assert "function magneticMove(" in j
     assert "function quickDuplicate(" in j
     assert "/api/geometry/preview" in j and "/api/geometry/apply" in j
