@@ -54,8 +54,8 @@ def forestry_letters() -> Iterable[str]:
 
 
 def validated_tolerance(value):
-    if (type(value) not in (int, float) or not isfinite(value)
-            or not 0 <= value <= 1000):
+    if (type(value) not in (int, float) or not 0 <= value <= 1000
+            or not isfinite(value)):
         raise ValueError("Tolerancja łączenia kompleksów musi wynosić 0–1000 m.")
     return float(value)
 

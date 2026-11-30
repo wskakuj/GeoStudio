@@ -831,6 +831,8 @@ class GeoMap:
 
         Our fallback uses the complete observed GEO-MAP v8 L record syntax;
         independent GEO-MAP visual verification is still required.
+        When reparse=False, callers must process objects in descending source
+        order and reparse after the batch before reading shifted spans.
         """
         if uid not in self.by_id:
             raise LookupError(uid)

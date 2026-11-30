@@ -69,8 +69,8 @@ def fixture():
 def test_alphabet_and_reference_suffix_sequence():
     result=list(islice(forestry_letters(),250))
     assert result==list(islice(reference_letters(),250))
-    assert result[:22]==list("abcdfghijklmnoprstwxyz") + ["ax"]
-    assert result[22:25]==["bx","cx","dx"]
+    assert result[:22]==list("abcdfghijklmnoprstwxyz")
+    assert result[22:26]==["ax","bx","cx","dx"]
     assert len(set(result))==len(result)
 
 
@@ -146,13 +146,13 @@ def test_tolerance_is_exact_and_numbering_restarts_per_oddzial():
     b=MapBuilder()
     b.object("5310","A",{"A1":"1"},square(0,0))
     b.object("5310","B",{"A1":"1"},square(11,0))
-    b.object("5310","C",{"A1":"1"},square(22.001,0))
+    b.object("5310","C",{"A1":"1"},square(22.125,0))
     b.object("5310","D",{"A1":"2"},square(11,0))
     doc=GeoMap(b.build())
     one=plan_literation(doc,1)
     assert [(g["oddzial"],g["complexes"]) for g in one["groups"]]==[("1",2),("2",1)]
     assert one["rows"][-1]["after"]=="2a"
-    two=plan_literation(doc,1.001)
+    two=plan_literation(doc,1.125)
     assert two["groups"][0]["complexes"]==1
 
 
@@ -201,7 +201,7 @@ def test_invalid_map_is_not_partially_literated(fields,points,closed,duplicate,e
     assert not ws.editing_status()["canUndo"]
 
 
-@pytest.mark.parametrize("tol",[-1,1001,"1",float("nan"),float("inf"),True,None])
+@pytest.mark.parametrize("tol",[-1,1001,"1",float("nan"),float("inf"),True,None,10**500])
 def test_invalid_tolerance_rejected(tol):
     ws=workspace(fixture())
     with pytest.raises(ValueError,match="Tolerancja"):
