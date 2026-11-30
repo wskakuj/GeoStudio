@@ -470,7 +470,13 @@
       });
       updateEditState(response);
       if(response.changed) {
-        await refreshEditedDocument(state.active);
+        if(Object.prototype.hasOwnProperty.call(response,"selectedId")){
+          state.active=null;state.detail=null;state.pinned.clear();
+          state.selectedVertex=null;state.lastPick=null;state.hoverInsert=null;
+          state.selectionRequest++;
+          await refreshEditedDocument(response.selectedId);
+          updateSelectionCount();
+        }else await refreshEditedDocument(state.active);
         notifyHost();
         inform(direction==="undo"?"Cofnięto zmianę w kopii.":"Ponowiono zmianę w kopii.");
       }
@@ -4539,7 +4545,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       :"Wspólne węzły: wyłączone";
     $("geometry-help").textContent="P · Aktywny kod: "+code+
       ". Środkowy przycisk myszy lub Delete usuwa węzeł; przeciągnij, żeby przesunąć; "+
-      "dwuklik na krawędzi dodaje węzeł. Pusty trójkątny otwór zniknie po usunięciu węzła. "+link+". Inne kody bez zmian.";
+      "dwuklik na krawędzi dodaje węzeł. Pusty trójkątny otwór zniknie po usunięciu węzła; gdy zaznaczona enklawa ma trzy węzły, kolejne usunięcie węzła usuwa ją i wypełnia otwór. "+link+". Inne kody bez zmian.";
   }
   function updateDeleteNodeButton() {
     const enabled=state.tool==="nodes"&&state.meta&&state.detail?.closed&&
@@ -5223,8 +5229,17 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         await refreshEditedDocument(fid);return;
       }
       state.selectedVertex=null;
-      await refreshEditedDocument(fid);
-      inform(response.removedHoles?"Usunięto pusty otwór i przywrócono powierzchnię poligonu. Ctrl+Z cofa.":
+      if(response.removedEnclave){
+        // Native object deletion can renumber every following feature ID.
+        // Never keep a deleted/stale selection or a pending node preview.
+        state.pinned.clear();state.active=null;state.detail=null;
+        state.lastPick=null;state.hoverInsert=null;state.vertexDrag=null;
+        state.selectionRequest++;
+        await refreshEditedDocument(response.selectedId);
+        updateSelectionCount();
+      }else await refreshEditedDocument(fid);
+      inform(response.removedEnclave?"Usunięto enklawę i wypełniono otwór w większym poligonie. Ctrl+Z cofa.":
+        response.removedHoles?"Usunięto pusty otwór i przywrócono powierzchnię poligonu. Ctrl+Z cofa.":
         "Usunięto węzeł "+code+
         (response.removedSameCodeVertices
           ?" i "+response.removedSameCodeVertices+" wspólnych węzłów "+code:"")+
