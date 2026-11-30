@@ -32,6 +32,8 @@ from geostudio.web_app.topology_safety import rings_overlap, rings_contact, ring
 from geostudio.web_app.geometry_6a import (polygon_of, geometry_of, visible_difference,
     shape_parts, split_simple, merge_simple, merge_multipart, rings_from_shape,
     creation_overlap)
+from geostudio.web_app.ring_nodes import (enclave_neighbors, edit_multipart,
+    before_shapes, validate_added_area)
 from geostudio.interactions import find_snap, closest_point_on_edge, polygon_is_valid
 from geostudio.library_render import (native_fill_color,parse_cdf,
     cdf_for_object,parse_lay_pen_styles,lay_for_code,parse_sym_primitives,
@@ -2704,11 +2706,16 @@ class PreviewWorkspace:
                     "Edycja węzła została zablokowana, aby nie zmienić innego kodu.")
             if not obj.uid or not obj.is_closed or len(obj.points) < 4:
                 raise ValueError("Można przesuwać tylko węzły zamkniętych poligonów z ID.")
-            if not 0 <= index < len(obj.points) - 1:
-                raise ValueError("Węzeł poza zakresem poligonu.")
+            if index not in obj.vertex_indices:
+                raise ValueError("Węzeł poza zakresem poligonu lub punkt domykający.")
             if (type(snap_radius) not in (int, float) or
                     not isfinite(snap_radius) or not 0 <= snap_radius <= 50):
                 raise ValueError("Nieprawidłowy promień przyciągania.")
+            old=obj.points[index]
+            enclave=enclave_neighbors(self._doc,obj,index,
+                self._index.nearby(old.x,old.y,.002))
+            linked=shared or bool(enclave)
+            only_uids=None if shared else enclave
             bends = []
             if follow is not None:
                 if (not isinstance(follow, dict) or type(follow.get("step")) is not int
@@ -2721,23 +2728,24 @@ class PreviewWorkspace:
                             or any(type(v) not in (int, float) or not isfinite(v) or abs(v)>=1e9 for v in point)):
                         raise ValueError("Nieprawidłowe współrzędne załamania.")
                     bends.append(tuple(round(v, 3) for v in point))
-                other_end = obj.points[(index + follow["step"]) % (len(obj.points)-1)]
+                ring=next(r[:-1] for r in obj.ring_indices if index in r[:-1])
+                other_end=obj.points[ring[(ring.index(index)+follow["step"])%len(ring)]]
                 fixed = (other_end.x, other_end.y)
                 snap_radius = 0
             snapped = None
             if snap_radius > 0:
                 candidates = self._index.nearby(x, y, snap_radius)
-                if shared:
+                if linked:
                     # A linked neighbor must MOVE with this corner, so its
                     # OLD edge must never behave as a snap target. That
                     # otherwise pins a T-junction to the stationary edge.
                     linked_at_start = linked_vertex_plan(
                         self._doc, obj.uid, index,
-                        obj.points[index].x, obj.points[index].y)
+                        obj.points[index].x, obj.points[index].y,only_uids=only_uids)
                     moving_uids = set(linked_at_start.moves)
                     candidates = [
                         item for item in candidates
-                        if item.code == obj.code and item.uid not in moving_uids
+                        if (not shared or item.code == obj.code) and item.uid not in moving_uids
                     ]
                 snapped = find_snap(x, y, candidates, snap_radius,
                                     exclude_uid=obj.uid, hide_connectors=True)
@@ -2750,8 +2758,8 @@ class PreviewWorkspace:
             if not bends and hypot(old.x - x, old.y - y) < 0.0005:
                 return {**self._editing_status(), "changed": False,
                         "affected": [], "object": self.details(fid)}
-            plan = (linked_vertex_plan(self._doc, obj.uid, index, x, y)
-                    if shared else None)
+            plan = (linked_vertex_plan(self._doc, obj.uid, index, x, y,only_uids=only_uids)
+                    if linked else None)
             changes = plan.moves if plan else {obj.uid: {index: (x, y)}}
             insertions = plan.inserts if plan else {}
             # Defense in depth: never trust an input ID or the planner's
@@ -2763,6 +2771,7 @@ class PreviewWorkspace:
                     raise ValueError(
                         "Zablokowano zmianę: wspólne węzły mogą dotyczyć "
                         "wyłącznie jednoznacznych obiektów kodu " + obj.code + ".")
+            before=before_shapes(self._doc,changes)
             foreign_before = self._foreign_code_digest(self._doc, obj.code)
             with self._history.begin(
                 "Przesunięcie węzła " + obj.code,
@@ -2773,9 +2782,19 @@ class PreviewWorkspace:
                 # Insert the missing native P at that old border coordinate,
                 # then move both vertices. Undo reverses insertion + motion.
                 for uid, (segment, corner) in insertions.items():
-                    self._doc.insert_polygon_vertex(uid, segment, *corner)
+                    if len(self._doc.by_id[uid].ring_indices)>1:
+                        edit_multipart(self._doc,uid,insert=(segment,[corner]))
+                    else:
+                        self._doc.insert_polygon_vertex(uid, segment, *corner)
                 if hypot(old.x-x,old.y-y)>=.0005:
-                    self._doc.move_polygon_vertices(changes)
+                    simple={}
+                    for uid,vertices in changes.items():
+                        if len(self._doc.by_id[uid].ring_indices)>1:
+                            edit_multipart(self._doc,uid,moves=vertices)
+                        else:
+                            simple[uid]=vertices
+                    if simple:
+                        self._doc.move_polygon_vertices(simple)
                 if bends:
                     start, end = fixed, (x, y)
                     if follow["step"] == 1:
@@ -2783,12 +2802,13 @@ class PreviewWorkspace:
                         bends.reverse()
                     updates = []
                     for target in self._doc.objects:
-                        if target.uid != obj.uid and not shared:
+                        if target.uid != obj.uid and not shared and target.uid not in enclave:
                             continue
                         if not target.is_closed or target.code != obj.code:
                             continue
                         pts = [(p.x,p.y) for p in target.points]
-                        for seg, pair in enumerate(zip(pts,pts[1:])):
+                        for seg in target.vertex_indices:
+                            pair=(pts[seg],pts[seg+1])
                             if pair == (start,end) or pair == (end,start):
                                 if not target.uid or self._uid_counts.get(target.uid) != 1:
                                     raise ValueError("Niejednoznaczna wspólna granica.")
@@ -2796,8 +2816,12 @@ class PreviewWorkspace:
                     if not any(uid==obj.uid for uid,_,_ in updates):
                         raise ValueError("Nie znaleziono dopasowywanego boku.")
                     for uid,seg,path in reversed(updates):
-                        self._doc.insert_polygon_edge_path(uid,seg,path)
+                        if len(self._doc.by_id[uid].ring_indices)>1:
+                            edit_multipart(self._doc,uid,insert=(seg,path))
+                        else:
+                            self._doc.insert_polygon_edge_path(uid,seg,path)
                         changes.setdefault(uid,{})
+                validate_added_area(self._doc,before,obj.code)
                 if self._foreign_code_digest(self._doc, obj.code) != foreign_before:
                     raise ValueError(
                         "Przerwano edycję: wykryto zmianę rekordu innego kodu. "
@@ -2849,8 +2873,8 @@ class PreviewWorkspace:
                 raise ValueError("Niejednoznaczny lub brakujący :ID poligonu.")
             if not obj.is_closed or len(obj.points) < 4:
                 raise ValueError("Dwuklik działa tylko na zamkniętych poligonach.")
-            if not 0 <= segment_index < len(obj.points) - 1:
-                raise ValueError("Wskazana krawędź nie należy do poligonu.")
+            if segment_index not in obj.vertex_indices:
+                raise ValueError("Wskazana krawędź nie należy do konturu poligonu.")
             a, b = obj.points[segment_index:segment_index + 2]
             if a.point_type == 0:
                 raise ValueError("Nie wolno dodawać punktu na ukrytym łączniku P 0.")
@@ -2864,23 +2888,24 @@ class PreviewWorkspace:
                    hypot(px - b.x, py - b.y)) < 0.006:
                 raise ValueError("Kliknięto zbyt blisko istniejącego węzła.")
             neighbors = []
-            if shared:
+            enclave=enclave_neighbors(self._doc,obj,segment_index,
+                self._index.nearby(px,py,.002))
+            if shared or enclave:
                 # This checks the SOURCE geometry, not potentially altered
                 # indexes. One candidate edge per neighbor or abort.
                 for other in self._doc.objects:
                     if (other is obj or other.code != obj.code or
-                            not other.is_closed or not other.uid):
+                            not other.is_closed or not other.uid or
+                            (not shared and other.uid not in enclave)):
                         continue
                     candidates = []
                     already_present = any(
-                        hypot(p.x - px, p.y - py) <= .0015
-                        for p in other.points[:-1])
+                        hypot(other.points[i].x - px, other.points[i].y - py) <= .0015
+                        for i in other.vertex_indices)
                     if already_present:
                         continue
-                    for i, (oa, ob) in enumerate(zip(
-                            other.points, other.points[1:])):
-                        if oa.point_type == 0:
-                            continue
+                    for i in other.vertex_indices:
+                        oa,ob=other.points[i:i+2]
                         ex, ey = closest_point_on_edge(
                             px, py, oa.x, oa.y, ob.x, ob.y)
                         if (hypot(px - ex, py - ey) <= .0015 and
@@ -2896,15 +2921,18 @@ class PreviewWorkspace:
                             raise ValueError(
                                 "Niejednoznaczny identyfikator sąsiedniego poligonu.")
                         neighbors.append((other.uid, candidates[0]))
+            before=before_shapes(self._doc,[obj.uid,*[uid for uid,_ in neighbors]])
             foreign_before = self._foreign_code_digest(self._doc, obj.code)
             with self._history.begin(
                 "Dodanie węzła " + obj.code,
                 selection_before=(obj.uid,),
             ):
-                self._doc.insert_polygon_vertex(
-                    obj.uid, segment_index, px, py)
-                for uid, edge_index in neighbors:
-                    self._doc.insert_polygon_vertex(uid, edge_index, px, py)
+                for uid,edge_index in [(obj.uid,segment_index),*neighbors]:
+                    if len(self._doc.by_id[uid].ring_indices)>1:
+                        edit_multipart(self._doc,uid,insert=(edge_index,[(px,py)]))
+                    else:
+                        self._doc.insert_polygon_vertex(uid, edge_index, px, py)
+                validate_added_area(self._doc,before,obj.code)
                 if self._foreign_code_digest(self._doc, obj.code) != foreign_before:
                     raise ValueError(
                         "Wykryto zmianę innego kodu. Operację w całości cofnięto.")
@@ -2946,21 +2974,23 @@ class PreviewWorkspace:
             if (not obj.uid or self._uid_counts.get(obj.uid) != 1 or
                     self._doc.by_id.get(obj.uid) is not obj):
                 raise ValueError("Niejednoznaczny identyfikator :ID obiektu.")
-            if not obj.is_closed or not 0 <= index < len(obj.points) - 1:
+            if not obj.is_closed or index not in obj.vertex_indices:
                 raise ValueError("Wskaż istniejący węzeł zamkniętego poligonu.")
             if len(obj.points) <= 4:
                 raise ValueError("Nie można usunąć węzła z poligonu trójkątnego.")
             selected = obj.points[index]
             removals: dict[str, set[int]] = {obj.uid: {index}}
-            if shared:
+            enclave=enclave_neighbors(self._doc,obj,index,
+                self._index.nearby(selected.x,selected.y,.002))
+            if shared or enclave:
                 for other in self._doc.objects:
                     if (other is obj or other.code != obj.code or
-                            not other.is_closed):
+                            not other.is_closed or (not shared and other.uid not in enclave)):
                         continue
                     matching = [
-                        i for i, point in enumerate(other.points[:-1])
-                        if hypot(point.x - selected.x,
-                                 point.y - selected.y) <= .0015]
+                        i for i in other.vertex_indices
+                        if hypot(other.points[i].x - selected.x,
+                                 other.points[i].y - selected.y) <= .0015]
                     if len(matching) > 1:
                         raise ValueError("Wspólny węzeł występuje wielokrotnie.")
                     if matching:
@@ -2971,9 +3001,8 @@ class PreviewWorkspace:
                         continue
                     # A junction to an edge without its own P must not be
                     # silently altered by shortening the source contour.
-                    for oa, ob in zip(other.points, other.points[1:]):
-                        if oa.point_type == 0:
-                            continue
+                    for i in other.vertex_indices:
+                        oa,ob=other.points[i:i+2]
                         cx, cy = closest_point_on_edge(
                             selected.x, selected.y, oa.x, oa.y, ob.x, ob.y)
                         if (hypot(cx - selected.x, cy - selected.y) <= .0015 and
@@ -2988,11 +3017,21 @@ class PreviewWorkspace:
                 if (candidate is None or candidate.code != obj.code or
                         self._uid_counts.get(uid) != 1):
                     raise ValueError("Próba zmiany obiektu o innym kodzie została zablokowana.")
+            before=before_shapes(self._doc,removals)
+            removed_holes=0
             foreign_before = self._foreign_code_digest(self._doc, obj.code)
             with self._history.begin(
                 "Usunięcie węzła " + obj.code, selection_before=(obj.uid,)
             ):
-                self._doc.delete_polygon_vertices(removals)
+                simple={}
+                for uid,indices in removals.items():
+                    if len(self._doc.by_id[uid].ring_indices)>1:
+                        removed_holes+=edit_multipart(self._doc,uid,delete=next(iter(indices)))
+                    else:
+                        simple[uid]=indices
+                if simple:
+                    self._doc.delete_polygon_vertices(simple)
+                validate_added_area(self._doc,before,obj.code)
                 if self._foreign_code_digest(self._doc, obj.code) != foreign_before:
                     raise ValueError("Wykryto zmianę obiektu innego kodu. Cofnięto operację.")
             self._reindex(self._doc, self._doc.filename)
@@ -3001,6 +3040,7 @@ class PreviewWorkspace:
                 **self._editing_status(), "changed": True,
                 "sourceCode": obj.code, "foreignCodesProtected": True,
                 "removedSameCodeVertices": len(removals) - 1,
+                "removedHoles":removed_holes,
                 "affected": list(removals),
                 "affectedObjects": [
                     {"uid": uid, "code": obj.code} for uid in removals
@@ -3970,6 +4010,7 @@ class PreviewWorkspace:
                 "style": {"dash": self._style(entry).get("dash") or [],
                           "stroke": self._style(entry).get("stroke")},
                 "geometryTruncated": len(obj.points) > 500,
+                "vertexParts":[ring[:-1] for ring in obj.ring_indices] if len(obj.points)<=500 else [],
                 "editableFields": [key for key in LABEL_FIELDS if key in fields]
                                   if obj.uid else [],
                 "revision": self._revision,
