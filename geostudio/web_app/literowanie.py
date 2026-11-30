@@ -142,8 +142,21 @@ def _attr_indices(doc,obj,key):
             and m.group(1).upper()==key]
 
 
-def plan_literation(doc, tolerance=DEFAULT_TOLERANCE):
+def validated_fallback_oddzial(value):
+    """An explicit number for otherwise unnumbered 5310 objects only."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Numer oddziału dla brakujących wydzieleń musi być tekstem z cyframi.")
+    value=value.strip()
+    if value and not re.fullmatch(r"[0-9]{1,128}",value):
+        raise ValueError("Numer oddziału dla brakujących wydzieleń musi zawierać od 1 do 128 cyfr.")
+    return value
+
+
+def plan_literation(doc, tolerance=DEFAULT_TOLERANCE, *, fallback_oddzial=None):
     tolerance=validated_tolerance(tolerance)
+    fallback=validated_fallback_oddzial(fallback_oddzial)
     selected=[(f"f{i}",o) for i,o in enumerate(doc.objects) if o.code=="5310"]
     if not selected:
         raise ValueError("Na mapie nie znaleziono wydzieleń kodu 5310.")
@@ -153,15 +166,27 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE):
     groups=defaultdict(list)
     missing=[]
     invalid=[]
+    fallback_count=0
     for fid,obj in selected:
-        # A1 first, then A6, exactly as FORESTLY. Existing letters are
-        # deliberately replaced, including already lettered objects.
-        match=ODDZIAL_RE.match(obj.fields.get("A1","")) or ODDZIAL_RE.match(obj.fields.get("A6",""))
+        # A1 first, then A6, exactly as FORESTLY. Use an explicit user
+        # supplied number only if neither source starts with a number.
+        a1=obj.fields.get("A1","")
+        a6=obj.fields.get("A6","")
+        match=ODDZIAL_RE.match(a1)
+        source="A1"
         if match is None:
-            missing.append(obj.uid or fid)
-            continue
+            match=ODDZIAL_RE.match(a6)
+            source="A6"
+        if match is None:
+            if not fallback:
+                missing.append(f"{obj.uid or fid} (wiersz {obj.start+1}, A1={a1[:60]!r}, A6={a6[:60]!r})")
+                continue
+            oddzial=fallback
+            source="manual"
+        else:
+            oddzial=match.group(1)
         if (not obj.uid or counts[obj.uid]!=1 or doc.by_id.get(obj.uid) is not obj or
-                len(match.group(1))>128 or
+                len(oddzial)>128 or
                 any(len(_attr_indices(doc,obj,key))>1 for key in (b"ID",b"A1",b"A6")) or
                 any(len(_attr_indices(doc,obj,key))!=int(key.decode() in obj.fields)
                     for key in (b"A1",b"A6"))):
@@ -175,11 +200,12 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE):
         except (ValueError,GEOSException):
             invalid.append(obj.uid)
             continue
-        groups[match.group(1)].append((fid,obj,shape,(center.x,center.y)))
+        fallback_count+=source=="manual"
+        groups[oddzial].append((fid,obj,shape,(center.x,center.y),source))
     if missing or invalid:
         messages=[]
         if missing:
-            messages.append(f"Brak numeru oddziału w A1/A6: {len(missing)} wydzieleń (np. {', '.join(missing[:5])}).")
+            messages.append(f"Brak numeru oddziału w A1/A6: {len(missing)} wydzieleń (np. {', '.join(missing[:5])}). Możesz podać numer oddziału dla brakujących wydzieleń w oknie literowania.")
         if invalid:
             messages.append(f"Nieprawidłowa geometria lub niejednoznaczne atrybuty/ID: {len(invalid)} wydzieleń (np. {', '.join(invalid[:5])}).")
         raise ValueError(" ".join(messages)+" Popraw mapę i ponów literowanie; niczego nie zmieniono.")
@@ -195,7 +221,7 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE):
             for complex_no,ordered in enumerate(_ordered_complexes(shapes,positions,tolerance),1):
                 complex_count=complex_no
                 for i in ordered:
-                    fid,obj,shape,(x,y)=group[i]
+                    fid,obj,shape,(x,y),source=group[i]
                     sequence+=1
                     after=oddzial+next(letters)
                     before=obj.fields.get("A1","")
@@ -204,6 +230,7 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE):
                     last=after
                     changed+=before!=after
                     rows.append({"id":fid,"uid":obj.uid,"oddzial":oddzial,
+                                 "oddzialSource":source,
                                  "complex":complex_no,"sequence":sequence,
                                  "before":before,"after":after,
                                  "tx":obj.fields.get("TX","").strip(),
@@ -218,7 +245,8 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE):
     return {"selected":len(selected),"changedObjects":changed,
             "unchanged":len(selected)-changed,"groups":summary,
             "complexes":sum(item["complexes"] for item in summary),
-            "tolerance":tolerance,"rows":rows,"canApply":bool(changed)}
+            "tolerance":tolerance,"fallbackOddzial":fallback,
+            "fallbackCount":fallback_count,"rows":rows,"canApply":bool(changed)}
 
 
 def apply_literation(doc,report):

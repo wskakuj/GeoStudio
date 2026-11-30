@@ -839,7 +839,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         payload=await edit_payload(request)
         try:
             return await run_in_threadpool(state.preview_literation,payload.get("tolerance"),
-                document_token=payload.get("documentToken"),revision=payload.get("revision"))
+                document_token=payload.get("documentToken"),revision=payload.get("revision"),
+                fallback_oddzial=payload.get("fallbackOddzial"))
         except RuntimeError as exc:
             raise HTTPException(409,str(exc)) from exc
         except ValueError as exc:
@@ -851,7 +852,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         try:
             return await run_in_threadpool(state.apply_literation,payload.get("tolerance"),
                 document_token=payload.get("documentToken"),revision=payload.get("revision"),
-                preview_key=payload.get("previewKey"))
+                preview_key=payload.get("previewKey"),fallback_oddzial=payload.get("fallbackOddzial"))
         except RuntimeError as exc:
             raise HTTPException(409,str(exc)) from exc
         except ValueError as exc:

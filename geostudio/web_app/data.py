@@ -1592,25 +1592,26 @@ class PreviewWorkspace:
             },
         }
 
-    def preview_literation(self,tolerance,*,document_token,revision):
+    def preview_literation(self,tolerance,*,document_token,revision,fallback_oddzial=None):
         from .literowanie import plan_literation
         with self._lock:
             self._require_edit(document_token,revision)
             self._literation_preview=None
-            report=plan_literation(self._doc,tolerance)
+            report=plan_literation(self._doc,tolerance,fallback_oddzial=fallback_oddzial)
             key=token_hex(24)
             self._literation_preview=(document_token,revision,key,report)
             return {**self._editing_status(),**report,"previewKey":key}
 
-    def apply_literation(self,tolerance,*,document_token,revision,preview_key):
-        from .literowanie import apply_literation,validated_tolerance
+    def apply_literation(self,tolerance,*,document_token,revision,preview_key,fallback_oddzial=None):
+        from .literowanie import apply_literation,validated_tolerance,validated_fallback_oddzial
         with self._lock:
             self._require_edit(document_token,revision)
             tol=validated_tolerance(tolerance)
+            fallback=validated_fallback_oddzial(fallback_oddzial)
             plan=self._literation_preview
             if (not plan or not isinstance(preview_key,str) or
                     plan[:3]!=(document_token,revision,preview_key) or
-                    plan[3]["tolerance"]!=tol):
+                    plan[3]["tolerance"]!=tol or plan[3]["fallbackOddzial"]!=fallback):
                 raise RuntimeError("Podgląd literowania wygasł. Oblicz go ponownie.")
             self._literation_preview=None
             report=plan[3]

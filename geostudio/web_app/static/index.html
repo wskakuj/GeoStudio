@@ -573,6 +573,9 @@
         <label for="literowanie-tolerance">Tolerancja łączenia kompleksów [m]</label>
         <input id="literowanie-tolerance" type="text" inputmode="decimal" maxlength="12" value="1.0" aria-describedby="literowanie-help">
         <p class="select-explain" id="literowanie-help">Jak w FORESTLY: numer oddziału z A1, a gdy go tam nie ma — z A6. Kompleksy od północnego wschodu do południowego zachodu, ciąg liter a, b, c, d, f, …, z, ax, bx, … . Istniejące litery A1 zostaną zastąpione. Inne atrybuty i geometria pozostaną bez zmian.</p>
+        <label for="literowanie-fallback-oddzial">Numer oddziału dla wydzieleń bez numeru (opcjonalnie)</label>
+        <input id="literowanie-fallback-oddzial" type="text" inputmode="numeric" maxlength="128" placeholder="np. 1" aria-describedby="literowanie-fallback-help">
+        <p class="select-explain" id="literowanie-fallback-help">Uzupełnia tylko wydzielenia, w których ani A1, ani A6 nie zaczyna się od numeru oddziału. Nie zmienia istniejących numerów. Pozostaw puste, aby wymagać numeru w każdym wydzieleniu.</p>
         <p id="literowanie-summary" class="select-preview" role="status" aria-live="polite">Oblicz podgląd, aby sprawdzić nowe oznaczenia.</p>
         <div id="literowanie-groups" class="bulk-samples" hidden></div>
         <div id="literowanie-rows" class="bulk-samples" hidden></div>
