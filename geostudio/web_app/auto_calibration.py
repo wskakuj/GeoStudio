@@ -193,7 +193,8 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         points=[dict(u=float(u),v=float(v),x=float(-n),y=float(e))
                 for (u,v),(e,n) in zip(corners,world)]
         return {"points":points,"overlay":overlay,"agreement":agreement,
-                "outlineAgreement":outline,"parcels":len(rings),"repaired":repaired}
+                "outlineAgreement":outline,"parcels":len(rings),"repaired":repaired,
+                "rotationDegrees":float(np.rad2deg(np.arctan2(M[1,0],M[0,0])))}
 
     def detail_result():
         # Keep the existing shared deadline and geometry validation. This

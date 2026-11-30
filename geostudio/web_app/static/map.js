@@ -3741,11 +3741,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
          result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
          !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay)||
          !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
+         (result.rotationDegrees!==undefined&&(!Number.isFinite(result.rotationDegrees)||Math.abs(result.rotationDegrees)>180))||
          (result.approximateProposal!==undefined&&typeof result.approximateProposal!=="boolean")||
          (result.darkOutline!==undefined&&typeof result.darkOutline!=="boolean")||
          ((result.darkOutline||result.fineOutlineAgreement!==undefined||result.approximateProposal!==undefined)&&
            (result.detailMatch||result.clippedSide||result.paperEdge||
-           ![result.fineAgreement,result.fineOutlineAgreement].every(v=>Number.isFinite(v)&&v>=(result.approximateProposal?.75:.9)&&v<=1)))||
+           ![result.fineAgreement,result.fineOutlineAgreement].every(v=>Number.isFinite(v)&&v>=(result.approximateProposal ? .75 : .9)&&v<=1)))||
          (result.detailMatch!==undefined&&typeof result.detailMatch!=="boolean")||
          (result.detailMatch&&(result.clippedSide||result.paperEdge||
            typeof result.approximate!=="boolean"||
@@ -3767,7 +3768,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     preview.result=preview.proposals[index];
     const result=preview.result;
     updateGcpUi("Propozycja "+(index+1)+" z "+preview.proposals.length+". "+autoCalibrationSummary(result)+
-      " Niebieskie granice to działki 5216. Sprawdź kilka odległych miejsc; to nie jest geodezyjny błąd RMS."+
+      (Number.isFinite(result.rotationDegrees)?" Obrót: "+Math.round(result.rotationDegrees*10)/10+"°.":"")+
+      " Niebieskie granice to działki 5216. Sprawdź kilka odległych miejsc i orientację mapy; to nie jest geodezyjny błąd RMS."+
       (result.repaired?" Obrysy z drobnymi błędami użyte pomocniczo: "+result.repaired+".":""));
   }
   async function startAutoCalibration(){
@@ -3986,7 +3988,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         option.value=String(i);
         const agreement=Math.round((result.fineAgreement??result.agreement)*1000)/10;
         const mode=result.darkOutline?"kontrast":result.detailMatch?"fragment":result.clippedSide?"ucięta mapa":"cały obrys";
-        option.textContent=(i+1)+". "+mode+" · "+agreement+"%"+(result.approximateProposal||result.approximate?" · wstępna":"");
+        option.textContent=(i+1)+". "+mode+" · "+agreement+"%"+(Number.isFinite(result.rotationDegrees)?" · "+Math.round(result.rotationDegrees)+"°":"")+(result.approximateProposal||result.approximate?" · wstępna":"");
         select.append(option);
       }
       select.value=String(preview.index);

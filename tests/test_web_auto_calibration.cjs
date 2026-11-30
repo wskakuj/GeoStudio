@@ -18,12 +18,12 @@ function setup(){
   const api=(url,options)=>{if(url.endsWith("/progress")){assert.equal(options.headers["X-Calibration-Run"],request.options.headers["X-Calibration-Run"]);return Promise.resolve({stage:"contrast"});}request={url,options};return new Promise((ok,bad)=>{resolve=ok;reject=bad;});};
   const controls=new Function("raster","gcpView","state","api","updateGcpUi","rememberCalibration",
     "rasterInfo","closeVisualCalibration","requestDraw","AbortController","Blob","setInterval","clearInterval",
-    source.slice(begin,end)+";return {startAutoCalibration,discardAutoCalibration,acceptAutoCalibration,clearAutoCalibration};")
+    source.slice(begin,end)+";return {startAutoCalibration,discardAutoCalibration,acceptAutoCalibration,clearAutoCalibration,showAutoCalibrationProposal};")
     (raster,gcpView,state,api,message=>{status=message;},()=>{saves++;},()=>{},()=>{gcpView.open=false;},
     ()=>{},class{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}},class{},
     callback=>{interval=callback;return 7;},id=>{assert.equal(id,7);interval=null;});
   return {raster,state,gcpView,oldAffine,oldPoints,result,controls,
-    resolve:()=>resolve(result),reject:()=>reject(Error("brak pewnego dopasowania")),
+    resolve:(response=result)=>resolve(response),reject:()=>reject(Error("brak pewnego dopasowania")),
     request:()=>request,saves:()=>saves,status:()=>status,tick:()=>interval?.(),polling:()=>!!interval};
 }
 async function run(){
@@ -31,6 +31,7 @@ async function run(){
     const f=setup(),pending=f.controls.startAutoCalibration();
     assert.equal(f.request().url,"/api/underlay/raster/auto-calibrate");
     assert.equal(f.request().options.headers["X-Map-Revision"],"4");
+    assert.equal(f.request().options.headers["X-Calibration-Proposals"],"1");
     assert.equal(f.polling(),true);await f.tick();
     assert.equal(f.gcpView.autoRun.stage,"contrast");
     assert.equal(f.raster.affine,f.oldAffine);
@@ -114,6 +115,43 @@ async function run(){
     assert.equal(!!f.gcpView.autoPreview,good);
     assert.equal(f.saves(),0);
     if(good)assert.match(f.status(),/odfiltrowaniu jasnych linii/);
+  }
+  for(const accept of [true,false]){
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    const first={...f.result,rotationDegrees:0,fineAgreement:.96,fineOutlineAgreement:.95,approximateProposal:false};
+    const second={...f.result,rotationDegrees:180,coefficients:[0,1,-499,-1,0,602],
+      points:f.result.points.map(p=>({...p,x:1-p.x,y:602-p.y})),
+      fineAgreement:.82,fineOutlineAgreement:.79,approximateProposal:true};
+    f.resolve({...f.result,proposals:[first,second]});await pending;
+    assert.equal(f.gcpView.autoPreview.index,0);
+    assert.match(f.status(),/Propozycja 1 z 2/);
+    f.controls.showAutoCalibrationProposal(1);
+    assert.equal(f.gcpView.autoPreview.result,second);
+    assert.match(f.status(),/Propozycja 2 z 2/);
+    assert.match(f.status(),/Wynik wstępny/);
+    assert.equal(f.raster.affine,f.oldAffine);
+    assert.equal(f.raster.gcps,f.oldPoints);
+    assert.equal(f.saves(),0);
+    f.controls.showAutoCalibrationProposal(20);
+    assert.equal(f.gcpView.autoPreview.result,second);
+    if(accept){
+      f.controls.acceptAutoCalibration();
+      assert.deepEqual(f.raster.affine,second.coefficients);
+      assert.deepEqual(f.raster.gcps,second.points);
+      assert.equal(f.saves(),1);
+    }else{
+      f.controls.discardAutoCalibration();
+      assert.equal(f.gcpView.autoPreview,null);
+      assert.equal(f.raster.affine,f.oldAffine);
+      assert.equal(f.raster.gcps,f.oldPoints);
+      assert.equal(f.saves(),0);
+      assert.match(f.status(),/kalibrować ręcznie/);
+    }
+  }
+  for(const invalid of [[],[null],Array(5).fill({}),[{agreement:.95}]]){
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    f.resolve({...f.result,proposals:invalid});await pending;
+    assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
   }
   for(const stale of ["revision","raster","close","cancel"]){
     const f=setup(),pending=f.controls.startAutoCalibration();
