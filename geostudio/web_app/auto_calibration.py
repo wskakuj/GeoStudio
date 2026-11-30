@@ -220,6 +220,8 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         if loss>.28:
             return None
         if any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,_,_ in scored[1:]):
+            if dark:
+                return None  # Do not let a new heuristic suppress the established partial-sheet checks.
             raise ValueError("Dopasowanie rastra jest niepewne lub niejednoznaczne. Użyj kalibracji ręcznej.")
         report("contrast_fine" if dark else "fine")
         M=best[:4].reshape(2,2);t=best[4:]
@@ -237,6 +239,8 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         M=M/s[:,None];t=t/s
         singular=np.linalg.svd(M,compute_uv=False)
         if singular[0]/singular[-1]>1.35 or np.linalg.det(M)<=0:
+            if dark:
+                return None
             raise ValueError(fail)
         xy=((allp-origin)/extent)@M.T+t
         h,w=image.shape

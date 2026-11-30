@@ -66,3 +66,61 @@ run().then(()=>{
     js = Path(__file__).resolve().parents[1] / "geostudio/web_app/static/map.js"
     result = subprocess.run([node, "-e", script, str(js)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+
+def test_resize_existing_connector_preserves_native_id_and_history():
+    ws = PreviewWorkspace()
+    original = [(100,200),(100,205),(110,200),(110,205)]
+    changed = [(95,197.5),(95,207.5),(115,197.5),(115,207.5)]
+    ws.load_map(MapBuilder().object("4100","link",{},original,closed=False).build(),"test.MAP")
+    detail = ws.details("f0")
+    assert detail["sourceUid"] == "link"
+    def context():
+        st = ws.editing_status()
+        return dict(document_token=st["documentToken"],revision=st["revision"])
+    def coords():
+        return [(p["x"],p["y"]) for p in ws.details("f0")["points"]]
+    op = {"action":"edit_line","ids":["f0"],"points":[list(p) for p in changed]}
+    plan = ws.preview_geometry_operation(op,**context())
+    ws.apply_geometry_operation(op,preview_key=plan["previewKey"],**context())
+    assert coords() == changed
+    assert ws.details("f0")["sourceUid"] == "link"
+    assert ws.step_history("undo",**context())["changed"]
+    assert coords() == original
+    assert ws.step_history("redo",**context())["changed"]
+    assert coords() == changed
+    _, raw = ws.export_copy(context()["document_token"])
+    reopened = PreviewWorkspace()
+    reopened.load_map(raw,"reopened.MAP")
+    assert reopened.details("f0")["sourceUid"] == "link"
+    assert [(p["x"],p["y"]) for p in reopened.details("f0")["points"]] == changed
+
+
+def test_connector_resize_math_preserves_rotated_center():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node required for JS regression")
+    script = r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const source=fs.readFileSync(process.argv[1],"utf8");
+const start=source.indexOf("  function connectorDimensions(");
+const end=source.indexOf("  async function resizeSelectedConnector(",start);
+assert.ok(start>=0&&end>start);
+const {connectorDimensions,resizedConnector}=new Function(source.slice(start,end)+";return {connectorDimensions,resizedConnector};")();
+const center=[5840000,7523000],angle=.43,u=[Math.cos(angle),Math.sin(angle)];
+const points=[[-5,-2.5],[-5,2.5],[5,-2.5],[5,2.5]].map(([a,b])=>({x:center[0]+a*u[0]-b*u[1],y:center[1]+a*u[1]+b*u[0],type:1}));
+const detail={code:"4100",pointCount:4,points,closed:false};
+const dim=connectorDimensions(detail);
+assert.ok(Math.abs(dim.length-10)<.00001);
+assert.ok(Math.abs(dim.width-5)<.00001);
+const after=resizedConnector(dim,32,12).map(([x,y])=>({x,y,type:1}));
+const next=connectorDimensions({...detail,points:after});
+assert.ok(Math.abs(next.length-32)<.002);
+assert.ok(Math.abs(next.width-12)<.002);
+assert.ok(Math.hypot(next.centre[0]-center[0],next.centre[1]-center[1])<.001);
+assert.ok(Math.hypot(next.ux-u[0],next.uy-u[1])<.001);
+assert.equal(connectorDimensions({...detail,code:"5216"}),null);
+assert.equal(connectorDimensions({...detail,closed:true}),null);
+"""
+    js = Path(__file__).resolve().parents[1] / "geostudio/web_app/static/map.js"
+    result = subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
+    assert result.returncode == 0,result.stdout+result.stderr

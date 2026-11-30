@@ -11,27 +11,31 @@ function setup(){
   const state={edit:{documentToken:"map",revision:4},mapEPSG:2178,editBusy:false};
   const gcpView={open:true,fitSerial:0,autoRun:null,autoPreview:null};
   const oldAffine=raster.affine,oldPoints=raster.gcps;
-  let resolve,reject,request,saves=0,status="";
+  let resolve,reject,request,saves=0,status="",interval=null;
   const result={digest:raster.digest,documentToken:"map",revision:4,sourceWidth:600,sourceHeight:500,
     points:[{u:0,v:0,x:1,y:2},{u:600,v:0,x:1,y:602},{u:600,v:500,x:-499,y:602},{u:0,v:500,x:-499,y:2}],
     coefficients:[0,-1,1,1,0,2],overlay:[],agreement:.95};
-  const api=(url,options)=>{request={url,options};return new Promise((ok,bad)=>{resolve=ok;reject=bad;});};
+  const api=(url,options)=>{if(url.endsWith("/progress")){assert.equal(options.headers["X-Calibration-Run"],request.options.headers["X-Calibration-Run"]);return Promise.resolve({stage:"contrast"});}request={url,options};return new Promise((ok,bad)=>{resolve=ok;reject=bad;});};
   const controls=new Function("raster","gcpView","state","api","updateGcpUi","rememberCalibration",
-    "rasterInfo","closeVisualCalibration","requestDraw","AbortController","Blob",
+    "rasterInfo","closeVisualCalibration","requestDraw","AbortController","Blob","setInterval","clearInterval",
     source.slice(begin,end)+";return {startAutoCalibration,discardAutoCalibration,acceptAutoCalibration,clearAutoCalibration};")
     (raster,gcpView,state,api,message=>{status=message;},()=>{saves++;},()=>{},()=>{gcpView.open=false;},
-    ()=>{},class{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}},class{});
+    ()=>{},class{constructor(){this.signal={aborted:false};}abort(){this.signal.aborted=true;}},class{},
+    callback=>{interval=callback;return 7;},id=>{assert.equal(id,7);interval=null;});
   return {raster,state,gcpView,oldAffine,oldPoints,result,controls,
     resolve:()=>resolve(result),reject:()=>reject(Error("brak pewnego dopasowania")),
-    request:()=>request,saves:()=>saves,status:()=>status};
+    request:()=>request,saves:()=>saves,status:()=>status,tick:()=>interval?.(),polling:()=>!!interval};
 }
 async function run(){
   {
     const f=setup(),pending=f.controls.startAutoCalibration();
     assert.equal(f.request().url,"/api/underlay/raster/auto-calibrate");
     assert.equal(f.request().options.headers["X-Map-Revision"],"4");
+    assert.equal(f.polling(),true);await f.tick();
+    assert.equal(f.gcpView.autoRun.stage,"contrast");
     assert.equal(f.raster.affine,f.oldAffine);
     f.resolve();await pending;
+    assert.equal(f.polling(),false);
     assert.ok(f.gcpView.autoPreview);
     assert.equal(f.raster.affine,f.oldAffine);assert.equal(f.raster.gcps,f.oldPoints);
     assert.equal(f.saves(),0);
@@ -102,6 +106,14 @@ async function run(){
     f.resolve();await pending;
     assert.equal(f.gcpView.autoPreview,null);assert.equal(f.saves(),0);
     assert.equal(f.raster.affine,f.oldAffine);
+  }
+  for(const good of [true,false]){
+    const f=setup(),pending=f.controls.startAutoCalibration();
+    Object.assign(f.result,{darkOutline:true,fineAgreement:.969,fineOutlineAgreement:good?1:.4});
+    f.resolve();await pending;
+    assert.equal(!!f.gcpView.autoPreview,good);
+    assert.equal(f.saves(),0);
+    if(good)assert.match(f.status(),/odfiltrowaniu jasnych linii/);
   }
   for(const stale of ["revision","raster","close","cancel"]){
     const f=setup(),pending=f.controls.startAutoCalibration();

@@ -125,7 +125,7 @@ def save_last_raster_directory(settings: Path, directory: Path) -> None:
 def _valid_number_size(size):
     # The upper geometry bound already applies to sheet objects. Keep the
     # same finite range for preferences, not the old 72-point GUI limit.
-    return type(size) in (int,float) and isfinite(size) and 0 < size < 1e9
+    return type(size) in (int,float) and 0 < size < 1e9 and isfinite(size)
 
 
 def read_number_size(settings: Path) -> float:
