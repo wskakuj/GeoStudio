@@ -32,7 +32,7 @@ from .raster_a1_cache import (RasterA1Cache, RasterOCRBusy, RasterPreviewMissing
 from .tile_exports import MAX_TILE_BYTES
 from .documents import DocumentRegistry, ScopedAttribute, make_session, MAX_DOCUMENTS
 from .native_picker import (preference_file, read_appearance_preference,
-                            save_appearance_preference)
+                            save_appearance_preference, read_number_size, save_number_size)
 from starlette.concurrency import run_in_threadpool
 import json
 
@@ -47,6 +47,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     raster_a1_cache = RasterA1Cache()
     comparison_lock = Lock()
     auto_calibration_lock = Lock()
+    auto_progress_lock = Lock()
+    auto_progress = {}
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -409,6 +411,21 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError,TypeError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.get("/api/preferences/number-size")
+    async def get_number_size():
+        return {"size": await run_in_threadpool(read_number_size, preference_file())}
+
+    @app.post("/api/preferences/number-size")
+    async def set_number_size(request: Request):
+        try:
+            payload = json.loads(await receive(request, 1024))
+            if not isinstance(payload, dict) or set(payload) != {"size"}:
+                raise ValueError("Nieprawidłowy rozmiar numeru.")
+            return {"size": await run_in_threadpool(
+                save_number_size, preference_file(), payload["size"])}
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.get("/api/underlay/wms/layers")
     def underlay_wms_layers(preset: str = "standard", url: str | None = None):
         """Capabilities z Geoportalu albo z własnego serwera WMS (https)."""
@@ -629,6 +646,17 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             raise HTTPException(409, "Aktywna mapa uległa zmianie.")
         return meta["rasterMapKey"]
 
+    @app.get("/api/underlay/raster/auto-calibrate/progress")
+    async def auto_calibration_status(request: Request):
+        raster_key(request)
+        identity = state.comparison_identity()
+        run = request.headers.get("x-calibration-run", "")
+        digest = request.headers.get("x-raster-digest", "")
+        with auto_progress_lock:
+            if (not run or auto_progress.get("key") != (identity, digest, run)):
+                return {"stage": "waiting"}
+            return {"stage": auto_progress["stage"]}
+
     @app.post("/api/underlay/raster/auto-calibrate")
     async def auto_calibrate_raster(request: Request):
         """Read-only proposal, bound to the exact raster and working-map revision."""
@@ -642,9 +670,16 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         identity = state.comparison_identity()
         if revision != str(identity[1]):
             raise HTTPException(409, "Mapa zmieniła się. Ponów kalibrację.")
+        run = request.headers.get("x-calibration-run", "")
+        if len(run) > 80:
+            raise HTTPException(400, "Niepoprawny identyfikator kalibracji.")
         if not auto_calibration_lock.acquire(blocking=False):
             raise HTTPException(409, "Trwa automatyczna kalibracja innego rastra.")
+        def progress(stage):
+            with auto_progress_lock:
+                auto_progress.update(key=(identity,digest,run),stage=stage)
         try:
+            progress("upload")
             raw = await receive(request, MAX_RASTER_BYTES)
             if not raw:
                 raw = await run_in_threadpool(raster_memory.raster_bytes, map_key, digest)
@@ -655,7 +690,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             snapshot = state.comparison_snapshot("5216")
             if snapshot.identity != identity:
                 raise HTTPException(409, "Mapa zmieniła się. Ponów kalibrację.")
-            result = await run_in_threadpool(auto_gcp_payload, raw, snapshot.objects)
+            result = await run_in_threadpool(auto_gcp_payload, raw, snapshot.objects, progress=progress)
             if state.comparison_identity() != identity:
                 raise HTTPException(409, "Mapa zmieniła się podczas kalibracji.")
             raster_key(request)
@@ -666,6 +701,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except ImportError as exc:
             raise HTTPException(503, "Automatyczna kalibracja jest niedostępna. Użyj GCP ręcznie.") from exc
         finally:
+            with auto_progress_lock:
+                auto_progress.clear()
             auto_calibration_lock.release()
 
     @app.get("/api/underlay/calibrations")

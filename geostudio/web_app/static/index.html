@@ -446,6 +446,12 @@
               </select>
             </label>
           </div>
+          <div class="inspector-section" id="inspector-link-size-section" hidden>
+            <div class="inspector-section-heading"><h3>Rozmiar łącznika · 4100</h3></div>
+            <label class="inspector-select-row">Długość (m)<input id="inspector-link-length" type="number" min="0.001" step="any"></label>
+            <label class="inspector-select-row">Szerokość (m)<input id="inspector-link-width" type="number" min="0.001" step="any"></label>
+            <button type="button" class="button primary" id="inspector-link-resize">Zmień rozmiar</button>
+          </div>
           <div class="inspector-section">
             <div class="inspector-section-heading"><h3>Atrybuty opisowe</h3><button type="button" id="inspector-edit-toggle" class="text-edit-button">✎ Edytuj</button></div>
             <div id="inspector-fields" class="inspector-fields"></div>
@@ -1200,6 +1206,12 @@
         <button type="button" id="raster-gcp-auto-discard" class="button ghost" hidden>Odrzuć / anuluj</button>
         <button type="button" id="raster-gcp-auto-apply" class="button primary" hidden>Zastosuj proponowaną kalibrację</button>
       </div>
+      <section id="raster-auto-progress" class="calibration-progress" hidden aria-label="Postęp automatycznej kalibracji">
+        <div class="calibration-progress-head"><strong>Automatyczna kalibracja w toku</strong><output id="raster-auto-elapsed">0 s</output></div>
+        <progress aria-label="Trwa obliczanie dopasowania"></progress>
+        <div id="raster-auto-stage" role="status" aria-live="polite">Wczytywanie danych</div>
+        <small>Program próbuje kolejnych metod. Dotychczasowa kalibracja pozostaje bez zmian do zatwierdzenia.</small>
+      </section>
       <div class="visual-calibration-zoom" role="group" aria-label="Powiększenie obrazu">
         <button type="button" id="raster-gcp-zoom-out" class="button ghost" aria-label="Oddal obraz">−</button>
         <output id="raster-gcp-zoom" title="Powiększenie względem widoku całego obrazu">1×</output>

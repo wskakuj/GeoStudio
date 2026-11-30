@@ -3694,6 +3694,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function autoCalibrationSummary(result){
     const percent=value=>(Math.round(value*1000)/10)+"%";
+    if(result.darkOutline)return "Dopasowanie po odfiltrowaniu jasnych linii. Zgodność: "+percent(result.agreement)+
+      ". Kontrola pełniejszej rozdzielczości: "+percent(result.fineAgreement)+
+      "; obrys: "+percent(result.fineOutlineAgreement)+". Sprawdź propozycję.";
     if(result.detailMatch){
       const mode=result.visibleFraction<.85?"Kalibracja fragmentu obrębu. ":"Dopasowanie granic wewnętrznych. ";
       return mode+"Zgodność widocznych próbek linii: "+percent(result.agreement)+
@@ -3708,7 +3711,26 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       (result.paperEdge?". Na widocznej kartce: ":". W obrębie obrazu: ")+percent(result.visibleFraction)+" próbek granic i "+
       percent(result.visibleOutlineFraction)+" próbek obrysu.";
   }
+  const calibrationStages={
+    waiting:"Oczekiwanie na rozpoczęcie obliczeń",
+    upload:"Wczytywanie danych mapy i rastra",
+    raster:"Przygotowywanie obrazu",
+    geometry:"Analiza granic działek 5216",
+    outline:"Wyszukiwanie obrysu, obrotu i skali",
+    refine:"Dopasowywanie granic wewnętrznych",
+    fine:"Dokładne dopasowanie w wyższej rozdzielczości",
+    contrast:"Dodatkowa próba — oddzielanie ciemnego obrysu od zakłóceń",
+    contrast_refine:"Dodatkowa próba — dopasowywanie granic",
+    contrast_fine:"Dodatkowa próba — dokładna kontrola",
+    partial:"Dodatkowa próba — ucięte krawędzie",
+    detail:"Dodatkowa próba — dopasowywanie fragmentów obrębu",
+    verify:"Sprawdzanie gotowej propozycji"
+  };
+  function stopAutoProgress(context){
+    if(context?.timer!=null)clearInterval(context.timer);
+  }
   function clearAutoCalibration(){
+    stopAutoProgress(gcpView.autoRun);
     gcpView.autoRun?.controller.abort();
     gcpView.autoRun=null;gcpView.autoPreview=null;
   }
@@ -3717,13 +3739,28 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
        gcpView.autoRun||gcpView.autoPreview)return;
     const context={serial:++gcpView.fitSerial,ticket:raster.ticket,imageId:raster.id,
       digest:raster.digest,documentToken:state.edit.documentToken,revision:state.edit.revision,
-      epsg:state.mapEPSG,affine:raster.affine,gcps:raster.gcps,controller:new AbortController()};
+      epsg:state.mapEPSG,affine:raster.affine,gcps:raster.gcps,controller:new AbortController(),
+      run:globalThis.crypto?.randomUUID?.()||String(Date.now())+"-"+String(gcpView.fitSerial),
+      started:Date.now(),stage:"upload",timer:null,polling:false};
     gcpView.autoRun=context;gcpView.waiting=false;gcpView.pending=null;
-    updateGcpUi("Szukam obrysu i układu granic działek 5216…");
+    updateGcpUi("Trwa automatyczna kalibracja…");
+    const headers={"X-Map-Token":context.documentToken,"X-Map-Revision":String(context.revision),
+      "X-Raster-Digest":context.digest,"X-Calibration-Run":context.run};
+    context.timer=setInterval(async()=>{
+      if(gcpView.autoRun!==context||context.polling)return;
+      context.polling=true;
+      try{
+        const info=await api("/api/underlay/raster/auto-calibrate/progress",{headers,signal:context.controller.signal});
+        if(gcpView.autoRun===context&&Object.hasOwn(calibrationStages,info.stage)&&info.stage!=="waiting")context.stage=info.stage;
+      }catch(_error){ /* The main request reports errors. */ }
+      finally{
+        context.polling=false;
+        if(gcpView.autoRun===context)updateGcpUi("Trwa automatyczna kalibracja…");
+      }
+    },750);
     try{
       const result=await api("/api/underlay/raster/auto-calibrate",{method:"POST",
-        signal:context.controller.signal,headers:{"X-Map-Token":context.documentToken,
-          "X-Map-Revision":String(context.revision),"X-Raster-Digest":context.digest,
+        signal:context.controller.signal,headers:{...headers,
           "Content-Type":"application/octet-stream"},body:raster.file||new Blob([])});
       if(gcpView.autoRun!==context)return;
       if(!autoCalibrationCurrent(context))throw Error("Mapa lub raster uległy zmianie.");
@@ -3733,6 +3770,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
          result.coefficients.length!==6||!result.coefficients.every(Number.isFinite)||
          !Array.isArray(result.points)||result.points.length!==4||!Array.isArray(result.overlay)||
          !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
+         (result.darkOutline!==undefined&&typeof result.darkOutline!=="boolean")||
+         (result.darkOutline&&(result.detailMatch||result.clippedSide||
+           ![result.fineAgreement,result.fineOutlineAgreement].every(v=>Number.isFinite(v)&&v>=.9&&v<=1)))||
          (result.detailMatch!==undefined&&typeof result.detailMatch!=="boolean")||
          (result.detailMatch&&(result.clippedSide||result.paperEdge||
            typeof result.approximate!=="boolean"||
@@ -3743,20 +3783,24 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
          (result.clippedSide&&(!["left","right","top","bottom"].includes(result.clippedSide)||
            ![result.visibleFraction,result.visibleOutlineFraction].every(v=>Number.isFinite(v)&&v>=0&&v<=1))))
         throw Error("Nie otrzymano poprawnej propozycji kalibracji.");
+      stopAutoProgress(context);
       gcpView.autoRun=null;gcpView.autoPreview={context,result};
       updateGcpUi(autoCalibrationSummary(result)+" Niebieskie granice to działki 5216. "+
         "Sprawdź kilka odległych miejsc; to nie jest geodezyjny błąd RMS."+
         (result.repaired?" Obrysy z drobnymi błędami użyte pomocniczo: "+result.repaired+".":""));
     }catch(error){
       if(gcpView.autoRun!==context)return;
+      stopAutoProgress(context);
       gcpView.autoRun=null;
       updateGcpUi("Automatyczna kalibracja: "+error.message+
         (/kalibracji ręcznej/i.test(error.message)?"":" Możesz skalibrować raster ręcznie."));
     }
   }
   function discardAutoCalibration(){
+    const running=!!gcpView.autoRun;
     clearAutoCalibration();gcpView.fitSerial++;
-    updateGcpUi("Odrzucono propozycję. Dotychczasowe dopasowanie pozostało bez zmian.");
+    updateGcpUi(running?"Przerwano oczekiwanie. Obliczenia mogą jeszcze kończyć się w tle; dotychczasowe dopasowanie bez zmian.":
+      "Odrzucono propozycję. Dotychczasowe dopasowanie pozostało bez zmian.");
   }
   function acceptAutoCalibration(){
     const preview=gcpView.autoPreview;
@@ -3897,6 +3941,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function updateGcpUi(message){
     const auto=!!(gcpView.autoRun||gcpView.autoPreview);
+    const running=gcpView.autoRun;
+    $("raster-auto-progress").hidden=!running;
+    $("raster-gcp-auto").textContent=running?"Kalibrowanie…":"Kalibruj automatycznie";
+    $("raster-gcp-auto-discard").textContent=running?"Przerwij oczekiwanie":"Odrzuć propozycję";
+    if(running){
+      $("raster-auto-stage").textContent=calibrationStages[running.stage]||calibrationStages.upload;
+      $("raster-auto-elapsed").textContent=Math.floor((Date.now()-running.started)/1000)+" s";
+    }
     $("raster-gcp-auto").disabled=auto||!raster.image||!raster.digest||!!state.editBusy;
     $("raster-gcp-auto-discard").hidden=!auto;
     $("raster-gcp-auto-apply").hidden=!gcpView.autoPreview;
@@ -6907,6 +6959,54 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const val=document.createElement("span");val.className="value";val.textContent=String(value);
     row.append(label,val);target.append(row);
   }
+  function connectorDimensions(detail){
+    if(!detail||detail.code!=="4100"||detail.closed||detail.pointCount!==4||
+       !Array.isArray(detail.points)||detail.points.length!==4||
+       detail.points.some(p=>p.type!==1||!Number.isFinite(p.x)||!Number.isFinite(p.y)))return null;
+    const points=detail.points.map(p=>[p.x,p.y]);
+    const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
+    const a=mid(points[0],points[1]),b=mid(points[2],points[3]),centre=mid(a,b);
+    const dx=b[0]-a[0],dy=b[1]-a[1],norm=Math.hypot(dx,dy);
+    if(norm<.001)return null;
+    const ux=dx/norm,uy=dy/norm;
+    const local=points.map(p=>{const x=p[0]-centre[0],y=p[1]-centre[1];return [x*ux+y*uy,-x*uy+y*ux];});
+    const range=i=>Math.max(...local.map(p=>p[i]))-Math.min(...local.map(p=>p[i]));
+    const length=range(0),width=range(1);
+    if(Math.min(length,width)<.001)return null;
+    return {centre,ux,uy,local,length,width};
+  }
+  function resizedConnector(dim,length,width){
+    return dim.local.map(([along,across])=>{
+      const a=along*length/dim.length,b=across*width/dim.width;
+      return [dim.centre[0]+a*dim.ux-b*dim.uy,dim.centre[1]+a*dim.uy+b*dim.ux].map(v=>Math.round(v*1000)/1000);
+    });
+  }
+  async function resizeSelectedConnector(){
+    if(state.editBusy||!state.edit||!state.detail||state.detail.id!==state.active)return;
+    const detail=state.detail,dim=connectorDimensions(detail);
+    if(!dim||detail.documentToken!==state.edit.documentToken||detail.revision!==state.edit.revision)return;
+    const length=Number($("inspector-link-length").value),width=Number($("inspector-link-width").value);
+    if(![length,width].every(v=>Number.isFinite(v)&&v>=.001&&v<1e9)){
+      inform("Wpisz dodatnie wymiary łącznika w metrach.",true);return;
+    }
+    const points=resizedConnector(dim,length,width);
+    if(points.some(p=>p.some(v=>!Number.isFinite(v)||Math.abs(v)>1e9))){
+      inform("Wymiary łącznika przekraczają zakres mapy.",true);return;
+    }
+    const body={...editRequestBody(),operation:{action:"edit_line",ids:[detail.id],points}};
+    const post=(path,data)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    try{
+      const preview=await post("/api/geometry/preview",body);
+      if(!preview.canApply)throw Error("Nieprawidłowy rozmiar łącznika.");
+      if(body.documentToken!==state.edit?.documentToken||body.revision!==state.edit?.revision)return;
+      const result=await post("/api/geometry/apply",{...body,previewKey:preview.previewKey});
+      updateEditState(result);
+      await refreshEditedDocument(detail.id,{documentToken:result.documentToken,revision:result.revision});
+      inform("Zmieniono rozmiar łącznika. Ctrl+Z cofa.");
+    }catch(error){inform("Nie zmieniono łącznika: "+error.message,true);}
+    finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
+  }
   function updateInspector() {
     const detail=state.detail;
     $("inspector-empty").hidden=!!detail;
@@ -6921,6 +7021,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("inspector-edit").hidden=true;
     $("inspector-fields").hidden=false;
     $("inspector-edit-toggle").textContent="✎ Edytuj";
+    const dimensions=connectorDimensions(detail);
+    $("inspector-link-size-section").hidden=!dimensions;
+    if(dimensions){
+      $("inspector-link-length").value=String(Math.round(dimensions.length*1000)/1000);
+      $("inspector-link-width").value=String(Math.round(dimensions.width*1000)/1000);
+    }
     if(!detail)return;
     $("inspector-edit-toggle").disabled=!(detail.editableFields||[]).length;
     $("inspector-code").textContent=detail.code;
@@ -7205,7 +7311,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return {x:ev.clientX-box.left,y:ev.clientY-box.top};
   }
   let pendingSheet=null,selectedSheet=null,sheetDrag=null,sheetSaving=false,sheetSize=1,sheetCursor=null;
-  let pendingNumber=null,numberEdit=null;
+  let pendingNumber=null,numberEdit=null,lastNumberSize=12,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
+  function rememberNumberSize(size){
+    lastNumberSize=size;
+    numberPreferenceWrite=numberPreferenceWrite.catch(()=>{}).then(()=>api("/api/preferences/number-size",{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({size})
+    })).catch(()=>{});
+  }
   let sheetRotate=null,sheetAngleDraft=null,rotateCommit=null;
   const rotatableSigns=new Set(GeoStudioSheet.signs);
   const insertMode=()=>!$("ribbon-panel-insert").hidden;
@@ -7305,7 +7417,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(editing){
       // Edycja istniejącego numeru (dwuklik na mapie).
       const item={...editing,text,fontSize:size,w:dimensions.w,h:dimensions.h};
-      saveSheet([...sheetItems().filter(i=>i.id!==item.id),item]);
+      saveSheet([...sheetItems().filter(i=>i.id!==item.id),item]).then(saved=>{if(saved)rememberNumberSize(size);});
       inform("Zmieniono numer na "+text+".");
       return;
     }
@@ -7350,12 +7462,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
 inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybierz inne narzędzie, aby zakończyć.");
   };
   // 6900: NAJPIERW pytamy o numer i wielkość, POTEM klikamy miejsce na mapie.
-  function openNumberDialog(editing){
+  async function openNumberDialog(editing){
+    const serial=++numberDialogSerial,token=state.edit?.documentToken;
+    if(!editing){
+      await numberPreferenceWrite;
+      try{
+        const stored=await api("/api/preferences/number-size");
+        if(Number.isFinite(stored.size)&&stored.size>0)lastNumberSize=stored.size;
+      }catch(_error){ /* Keep the last value in this tab if settings are unavailable. */ }
+    }
+    if(serial!==numberDialogSerial||state.edit?.documentToken!==token||state.editBusy)return;
     numberEdit=editing||null;
     const ok=$("sheet-number-ok");
     if(ok)ok.textContent=editing?"Zapisz zmianę":"Dalej — wskaż miejsce";
     $("sheet-number").value=editing?editing.text:"";
-    $("sheet-number-size").value=String(editing?(editing.fontSize||12):12);
+    $("sheet-number-size").value=String(editing?(editing.fontSize||12):lastNumberSize);
     $("sheet-number-dialog").returnValue="cancel";
     $("sheet-number-dialog").showModal();
     $("sheet-number").select();
@@ -7413,8 +7534,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       if(kind==="compartment"){
         // Numer i wielkość są już znane z okna — wstawiamy od razu.
         pendingNumber=null;
-        saveSheet([...items,item]);
-        inform("Wstawiono numer "+chosen.text+". Klikaj dalej albo naciśnij Esc.");
+        pendingSheet=null;
+        saveSheet([...items,item]).then(saved=>{if(saved)rememberNumberSize(chosen.size);});
+        inform("Wstawiono numer "+chosen.text+".");
         return;
       }
       saveSheet([...items,item]);
@@ -8330,6 +8452,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   }catch(_){/* brak zapisu */}
   applyPanelState();
   $("inspector-line-style").addEventListener("change",setInspectorLineStyle);
+  link("inspector-link-resize",resizeSelectedConnector);
   link("line-close",()=>closeDrawingAttributes("line"));
   link("line-back",()=>closeDrawingAttributes("line"));
   link("line-preview",()=>previewGeometryForm("line"));

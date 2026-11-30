@@ -4,7 +4,7 @@ from __future__ import annotations
 from time import monotonic
 
 
-def estimate_calibration(image, rings, source_size, *, timeout=60):
+def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None):
     """Return a review-only affine proposal. Score is line agreement, not GCP RMS."""
     import cv2 as cv
     import numpy as np
@@ -15,6 +15,10 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
     from shapely.ops import unary_union
 
     deadline = monotonic() + timeout
+    def report(stage):
+        if progress is not None:
+            progress(stage)
+    report("geometry")
     def check_time():
         if monotonic() > deadline:
             raise ValueError("Automatyczna kalibracja trwa za długo. Użyj kalibracji ręcznej.")
@@ -86,6 +90,7 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
             lines |= cv.morphologyEx(ink,cv.MORPH_OPEN,kernel)
         return np.array([w/w0,h/h0]),cv.distanceTransform(1-lines,cv.DIST_L2,5)
 
+    report("outline")
     s,ink = evidence(1000,line_filter=False)
     h,w=ink.shape
     cs=[]
@@ -114,21 +119,6 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
             c=max(contours,key=cv.contourArea).reshape(-1,2).astype(float)
             if cv.contourArea(c.astype('float32'))>h*w*.03:
                 cs.append(c)
-    initial=[]
-    for ci,c in enumerate(cs):
-        check_time()
-        tree=cKDTree(c);lo=c.min(0);hi=c.max(0);center=(lo+hi)/2
-        for angle in range(-180,180,5):
-            a=np.deg2rad(angle)
-            R=np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])
-            q=bp@R.T;ql=q.min(0);qh=q.max(0)
-            scale=np.sqrt(np.prod((hi-lo)/(qh-ql)))
-            M=R*scale;t=center-scale*(ql+qh)/2
-            d=tree.query(bp@M.T+t)[0]
-            initial.append((np.mean(np.minimum(d,40)**2),ci,M,t))
-    initial.sort(key=lambda x:x[0])
-    refined=[]
-
     def distance(dmap, xy):
         return map_coordinates(dmap,[xy[:,1],xy[:,0]],order=1,mode='constant',cval=100)
 
@@ -143,26 +133,44 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
                      options={'maxiter':45,'xtol':.02,'ftol':1e-6})
         return (opt.fun,opt.x) if opt.fun<a else (a,v0)
 
-    seen=[]
-    for loss,ci,M,t in initial:
-        v0=np.r_[M.ravel(),t]
-        if any(np.linalg.norm(v0-v)<20 for v in seen):
-            continue
-        seen.append(v0)
-        c=cs[ci];mask=np.zeros((h,w),np.uint8)
-        cv.polylines(mask,[np.rint(c).astype(np.int32)],True,1,1)
-        dmap=cv.distanceTransform(1-mask,cv.DIST_L2,5)
-        def objective(v):
+    def refine_contours(contours):
+        initial=[]
+        for ci,c in enumerate(contours):
+            check_time()
+            tree=cKDTree(c);lo=c.min(0);hi=c.max(0);center=(lo+hi)/2
+            for angle in range(-180,180,5):
+                a=np.deg2rad(angle)
+                R=np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])
+                q=bp@R.T;ql=q.min(0);qh=q.max(0)
+                scale=np.sqrt(np.prod((hi-lo)/(qh-ql)))
+                M=R*scale;t=center-scale*(ql+qh)/2
+                d=tree.query(bp@M.T+t)[0]
+                initial.append((np.mean(np.minimum(d,40)**2),ci,M,t))
+        initial.sort(key=lambda x:x[0])
+        refined=[]
+
+        seen=[]
+        for loss,ci,M,t in initial:
+            v0=np.r_[M.ravel(),t]
+            if any(np.linalg.norm(v0-v)<20 for v in seen):
+                continue
+            seen.append(v0)
+            c=contours[ci];mask=np.zeros((h,w),np.uint8)
+            cv.polylines(mask,[np.rint(c).astype(np.int32)],True,1,1)
+            dmap=cv.distanceTransform(1-mask,cv.DIST_L2,5)
+            def objective(v):
+                xy=bp@v[:4].reshape(2,2).T+v[4:]
+                return np.mean(np.minimum(distance(dmap,xy),30)**2)
+            a,v=fit(v0,np.r_[np.full(4,40),np.full(2,50)],objective)
             xy=bp@v[:4].reshape(2,2).T+v[4:]
-            return np.mean(np.minimum(distance(dmap,xy),30)**2)
-        a,v=fit(v0,np.r_[np.full(4,40),np.full(2,50)],objective)
-        xy=bp@v[:4].reshape(2,2).T+v[4:]
-        forward=float(np.mean(distance(dmap,xy)<=5))
-        backward=float(np.mean(cKDTree(xy).query(c)[0]<=5))
-        if forward>=.7 and backward>=.7:
-            refined.append((a,v,forward,backward))
-        if len(seen)>=8:
-            break
+            forward=float(np.mean(distance(dmap,xy)<=5))
+            backward=float(np.mean(cKDTree(xy).query(c)[0]<=5))
+            if forward>=.7 and backward>=.7:
+                refined.append((a,v,forward,backward))
+            if len(seen)>=8:
+                break
+        return refined
+
     def format_result(M,t,agreement,outline):
         h,w=image.shape
         sw,sh=source_size
@@ -184,6 +192,7 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
         # independent fallback can recover a dense fragment of a larger MAP
         # without requiring its full outline. Never bypass known ambiguity.
         from .auto_calibration_detail import fit_detail
+        report("detail")
         check_time()
         detail = fit_detail(image,raw,bp,evidence,distance,fit,check_time)
         if detail is None:
@@ -192,8 +201,98 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
         return {**format_result(M,t,metrics["agreement"],metrics["outlineAgreement"]),
                 **metrics}
 
+    coarse_scale=s.copy()
+
+    def full_result(refined, *, dark=False):
+        if not refined:
+            return None
+        _,dmap=evidence(1000,line_filter=True)
+        report("contrast_refine" if dark else "refine")
+        def line_loss(v):
+            d=distance(dmap,pts@v[:4].reshape(2,2).T+v[4:])
+            return float(np.mean(1-np.exp(-d*d/18)))
+        scored=[]
+        for _,v,forward,backward in refined:
+            a,fit_v=fit(v,np.full(6,12),line_loss)
+            scored.append((a,fit_v,forward,backward))
+        scored.sort(key=lambda r:r[0])
+        loss,best,forward,backward=scored[0]
+        if loss>.28:
+            return None
+        if any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,_,_ in scored[1:]):
+            raise ValueError("Dopasowanie rastra jest niepewne lub niejednoznaczne. Użyj kalibracji ręcznej.")
+        report("contrast_fine" if dark else "fine")
+        M=best[:4].reshape(2,2);t=best[4:]
+        s=coarse_scale.copy()
+        for limit,delta in [(2000,4),(4200,2)]:
+            s2,dmap=evidence(limit,line_filter=True)
+            ratio=s2/s;M=M*ratio[:,None];t=t*ratio;s=s2
+            v0=np.r_[M.ravel(),t]
+            def objective(v):
+                d=distance(dmap,pts@v[:4].reshape(2,2).T+v[4:])
+                return float(np.mean(1-np.exp(-d*d/8)))
+            a,v=fit(v0,np.full(6,delta*max(s)/.24),objective)
+            if a<.28 and a<objective(v0):
+                M=v[:4].reshape(2,2);t=v[4:]
+        M=M/s[:,None];t=t/s
+        singular=np.linalg.svd(M,compute_uv=False)
+        if singular[0]/singular[-1]>1.35 or np.linalg.det(M)<=0:
+            raise ValueError(fail)
+        xy=((allp-origin)/extent)@M.T+t
+        h,w=image.shape
+        if np.any(xy.min(0)<-2) or np.any(xy.max(0)>[w+1,h+1]):
+            return None
+        s3,dist=evidence(1000,line_filter=True)
+        d=distance(dist,(internal@M.T+t)*s3)
+        agreement=float(np.mean(d<=4))
+        if agreement<.75:
+            return None
+        result = format_result(M,t,agreement,min(forward,backward))
+        if dark:
+            # A dense set of nearly parallel strips can agree by chance.
+            # Independently validate the outside and inside at the finest
+            # useful raster resolution, with evidence in separated quadrants.
+            scale_fine,dist=evidence(4200,line_filter=True)
+            scores=[]
+            for points,minimum in ((internal,.90),(bp,.90)):
+                q=(points@M.T+t)*scale_fine
+                ds=distance(dist,q)
+                near=float(np.mean(ds<=4))
+                if near<minimum:
+                    return None
+                mid=(q.min(0)+q.max(0))/2
+                for x in (False,True):
+                    for y in (False,True):
+                        subset=((q[:,0]>=mid[0])==x)&((q[:,1]>=mid[1])==y)
+                        if subset.sum()>=20 and np.mean(ds[subset]<=4)<.80:
+                            return None
+                scores.append(near)
+            result.update(darkOutline=True,fineAgreement=scores[0],
+                          fineOutlineAgreement=scores[1])
+        return result
+
+    refined=refine_contours(cs)
+    result=full_result(refined)
+    if result is not None:
+        report("verify")
+        return result
+
+    # Faint surrounding parcel extensions, handwriting and scanner borders
+    # may join the true map to a much larger connected component. Search
+    # separately at several absolute ink thresholds, but do not relax the
+    # original affine, outline, ambiguity or line validation.
+    report("contrast")
+    check_time()
+    dark_contours=_contrast_contours(image,ink)
+    if dark_contours:
+        dark_refined=refine_contours(dark_contours)
+        result=full_result(dark_refined,dark=True)
+        if result is not None:
+            report("verify")
+            return result
     _,dmap=evidence(1000,line_filter=True)
     if not refined:
+        report("partial")
         clipped = _fit_clipped(clip_hulls,footprint,bp,internal,dmap,evidence,distance,fit,check_time)
         paper_edge = False
         if clipped is None:
@@ -208,44 +307,34 @@ def estimate_calibration(image, rings, source_size, *, timeout=60):
         return {**result,"clippedSide":side,"visibleFraction":visible_fraction,
                 "visibleOutlineFraction":visible_outline,
                 **({"paperEdge":True} if paper_edge else {})}
-    def line_loss(v):
-        d=distance(dmap,pts@v[:4].reshape(2,2).T+v[4:])
-        return float(np.mean(1-np.exp(-d*d/18)))
-    scored=[]
-    for _,v,forward,backward in refined:
-        a,fit_v=fit(v,np.full(6,12),line_loss)
-        scored.append((a,fit_v,forward,backward))
-    scored.sort(key=lambda r:r[0])
-    loss,best,forward,backward=scored[0]
-    if loss>.28:
-        return detail_result()
-    if any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,_,_ in scored[1:]):
-        raise ValueError("Dopasowanie rastra jest niepewne lub niejednoznaczne. Użyj kalibracji ręcznej.")
-    M=best[:4].reshape(2,2);t=best[4:]
-    for limit,delta in [(2000,4),(4200,2)]:
-        s2,dmap=evidence(limit,line_filter=True)
-        ratio=s2/s;M=M*ratio[:,None];t=t*ratio;s=s2
-        v0=np.r_[M.ravel(),t]
-        def objective(v):
-            d=distance(dmap,pts@v[:4].reshape(2,2).T+v[4:])
-            return float(np.mean(1-np.exp(-d*d/8)))
-        a,v=fit(v0,np.full(6,delta*max(s)/.24),objective)
-        if a<.28 and a<objective(v0):
-            M=v[:4].reshape(2,2);t=v[4:]
-    M=M/s[:,None];t=t/s
-    singular=np.linalg.svd(M,compute_uv=False)
-    if singular[0]/singular[-1]>1.35 or np.linalg.det(M)<=0:
-        raise ValueError(fail)
-    xy=((allp-origin)/extent)@M.T+t
-    h,w=image.shape
-    if np.any(xy.min(0)<-2) or np.any(xy.max(0)>[w+1,h+1]):
-        return detail_result()
-    s3,dist=evidence(1000,line_filter=True)
-    d=distance(dist,(internal@M.T+t)*s3)
-    agreement=float(np.mean(d<=4))
-    if agreement<.75:
-        return detail_result()
-    return format_result(M,t,agreement,min(forward,backward))
+    return detail_result()
+
+
+def _contrast_contours(image, ink):
+    """Additional whole-map candidates with faint external ink suppressed."""
+    import cv2 as cv
+    import numpy as np
+
+    h,w=ink.shape
+    gray=cv.resize(image,(w,h),interpolation=cv.INTER_AREA)
+    candidates=[]
+    for threshold in (160,180,200,220):
+        mask=cv.morphologyEx((ink&(gray<threshold)).astype("uint8"),
+                             cv.MORPH_CLOSE,np.ones((3,3),np.uint8))
+        _,labels,stats,_=cv.connectedComponentsWithStats(mask,8)
+        ids=sorted((i for i,(x,y,ww,hh,area) in enumerate(stats)
+                    if i and x>1 and y>1 and x+ww<w-1 and y+hh<h-1
+                    and ww>w*.15 and hh>h*.15),
+                   key=lambda i:stats[i,4],reverse=True)[:3]
+        for i in ids:
+            contours,_=cv.findContours((labels==i).astype("uint8"),
+                                      cv.RETR_EXTERNAL,cv.CHAIN_APPROX_NONE)
+            if not contours:
+                continue
+            c=max(contours,key=cv.contourArea)
+            if cv.contourArea(c)>h*w*.03:
+                candidates.append(c.reshape(-1,2).astype(float))
+    return candidates
 
 
 def _fit_clipped(hulls, footprint, bp, internal, dmap, evidence, distance, fit, check_time, *, paper_edge=False):

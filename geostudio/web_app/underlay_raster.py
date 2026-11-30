@@ -235,7 +235,7 @@ def prepare_geotiff(content: bytes) -> tuple[bytes, dict]:
     return prepare_raster(content, tiff_only=True)
 
 
-def auto_gcp_payload(content: bytes, objects) -> dict:
+def auto_gcp_payload(content: bytes, objects, *, progress=None) -> dict:
     """Match the current native 5216 footprint, without using stored georeferencing."""
     import numpy as np
     from PIL import Image
@@ -254,6 +254,8 @@ def auto_gcp_payload(content: bytes, objects) -> dict:
             rings.append(ring)
     if len(rings) < 3 or len(rings) > 5000 or sum(map(len, rings)) > 50000:
         raise ValueError("Potrzeba od 3 do 5000 obrysów działek i maksymalnie 50 000 węzłów.")
+    if progress is not None:
+        progress("raster")
     preview, meta = prepare_raster(content)
     with Image.open(BytesIO(preview)) as image:
         if "A" in image.getbands():
@@ -262,7 +264,7 @@ def auto_gcp_payload(content: bytes, objects) -> dict:
             gray = np.asarray(bg.convert("L"))
         else:
             gray = np.asarray(image.convert("L"))
-    result = estimate_calibration(gray, rings, (meta["sourceWidth"], meta["sourceHeight"]))
+    result = estimate_calibration(gray, rings, (meta["sourceWidth"], meta["sourceHeight"]), progress=progress)
     # The compatibility points encode the affine; never expose their trivial
     # fit residual as independently measured calibration accuracy.
     return {**result, "coefficients": fit_gcp_payload(result["points"])["coefficients"],

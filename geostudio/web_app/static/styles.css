@@ -585,6 +585,16 @@ button:disabled { opacity:.38; cursor:not-allowed; filter:none !important; }
 .visual-calibration-body>*{flex-shrink:0;}
 #raster-gcp-canvas{width:100%;height:290px;flex:1 0 180px;min-height:180px;display:block;background:#092237;
   border:1px solid #376878;border-radius:9px;cursor:crosshair;touch-action:none;}
+.calibration-progress[hidden]{display:none!important;}
+.calibration-progress{display:grid;gap:8px;border:1px solid #3e8793;border-radius:9px;padding:12px;background:rgba(38,142,150,.13);font-size:12px;}
+.calibration-progress-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.calibration-progress-head output{font-variant-numeric:tabular-nums;white-space:nowrap;}
+.calibration-progress progress{width:100%;height:12px;accent-color:#21a9a0;}
+.calibration-progress small{font-size:11px;opacity:.85;line-height:1.4;}
+#inspector-link-size-section{display:grid;gap:7px;}
+#inspector-link-size-section[hidden]{display:none!important;}
+#inspector-link-size-section label{display:grid;grid-template-columns:1fr minmax(0,100px);align-items:center;gap:8px;}
+#inspector-link-size-section input{min-width:0;width:100%;font:inherit;}
 .visual-calibration-actions{display:flex;gap:8px;flex-wrap:wrap;}
 .visual-calibration-actions button{flex:1 1 150px;font-size:11px;padding:8px;}
 .visual-calibration-zoom{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
