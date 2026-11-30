@@ -6,13 +6,11 @@ Called within the workspace's atomic history transaction.
 """
 from __future__ import annotations
 
-from collections import Counter
-from math import hypot, isfinite
+from math import isfinite
 from shapely.geometry import Polygon
 from shapely.errors import GEOSException
 
 from geostudio.geomap import POINT_RE
-from geostudio.interactions import closest_point_on_edge
 from .geometry_6a import geometry_of
 
 
@@ -181,10 +179,11 @@ def edit_multipart(doc,uid,*,moves=None,insert=None,delete=None):
                 rows[r][-1]=_coordinates(rows[r][-1],*coords[r][0])
 
     new=[Polygon(ring) for ring in coords]
-    for ring,shape in zip(coords,new):
+    for ring,shape,k in zip(coords,new,kept):
         if (len(ring)<3 or len(set(ring))!=len(ring) or
-                not shape.is_valid or shape.area<.000001):
-            raise ValueError("Edycja stworzyłaby nieprawidłowy kontur.")
+                not shape.is_valid or shape.area<.000001 or
+                shape.exterior.is_ccw!=old[k].exterior.is_ccw):
+            raise ValueError("Edycja stworzyłaby nieprawidłowy kontur lub odwróciła jego kierunek.")
     # Don't allow a hole to escape its shell, touch its edge, or intersect
     # another ring. Existing point-touching separate islands stay valid.
     for i,shape in enumerate(new):

@@ -4978,9 +4978,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return match?{point:match.point,kind:match.kind,code:match.code}
                 :{point:world,kind:null,code:null};
   }
-  function linkedNodeFeature(feature){
+  function linkedNodeFeature(feature,enclaveOnly=false){
     if(feature.code!==state.detail?.code||feature.id===state.active)return false;
-    if(state.sharedNodes)return true;
+    if(state.sharedNodes&&!enclaveOnly)return true;
     const parts=editableVertexParts(),drag=state.vertexDrag;
     if(!drag||(parts.length<2&&feature.geometry.length<2))return false;
     const ring=parts.find(part=>part.includes(drag.index));
@@ -5050,7 +5050,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!drag)return;
     drag.follow=null;
     if(ev.altKey||!state.snapEnabled||editableVertexParts().length!==1||
-       state.features.some(f=>f.id!==drag.fid&&f.geometry.length>1&&linkedNodeFeature(f)))return;
+       state.features.some(f=>f.id!==drag.fid&&f.geometry.length>1&&linkedNodeFeature(f,true)))return;
     boundaryTimer=setTimeout(()=>{
       if(state.vertexDrag!==drag||state.active!==drag.fid||state.tool!=="nodes"||!state.snapEnabled)return;
       const ring=editableVertices().map(pt=>{const w=nativeWorldPoint(pt);return [w.x,w.y];});
