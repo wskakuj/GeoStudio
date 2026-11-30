@@ -1434,6 +1434,185 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function updateBulkButton() {
     $("tool-bulk-edit").disabled=!state.meta||!state.edit||
       state.editBusy||selectedObjectIds().length===0;
+    const lettering=$("tool-literowanie");
+    if(lettering)lettering.disabled=!state.meta||!state.edit||state.editBusy;
+  }
+  // FORESTLY lettering is computed for the entire active MAP, not the
+  // current viewport or selection. The server owns the immutable plan.
+  let literowaniePreview=null,literowaniePage=0,literowanieBusy=false;
+  const LITEROWANIE_PAGE_SIZE=80;
+  function literowanieRequest(){
+    const value=$("literowanie-tolerance").value.trim().replace(",",".");
+    const tolerance=Number(value);
+    if(!value||!/^\d+(?:\.\d+)?$/.test(value)||
+       !Number.isFinite(tolerance)||tolerance<0||tolerance>1000)
+      throw Error("Podaj tolerancję od 0 do 1000 m.");
+    return {...editRequestBody(),tolerance};
+  }
+  function literowanieCurrent(){
+    const p=literowaniePreview;
+    if(!p||!state.edit)return false;
+    return p.context.documentToken===state.edit.documentToken&&
+           p.context.revision===state.edit.revision;
+  }
+  function updateLiterowanieControls(){
+    const current=literowanieCurrent(),p=literowaniePreview;
+    const busy=literowanieBusy||state.editBusy;
+    $("literowanie-close").disabled=busy;
+    $("literowanie-tolerance").disabled=busy;
+    $("literowanie-preview").disabled=busy;
+    $("literowanie-apply").disabled=busy||!current||p.applied||!p.report.canApply;
+    $("literowanie-csv").disabled=busy||!current;
+    $("literowanie-prev").disabled=busy||!current||literowaniePage===0;
+    $("literowanie-next").disabled=busy||!current||
+      (literowaniePage+1)*LITEROWANIE_PAGE_SIZE>=p.report.rows.length;
+  }
+  function invalidateLiterowanie(message="Oblicz podgląd, aby sprawdzić nowe oznaczenia."){
+    literowaniePreview=null;literowaniePage=0;
+    $("literowanie-summary").textContent=message;
+    for(const id of ["literowanie-groups","literowanie-rows"]){
+      $(id).replaceChildren();$(id).hidden=true;
+    }
+    $("literowanie-pagination").hidden=true;
+    updateLiterowanieControls();
+  }
+  function openLiterowanie(){
+    if(!state.meta||!state.edit||state.editBusy){
+      inform("Najpierw otwórz mapę GEO-MAP.",true);return;
+    }
+    if(document.querySelector("dialog[open]"))return;
+    $("literowanie-map").textContent="Aktywna mapa: "+state.meta.name+
+      ". Zakres: wszystkie wydzielenia 5310, także poza widocznym obszarem. "+
+      "Zmiany zatwierdzisz dopiero po podglądzie; Ctrl+Z cofa całą operację.";
+    invalidateLiterowanie();
+    $("literowanie-dialog").showModal();
+    $("literowanie-tolerance").focus();
+  }
+  function literowanieTable(id,headers,rows){
+    const target=$(id);target.replaceChildren();
+    const table=document.createElement("table");
+    const head=document.createElement("thead"),tr=document.createElement("tr");
+    for(const text of headers){
+      const th=document.createElement("th");th.textContent=text;tr.append(th);
+    }
+    head.append(tr);table.append(head);
+    const body=document.createElement("tbody");
+    for(const values of rows){
+      const row=document.createElement("tr");
+      for(const value of values){
+        const td=document.createElement("td");td.textContent=String(value??"");row.append(td);
+      }
+      body.append(row);
+    }
+    table.append(body);target.append(table);target.hidden=false;
+  }
+  function showLiterowaniePage(){
+    if(!literowanieCurrent())return;
+    const rows=literowaniePreview.report.rows;
+    const start=literowaniePage*LITEROWANIE_PAGE_SIZE;
+    literowanieTable("literowanie-rows",
+      ["Oddział","Kompleks","Kolejność","TX","Było A1","Będzie A1","Pow. m²"],
+      rows.slice(start,start+LITEROWANIE_PAGE_SIZE).map(r=>[
+        r.oddzial,r.complex,r.sequence,r.tx||"—",r.before||"—",r.after,display(r.areaM2)
+      ]));
+    $("literowanie-pagination").hidden=false;
+    $("literowanie-page").textContent=display(start+1)+"–"+
+      display(Math.min(start+LITEROWANIE_PAGE_SIZE,rows.length))+" z "+display(rows.length);
+    updateLiterowanieControls();
+  }
+  function literowanieBusyState(value){
+    literowanieBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
+    updateEditState(state.edit);updateLiterowanieControls();
+  }
+  async function previewLiterowanie(){
+    if(state.editBusy||literowanieBusy)return;
+    invalidateLiterowanie();
+    let request;
+    try{request=literowanieRequest();}
+    catch(error){$("literowanie-summary").textContent=error.message;return;}
+    literowanieBusyState(true);
+    $("literowanie-summary").textContent="Wyznaczanie kompleksów i kolejności literowania…";
+    try{
+      const report=await api("/api/literowanie/preview",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(request)
+      });
+      if(!$("literowanie-dialog").open||
+         report.documentToken!==state.edit?.documentToken||
+         report.revision!==state.edit?.revision||
+         request.documentToken!==report.documentToken||request.revision!==report.revision)
+        throw Error("Mapa zmieniła się podczas obliczania podglądu.");
+      if(!Array.isArray(report.rows)||!report.rows.length||!Array.isArray(report.groups))
+        throw Error("Nieprawidłowy raport literowania.");
+      literowaniePreview={request,context:editRequestBody(),report,applied:false};
+      $("literowanie-summary").textContent=
+        "Wydzielenia: "+display(report.selected)+" · oddziały: "+display(report.groups.length)+
+        " · kompleksy: "+display(report.complexes)+"\n"+
+        "Zmieni się A1: "+display(report.changedObjects)+" · już poprawne: "+display(report.unchanged)+
+        (report.canApply?"\nSprawdź kolejność i zatwierdź literowanie.":"\nWszystkie litery są już zgodne z algorytmem.");
+      literowanieTable("literowanie-groups",
+        ["Oddział","Wydzielenia","Kompleksy","Zmiany","Od – do"],
+        report.groups.map(g=>[g.oddzial,g.count,g.complexes,g.changed,g.first+" – "+g.last]));
+      showLiterowaniePage();
+    }catch(error){invalidateLiterowanie("Nie można przygotować literowania: "+error.message);}
+    finally{literowanieBusyState(false);}
+  }
+  async function applyLiterowanie(event){
+    event.preventDefault();
+    if(literowanieBusy||state.editBusy||!literowanieCurrent()||
+       literowaniePreview.applied||!literowaniePreview.report.canApply)return;
+    const p=literowaniePreview;
+    let request;
+    try{request=literowanieRequest();}
+    catch(error){invalidateLiterowanie(error.message);return;}
+    if(JSON.stringify(request)!==JSON.stringify(p.request)){
+      invalidateLiterowanie("Ustawienia zmienione. Oblicz podgląd ponownie.");return;
+    }
+    literowanieBusyState(true);
+    $("literowanie-summary").textContent="Zapisywanie oznaczeń A1 w kopii roboczej…";
+    try{
+      const result=await api("/api/literowanie/apply",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...request,previewKey:p.report.previewKey})
+      });
+      p.applied=true;
+      updateEditState(result);
+      p.context=editRequestBody();
+      $("literowanie-summary").textContent="Zaliterowano "+display(result.changedObjects)+
+        " wydzieleń. Możesz pobrać raport CSV lub zamknąć okno. "+
+        "Mapa jest zmieniona w pamięci, zapisz ją normalnie. Ctrl+Z cofa całą operację.";
+      await refreshEditedDocument(state.active);
+      inform("Literowanie zakończone. Zmieniono A1 w "+display(result.changedObjects)+" wydzieleniach.");
+    }catch(error){
+      if(p.applied){
+        $("literowanie-summary").textContent="Literowanie zapisano, ale nie odświeżono widoku: "+error.message;
+      }else invalidateLiterowanie("Nie udało się zastosować literowania: "+error.message);
+    }finally{literowanieBusyState(false);}
+  }
+  function literowanieCsv(report){
+    // Prefix potentially executable spreadsheet formulas in source text;
+    // genuine numeric columns keep their numeric value.
+    const cell=value=>{
+      let text=String(value??"");
+      if(typeof value==="string"&&/^[\s]*[=+\-@]/.test(text))text="'"+text;
+      return '"'+text.replaceAll('"','""')+'"';
+    };
+    const header=["oddzial","kompleks","kolejnosc_w_oddziale","TX_numer_dzialki",
+      "stary_A1","nowy_A1","litera","powierzchnia_m2","X","Y","linia_w_pliku","ID"];
+    const rows=report.rows.map(r=>[r.oddzial,r.complex,r.sequence,r.tx,r.before,r.after,
+      r.after.slice(r.oddzial.length),r.areaM2,r.x,r.y,r.line,r.uid]);
+    return "\uFEFF"+[header,...rows].map(row=>row.map(cell).join(";")).join("\r\n")+"\r\n";
+  }
+  async function saveLiterowanieCsv(){
+    if(literowanieBusy||state.editBusy||!literowanieCurrent())return;
+    const p=literowaniePreview;
+    literowanieBusyState(true);
+    try{
+      const blob=new Blob([literowanieCsv(p.report)],{type:"text/csv;charset=utf-8"});
+      if(await downloadLayoutFile(blob,"RAPORT_LITERACJI.csv"))
+        inform("Zapisano raport literowania CSV.");
+    }catch(error){inform("Nie zapisano raportu literowania: "+error.message,true);}
+    finally{literowanieBusyState(false);}
   }
   function invalidateBulkPreview() {
     state.bulkPreview=null;
@@ -7682,6 +7861,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     await setLeaderAnchor(selected,{north:-world.y,east:world.x});
   },true);
   window.addEventListener("keydown",ev=>{
+    if($("literowanie-dialog")?.open)return;
     if(ev.key==="Escape"&&state.leaderMode){
       resetTransientDrags();
       leaveLeaderMode();
@@ -7986,7 +8166,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     requestDraw();
   },true);
   document.addEventListener("keydown",ev=>{
-    if(drawingAttributesOpen())return;
+    if(drawingAttributesOpen()||$("literowanie-dialog")?.open)return;
     if(ev.key==="Escape"&&pendingSheet){pendingSheet=null;sheetCursor=null;inform("Wstawianie zakończone.");requestDraw();return;}
     if((ev.key==="Delete"||ev.key==="Backspace")&&sheetInteractionAllowed()&&selectedSheet&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||"")){
       ev.preventDefault();cancelSheetAngle();saveSheet(sheetItems().filter(i=>i.id!==selectedSheet));selectedSheet=null;requestDraw();
@@ -8262,6 +8442,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
 
   document.addEventListener("keydown",ev=>{
+    if($("literowanie-dialog")?.open)return;
     const attributeDialog=drawingAttributesOpen();
     if(attributeDialog){
       if(document.querySelector("dialog[open]:not(.drawing-attributes-dialog):not(.raster-visual-dialog)"))return;
@@ -8472,6 +8653,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
                    "replace-replacement","replace-code","replace-case"])
     $(id).addEventListener("input",invalidateReplacePreview);
   link("tool-bulk-edit",openBulkEditor);
+  link("tool-literowanie",openLiterowanie);
   link("tool-move",()=>setTool("move"));
   link("tool-label-move",()=>setTool("labels"));
   link("tool-label-config",openLabelSettings);
@@ -8571,6 +8753,18 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("move-form").addEventListener("submit",applyMoveChanges);
   for(const id of ["move-dx","move-dy","move-detach","move-snap"])
     $(id).addEventListener("input",invalidateMovePreview);
+  link("literowanie-close",()=>{if(!literowanieBusy)$("literowanie-dialog").close();});
+  link("literowanie-preview",previewLiterowanie);
+  link("literowanie-csv",saveLiterowanieCsv);
+  link("literowanie-prev",()=>{if(literowaniePage>0){literowaniePage--;showLiterowaniePage();}});
+  link("literowanie-next",()=>{if(literowanieCurrent()&&
+    (literowaniePage+1)*LITEROWANIE_PAGE_SIZE<literowaniePreview.report.rows.length){
+      literowaniePage++;showLiterowaniePage();
+    }});
+  $("literowanie-form").addEventListener("submit",applyLiterowanie);
+  $("literowanie-tolerance").addEventListener("input",()=>invalidateLiterowanie());
+  $("literowanie-dialog").addEventListener("cancel",ev=>{if(literowanieBusy)ev.preventDefault();});
+  $("literowanie-dialog").addEventListener("close",()=>{literowaniePreview=null;});
   link("bulk-close",()=>$("bulk-dialog").close());
   link("bulk-preview",previewBulkChanges);
   $("bulk-form").addEventListener("submit",applyBulkChanges);
@@ -8858,6 +9052,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
   });
   window.addEventListener("keydown",ev=>{
+    if($("literowanie-dialog")?.open)return;
     if(ev.target instanceof HTMLInputElement||ev.target instanceof HTMLTextAreaElement)return;
     if(ev.ctrlKey||ev.metaKey||ev.altKey)return;
     if(ev.key.toLowerCase()!=="s"||!state.edit)return;
