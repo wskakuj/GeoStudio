@@ -1911,12 +1911,13 @@ class PreviewWorkspace:
             "copy":{"action","ids","dx","dy"},
             "delete":{"action","ids"},
             "create":{"action","code","points","fields","clipRasterOverlap",
-                      "mergeSameA1"},
+                      "mergeSameA1","cutContainedPolygon"},
         }[action]
         if set(payload)-allowed_keys:
             raise ValueError("Nieznane pola polecenia.")
         selected=[]
         adjusted={}
+        nested_cutout=None
         code_counts=Counter()
         coordinates=[]
         if action in {"copy","delete"}:
@@ -1957,6 +1958,11 @@ class PreviewWorkspace:
             # from the original intact polygons. The copy gets its own :ID.
             coordinates=[{"uid":obj.uid,"code":obj.code} for obj in selected[:10]]
         elif action=="create":
+            cut_contained=payload.get("cutContainedPolygon",False)
+            if type(cut_contained) is not bool:
+                raise ValueError("Nieprawidłowa opcja wycinania poligonu wewnętrznego.")
+            if cut_contained and payload.get("clipRasterOverlap") is True:
+                raise ValueError("Wycięcie wewnętrzne dotyczy rysowania ręcznego.")
             code=payload.get("code")
             if code not in {"5216","5220","5230","5310"}:
                 raise ValueError("Wybierz kod poligonu: 5216, 5220, 5230 lub 5310.")
@@ -2009,10 +2015,43 @@ class PreviewWorkspace:
                 except (ValueError,GEOSException):
                     # Keep the previous conservative check for malformed
                     # legacy records which cannot be converted to GEOS.
+                    existing=None
                     overlap=rings_overlap(coordinates,ring_of(other))
-                if overlap:
-                    raise ValueError(
-                        "Nowy poligon nakłada się na istniejący poligon tego samego kodu.")
+                if not overlap:
+                    continue
+                # Only manual drawing can carve a true interior ring.
+                # A duplicate, a crossing, or a polygon touching the
+                # parent's boundary still follows the strict overlap rule.
+                if (cut_contained and existing is not None
+                        and existing.contains(candidate)
+                        and existing.boundary.disjoint(candidate)):
+                    if nested_cutout is not None:
+                        raise ValueError("Nowy poligon leży wewnątrz kilku poligonów tego samego kodu. Najpierw usuń nakładanie.")
+                    if (not other.uid or self._uid_counts.get(other.uid)!=1
+                            or self._doc.by_id.get(other.uid) is not other):
+                        raise ValueError("Wycinany poligon nie ma unikatowego :ID.")
+                    # Preflight the native P span and the exact 1 mm
+                    # encoding, before modifying either object.
+                    self._raw_p_records(self._doc,other)
+                    remaining=existing.difference(candidate)
+                    anchor=other.points[0]
+                    rings=rings_from_shape(remaining,prefer_anchor=(anchor.x,anchor.y))
+                    original_nodes={(p.x,p.y) for part in other.display_parts for p in part}
+                    encoded_nodes={xy for ring in rings for xy in ring}
+                    if not original_nodes<=encoded_nodes:
+                        raise ValueError("Wycięcie zmieniłoby istniejące węzły. Popraw geometrię rodzica.")
+                    nested_cutout={"uid":other.uid,"fid":self._object_id[id(other)],
+                                   "rings":rings,"remaining":remaining,"child":candidate,
+                                   "area":existing.area}
+                    adjusted["nestedCutout"]={
+                        "parentUid":other.uid,"beforeAreaM2":round(existing.area,3),
+                        "afterAreaM2":round(remaining.area,3),
+                        "cutAreaM2":round(candidate.area,3),
+                        "metadataWarning":any(other.fields.get(k) for k in ("A4","A6")),
+                    }
+                    continue
+                raise ValueError(
+                    "Nowy poligon nakłada się na istniejący poligon tego samego kodu.")
             if obstacles:
                 from shapely.ops import unary_union
                 free=candidate.difference(unary_union(obstacles))
@@ -2033,6 +2072,7 @@ class PreviewWorkspace:
             canonical,sort_keys=True,ensure_ascii=False,
             separators=(",",":")).encode("utf-8")).hexdigest()
         return {"action":action,"selected":selected,"coords":coordinates,
+                "nestedCutout":nested_cutout,
                 "report":{"action":action,"selected":len(selected),
                           "codes":dict(sorted(code_counts.items())),
                           "vertexCount":(len(coordinates) if action=="create"
@@ -2281,6 +2321,26 @@ class PreviewWorkspace:
             self._objects_preview_key=plan["report"]["previewKey"]
             return plan["report"]
 
+    def _apply_nested_cutout(self, cutout):
+        """Change only the containing object's native P span, with verification."""
+        from geostudio.geomap import POINT_RE
+        parent=self._doc.by_id[cutout["uid"]]
+        before=list(self._doc.lines)
+        old_records=self._raw_p_records(self._doc,parent)
+        start=next(i for i in range(parent.start+1,parent.end)
+                   if POINT_RE.match(before[i].rstrip(b'\r\n')))
+        self._doc.replace_polygon_components(parent.uid,cutout["rings"])
+        parent=self._doc.by_id[cutout["uid"]]
+        new_records=self._raw_p_records(self._doc,parent)
+        if (before[:start]!=self._doc.lines[:start] or
+                before[start+len(old_records):]!=self._doc.lines[start+len(new_records):]):
+            raise ValueError("Wykryto zmianę poza wycinanym obrysem. Cofnięto operację.")
+        actual=geometry_of(parent)
+        if (not actual.equals(cutout["remaining"]) or
+                actual.intersection(cutout["child"]).area>1e-10 or
+                abs(actual.area+cutout["child"].area-cutout["area"])>max(1e-6,cutout["area"]*1e-10)):
+            raise ValueError("Wycięcie nie zachowało geometrii i powierzchni. Cofnięto operację.")
+
     def apply_object_operation(self, payload: dict, *, preview_key: str,
                                document_token: str, revision: int) -> dict:
         with self._lock:
@@ -2293,14 +2353,15 @@ class PreviewWorkspace:
                 raise RuntimeError("Przed zatwierdzeniem wykonaj świeży podgląd.")
             action=plan["action"]
             selected=plan["selected"]
+            cutout=plan["nestedCutout"]
             before=b"".join(self._doc.lines)
             created=[]
             merged=0
             with self._history.begin(
                 {"copy":"Kopiuj poligony","delete":"Usuń poligony",
-                 "create":"Nowy poligon"}[action],
-                selection_before=tuple(o.uid for o in selected),
-            ):
+                 "create":"Poligon wewnętrzny z wycięciem" if cutout else "Nowy poligon"}[action],
+                selection_before=(cutout["uid"],) if cutout else tuple(o.uid for o in selected),
+            ) as transaction:
                 if action=="delete":
                     self._doc.delete_objects([o.uid for o in selected])
                     old=self._overlay_uids()
@@ -2313,13 +2374,22 @@ class PreviewWorkspace:
                         round(payload["dx"],3),round(payload["dy"],3))
                     self._raise_to_top(created)
                 else:
+                    if cutout:
+                        self._apply_nested_cutout(cutout)
+                        # The parent's P span was the only permitted rewrite.
+                        before=b"".join(self._doc.lines)
                     created=[self._doc.append_polygon(
                         plan["coords"],code=payload["code"],
                         fields=payload["fields"])]
-                    self._raise_to_top(created)
-                    merged=self._merge_same_a1(created[0],payload)
-                    if merged:
-                        merged_note=merged
+                    if cutout:
+                        # Keep the two separate native objects even when the
+                        # user's usual "merge same A1" setting is enabled.
+                        if not geometry_of(self._doc.by_id[created[0]]).equals(cutout["child"]):
+                            raise ValueError("Nowy poligon nie pasuje do wycięcia.")
+                        transaction.set_selection_after(created)
+                    else:
+                        self._raise_to_top(created)
+                        merged=self._merge_same_a1(created[0],payload)
                 # For append/copy, all original MAP records must survive.
                 # Wyjątek: świadome scalanie po A1 usuwa rekordy scalonych
                 # obiektów (odwracalne przez Ctrl+Z), więc prefiks się zmienia.
@@ -2334,7 +2404,8 @@ class PreviewWorkspace:
             self._move_preview_key=""
             self._bulk_preview_key=""
             return {**self._editing_status(),"changed":True,"action":action,
-                    "affected":payload.get("ids",[]),
+                    "affected":[cutout["fid"]] if cutout else payload.get("ids",[]),
+                    **({"nestedCutout":report["nestedCutout"]} if cutout else {}),
                     "mergedSameA1":merged if action=="create" else 0,
                     "createdUids":created,
                     "createdIds":[self._object_id[id(self._doc.by_id[uid])]
