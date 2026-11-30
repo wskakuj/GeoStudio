@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import pytest
 import shapefile
 from fastapi.testclient import TestClient
-from pyproj import CRS
+from pyproj import CRS, Transformer
 from shapely.geometry import shape
 
 from conftest import MapBuilder
@@ -47,8 +47,20 @@ def test_shp_readback_coordinates_attributes_invalid_geometry_and_crs():
     with ZipFile(BytesIO(payload)) as archive:
         for layer in ("punkty", "linie", "poligony"):
             assert archive.read(layer+".cpg") == b"UTF-8"
-            assert CRS.from_wkt(archive.read(layer+".prj").decode()).equals(
-                CRS.from_epsg(2180), ignore_axis_order=True)
+            restored_crs = CRS.from_wkt(archive.read(layer+".prj").decode())
+            expected_crs = CRS.from_epsg(2180)
+            # ESRI WKT1 does not preserve all EPSG axis/authority metadata.
+            # Require both the correct recognized CRS and the same projection
+            # of real Polish coordinates, using explicit GIS east/north axes.
+            assert restored_crs.is_projected
+            assert restored_crs.to_epsg() == 2180
+            actual = Transformer.from_crs(restored_crs.geodetic_crs, restored_crs,
+                                          always_xy=True)
+            expected = Transformer.from_crs(expected_crs.geodetic_crs, expected_crs,
+                                            always_xy=True)
+            for lon, lat in ((19.0, 52.0), (15.5, 50.2), (23.0, 54.0)):
+                assert actual.transform(lon, lat, errcheck=True) == pytest.approx(
+                    expected.transform(lon, lat, errcheck=True), rel=0, abs=0.001)
         points = read_layer(archive, "punkty")
         assert points.shapeType == shapefile.POINT
         assert list(points.shape(0).points[0]) == [280., 150.]
