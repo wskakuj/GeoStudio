@@ -690,7 +690,10 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             snapshot = state.comparison_snapshot("5216")
             if snapshot.identity != identity:
                 raise HTTPException(409, "Mapa zmieniła się. Ponów kalibrację.")
-            result = await run_in_threadpool(auto_gcp_payload, raw, snapshot.objects, progress=progress)
+            options = {"progress":progress}
+            if request.headers.get("x-calibration-proposals") == "1":
+                options["proposals"] = True
+            result = await run_in_threadpool(auto_gcp_payload, raw, snapshot.objects, **options)
             if state.comparison_identity() != identity:
                 raise HTTPException(409, "Mapa zmieniła się podczas kalibracji.")
             raster_key(request)

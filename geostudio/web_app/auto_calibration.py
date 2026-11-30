@@ -4,8 +4,13 @@ from __future__ import annotations
 from time import monotonic
 
 
-def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None):
-    """Return a review-only affine proposal. Score is line agreement, not GCP RMS."""
+def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None, proposals=False):
+    """Return one strict proposal, or a ranked list of review-only placements.
+
+    In proposals mode genuine alternative orientations/placements can be
+    reviewed even when there is no unique winner. Never manufacture offsets.
+    Scores measure line agreement, not independent GCP RMS.
+    """
     import cv2 as cv
     import numpy as np
     from scipy.ndimage import map_coordinates
@@ -15,13 +20,15 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
     from shapely.ops import unary_union
 
     deadline = monotonic() + timeout
+    class CalibrationTimeout(ValueError):
+        pass
     def report(stage):
         if progress is not None:
             progress(stage)
     report("geometry")
     def check_time():
         if monotonic() > deadline:
-            raise ValueError("Automatyczna kalibracja trwa za długo. Użyj kalibracji ręcznej.")
+            raise CalibrationTimeout("Automatyczna kalibracja trwa za długo. Użyj kalibracji ręcznej.")
     fail = "Nie znaleziono pewnego dopasowania obrysu działek 5216. Użyj kalibracji ręcznej."
     if image.ndim != 2 or min(image.shape) < 100 or image.size > 14_000_000:
         raise ValueError("Raster ma nieobsługiwany rozmiar do automatycznej kalibracji.")
@@ -139,6 +146,7 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
             check_time()
             tree=cKDTree(c);lo=c.min(0);hi=c.max(0);center=(lo+hi)/2
             for angle in range(-180,180,5):
+                check_time()
                 a=np.deg2rad(angle)
                 R=np.array([[np.cos(a),-np.sin(a)],[np.sin(a),np.cos(a)]])
                 q=bp@R.T;ql=q.min(0);qh=q.max(0)
@@ -202,11 +210,47 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
                 **metrics}
 
     coarse_scale=s.copy()
+    # Candidate anchors use the same normalized source-pixel coordinates
+    # regardless of original JPG resolution or the registration method.
+    pool = []
+    preview_scale = np.array(image.shape[::-1],dtype=float)/np.array(source_size,dtype=float)*coarse_scale
+    def add_candidate(result):
+        if result is None:
+            return
+        coords = np.vstack(result["overlay"])*preview_scale
+        anchors = coords[::max(1,len(coords)//512)]
+        fine = result.get("fineAgreement",result["agreement"])
+        outline = result.get("fineOutlineAgreement",result["outlineAgreement"])
+        coverage = result.get("visibleFraction",1.)
+        rank = (.48*fine+.42*outline+.10*result["agreement"])*(.75+.25*coverage)
+        if result.get("approximateProposal") or result.get("approximate"):
+            rank -= .04
+        for i,(old_rank,old_anchors,_) in enumerate(pool):
+            movement = np.linalg.norm(anchors-old_anchors,axis=1)
+            if np.median(movement)<=3 and np.quantile(movement,.90)<=6:
+                if rank>old_rank:
+                    pool[i]=(rank,anchors,result)
+                return
+        pool.append((rank,anchors,result))
+
+    def selected_proposals():
+        if not pool:
+            raise ValueError(fail)
+        report("verify")
+        return [r for _,_,r in sorted(pool,key=lambda p:p[0],reverse=True)[:4]]
+
+    # Reuse expensive full-resolution distance maps across alternative fits.
+    # This cache is local to one invocation; no raster data is persisted.
+    full_maps = {}
+    def full_evidence(limit):
+        if limit not in full_maps:
+            full_maps[limit] = evidence(limit,line_filter=True)
+        return full_maps[limit]
 
     def full_result(refined, *, dark=False):
         if not refined:
             return None
-        _,dmap=evidence(1000,line_filter=True)
+        _,dmap=full_evidence(1000)
         report("contrast_refine" if dark else "refine")
         def line_loss(v):
             d=distance(dmap,pts@v[:4].reshape(2,2).T+v[4:])
@@ -217,17 +261,34 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
             scored.append((a,fit_v,forward,backward))
         scored.sort(key=lambda r:r[0])
         loss,best,forward,backward=scored[0]
+        if proposals:
+            # Keep separately supported hypotheses, not random perturbations.
+            # The relaxed gate only applies to explicit user-reviewed proposals.
+            seen=[]
+            for loss,v,forward,backward in scored:
+                if loss>.40 or len(seen)>=6:
+                    break
+                if any(np.linalg.norm(v-old)<10 for old in seen):
+                    continue
+                seen.append(v)
+                add_candidate(finish_full(v,forward,backward,loss,dark=dark))
+                if len(pool)>=4:
+                    break
+            return None
         if loss>.28:
             return None
         if any(a<loss+.035 and np.linalg.norm(v-best)>18 for a,v,_,_ in scored[1:]):
             if dark:
                 return None  # Do not let a new heuristic suppress the established partial-sheet checks.
             raise ValueError("Dopasowanie rastra jest niepewne lub niejednoznaczne. Użyj kalibracji ręcznej.")
+        return finish_full(best,forward,backward,loss,dark=dark)
+
+    def finish_full(best,forward,backward,loss,*,dark):
         report("contrast_fine" if dark else "fine")
         M=best[:4].reshape(2,2);t=best[4:]
         s=coarse_scale.copy()
         for limit,delta in [(2000,4),(4200,2)]:
-            s2,dmap=evidence(limit,line_filter=True)
+            s2,dmap=full_evidence(limit)
             ratio=s2/s;M=M*ratio[:,None];t=t*ratio;s=s2
             v0=np.r_[M.ravel(),t]
             def objective(v):
@@ -239,26 +300,27 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         M=M/s[:,None];t=t/s
         singular=np.linalg.svd(M,compute_uv=False)
         if singular[0]/singular[-1]>1.35 or np.linalg.det(M)<=0:
-            if dark:
+            if dark or proposals:
                 return None
             raise ValueError(fail)
         xy=((allp-origin)/extent)@M.T+t
         h,w=image.shape
         if np.any(xy.min(0)<-2) or np.any(xy.max(0)>[w+1,h+1]):
             return None
-        s3,dist=evidence(1000,line_filter=True)
+        s3,dist=full_evidence(1000)
         d=distance(dist,(internal@M.T+t)*s3)
         agreement=float(np.mean(d<=4))
         if agreement<.75:
             return None
         result = format_result(M,t,agreement,min(forward,backward))
-        if dark:
+        if dark or proposals:
             # A dense set of nearly parallel strips can agree by chance.
             # Independently validate the outside and inside at the finest
             # useful raster resolution, with evidence in separated quadrants.
-            scale_fine,dist=evidence(4200,line_filter=True)
+            scale_fine,dist=full_evidence(4200)
             scores=[]
-            for points,minimum in ((internal,.90),(bp,.90)):
+            minimum=.75 if proposals else .90
+            for points in (internal,bp):
                 q=(points@M.T+t)*scale_fine
                 ds=distance(dist,q)
                 near=float(np.mean(ds<=4))
@@ -268,53 +330,82 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
                 for x in (False,True):
                     for y in (False,True):
                         subset=((q[:,0]>=mid[0])==x)&((q[:,1]>=mid[1])==y)
-                        if subset.sum()>=20 and np.mean(ds[subset]<=4)<.80:
+                        if subset.sum()>=20 and np.mean(ds[subset]<=4)<(.65 if proposals else .80):
                             return None
                 scores.append(near)
-            result.update(darkOutline=True,fineAgreement=scores[0],
-                          fineOutlineAgreement=scores[1])
+            result.update(fineAgreement=scores[0],fineOutlineAgreement=scores[1])
+            if dark:
+                result["darkOutline"]=True
+            if proposals:
+                result["approximateProposal"]=(min(scores)<.90 or agreement<.90 or
+                                                min(forward,backward)<.80 or loss>.28)
         return result
 
-    refined=refine_contours(cs)
-    result=full_result(refined)
-    if result is not None:
-        report("verify")
-        return result
-
-    # Faint surrounding parcel extensions, handwriting and scanner borders
-    # may join the true map to a much larger connected component. Search
-    # separately at several absolute ink thresholds, but do not relax the
-    # original affine, outline, ambiguity or line validation.
-    report("contrast")
-    check_time()
-    dark_contours=_contrast_contours(image,ink)
-    if dark_contours:
-        dark_refined=refine_contours(dark_contours)
-        result=full_result(dark_refined,dark=True)
+    def search():
+        refined=refine_contours(cs)
+        result=full_result(refined)
         if result is not None:
             report("verify")
             return result
-    _,dmap=evidence(1000,line_filter=True)
-    if not refined:
-        report("partial")
-        clipped = _fit_clipped(clip_hulls,footprint,bp,internal,dmap,evidence,distance,fit,check_time)
-        paper_edge = False
-        if clipped is None:
-            # The physical edge of a skewed sheet can be inside the JPG.
-            # Only try this separately verified fallback after normal registration.
-            clipped = _fit_paper_edge(image,footprint,bp,internal,evidence,distance,fit,check_time)
-            paper_edge = clipped is not None
-        if clipped is None:
-            return detail_result()
-        M,t,agreement,outline,visible_fraction,visible_outline,side = clipped
-        result = format_result(M,t,agreement,outline)
-        return {**result,"clippedSide":side,"visibleFraction":visible_fraction,
-                "visibleOutlineFraction":visible_outline,
-                **({"paperEdge":True} if paper_edge else {})}
-    return detail_result()
+
+        # Faint external ink can join the true map to the paper border.
+        # Search independently at multiple contrast thresholds. In review
+        # mode run this even if the ordinary method found a candidate.
+        if not proposals or len(pool)<4:
+            report("contrast")
+            check_time()
+            dark_contours=_contrast_contours(image,ink,absolute=proposals)
+            if dark_contours:
+                dark_refined=refine_contours(dark_contours)
+                result=full_result(dark_refined,dark=True)
+                if result is not None:
+                    report("verify")
+                    return result
+
+        if proposals and any(not item[2].get("approximateProposal",False) for item in pool):
+            return selected_proposals()
+
+        # Keep the original partial-sheet validation. Also try this when
+        # review mode found only weaker whole-sheet candidates.
+        if not refined or proposals:
+            report("partial")
+            _,dmap=full_evidence(1000)
+            clipped=_fit_clipped(clip_hulls,footprint,bp,internal,dmap,evidence,distance,fit,check_time)
+            paper_edge=False
+            if clipped is None:
+                clipped=_fit_paper_edge(image,footprint,bp,internal,evidence,distance,fit,check_time)
+                paper_edge=clipped is not None
+            if clipped is not None:
+                M,t,agreement,outline,visible_fraction,visible_outline,side=clipped
+                result={**format_result(M,t,agreement,outline),"clippedSide":side,
+                        "visibleFraction":visible_fraction,"visibleOutlineFraction":visible_outline,
+                        **({"paperEdge":True} if paper_edge else {})}
+                if not proposals:
+                    return result
+                add_candidate(result)
+                return selected_proposals()
+        try:
+            result=detail_result()
+        except ValueError as exc:
+            if proposals and pool and str(exc)==fail:
+                return selected_proposals()
+            raise
+        if not proposals:
+            return result
+        add_candidate(result)
+        return selected_proposals()
+
+    try:
+        return search()
+    except CalibrationTimeout:
+        # A time budget for optional alternatives must not discard an
+        # already validated candidate. The normal mode still fails closed.
+        if proposals and pool:
+            return selected_proposals()
+        raise
 
 
-def _contrast_contours(image, ink):
+def _contrast_contours(image, ink, *, absolute=False):
     """Additional whole-map candidates with faint external ink suppressed."""
     import cv2 as cv
     import numpy as np
@@ -322,8 +413,12 @@ def _contrast_contours(image, ink):
     h,w=ink.shape
     gray=cv.resize(image,(w,h),interpolation=cv.INTER_AREA)
     candidates=[]
-    for threshold in (160,180,200,220):
-        mask=cv.morphologyEx((ink&(gray<threshold)).astype("uint8"),
+    signatures=set()
+    hypotheses=[ink&(gray<threshold) for threshold in (160,180,200,220)]
+    if absolute:
+        hypotheses.extend(gray<threshold for threshold in (120,150,180,210))
+    for hypothesis in hypotheses:
+        mask=cv.morphologyEx(hypothesis.astype("uint8"),
                              cv.MORPH_CLOSE,np.ones((3,3),np.uint8))
         _,labels,stats,_=cv.connectedComponentsWithStats(mask,8)
         ids=sorted((i for i,(x,y,ww,hh,area) in enumerate(stats)
@@ -336,8 +431,12 @@ def _contrast_contours(image, ink):
             if not contours:
                 continue
             c=max(contours,key=cv.contourArea)
-            if cv.contourArea(c)>h*w*.03:
-                candidates.append(c.reshape(-1,2).astype(float))
+            area=cv.contourArea(c)
+            if area>h*w*.03:
+                signature=tuple(round(v/4) for v in cv.boundingRect(c))+(round(area/(.005*h*w)),)
+                if signature not in signatures:
+                    signatures.add(signature)
+                    candidates.append(c.reshape(-1,2).astype(float))
     return candidates
 
 

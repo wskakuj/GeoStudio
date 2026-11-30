@@ -235,7 +235,7 @@ def prepare_geotiff(content: bytes) -> tuple[bytes, dict]:
     return prepare_raster(content, tiff_only=True)
 
 
-def auto_gcp_payload(content: bytes, objects, *, progress=None) -> dict:
+def auto_gcp_payload(content: bytes, objects, *, progress=None, proposals=False) -> dict:
     """Match the current native 5216 footprint, without using stored georeferencing."""
     import numpy as np
     from PIL import Image
@@ -264,8 +264,11 @@ def auto_gcp_payload(content: bytes, objects, *, progress=None) -> dict:
             gray = np.asarray(bg.convert("L"))
         else:
             gray = np.asarray(image.convert("L"))
-    result = estimate_calibration(gray, rings, (meta["sourceWidth"], meta["sourceHeight"]), progress=progress)
+    result = estimate_calibration(gray, rings, (meta["sourceWidth"], meta["sourceHeight"]),
+                                  progress=progress, proposals=proposals)
     # The compatibility points encode the affine; never expose their trivial
     # fit residual as independently measured calibration accuracy.
-    return {**result, "coefficients": fit_gcp_payload(result["points"])["coefficients"],
-            "sourceWidth": meta["sourceWidth"], "sourceHeight": meta["sourceHeight"]}
+    def encode(item):
+        return {**item,"coefficients":fit_gcp_payload(item["points"])["coefficients"]}
+    payload = {"proposals":[encode(item) for item in result]} if proposals else encode(result)
+    return {**payload,"sourceWidth":meta["sourceWidth"],"sourceHeight":meta["sourceHeight"]}
