@@ -228,3 +228,152 @@ assert.ok(code.includes("response.removedHoles"));
     result=subprocess.run([node,"-e",script,str(root/"map.js")],
                           capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+@pytest.mark.parametrize("shared",[False,True])
+def test_delete_enclave_nodes_until_it_disappears_and_parent_is_filled(shared):
+    ws,uid,fid=setup()
+    start=raw(ws)
+    child=GeoMap(start).by_id[uid]
+    result=ws.delete_vertex(fid,child.vertex_indices[0],shared=shared,**auth(ws))
+    assert result["removedHoles"]==0 and set(result["affected"])=={"OUTER",uid}
+    triangle=raw(ws)
+    doc=assert_joined(ws,uid)
+    assert len(doc.by_id[uid].vertex_indices)==3
+    assert doc.by_id["OUTER"].area_m2==892
+    result=ws.delete_vertex(fid,doc.by_id[uid].vertex_indices[0],
+                            shared=shared,**auth(ws))
+    assert result["removedEnclave"]==uid
+    assert result["removedHoles"]==1
+    assert result["selectedId"]=="f0"
+    assert result["object"]["sourceUid"]=="OUTER"
+    assert result["object"]["areaM2"]==900
+    assert result["sourceCode"]=="5310" and result["foreignCodesProtected"]
+    assert set(result["affected"])=={"OUTER",uid}
+    assert uid not in ws._overlay_uids()
+    filled=raw(ws)
+    doc=GeoMap(filled)
+    assert doc.checksum_valid
+    assert doc.declared_lines==len(doc.lines)
+    assert uid not in doc.by_id
+    assert doc.by_id["OUTER"].area_m2==900
+    assert len(doc.by_id["OUTER"].display_parts)==1
+    assert doc.by_id["OUTER"].fields==GeoMap(start).by_id["OUTER"].fields
+    assert_foreign(GeoMap(start),doc)
+    ws.step_history("undo",**auth(ws))
+    assert raw(ws)==triangle
+    assert uid in ws._overlay_uids()
+    ws.step_history("undo",**auth(ws))
+    assert raw(ws)==start
+    ws.step_history("redo",**auth(ws))
+    ws.step_history("redo",**auth(ws))
+    assert raw(ws)==filled
+    reopened=PreviewWorkspace()
+    reopened.load_map(filled,"filled.MAP")
+    assert reopened.details("f0")["areaM2"]==900
+
+
+def test_collapse_triangle_keeps_other_holes_and_enclaves():
+    ws,uid,fid=setup([[8,8],[12,8],[8,12]])
+    other=act(ws,{"action":"create","code":"5310","cutContained":True,
+                  "fields":{"A1":"c"},"points":[[18,18],[22,18],[22,22],[18,22]]})
+    other_uid=other["createdUids"][0]
+    before=GeoMap(raw(ws))
+    result=ws.delete_vertex(fid,0,shared=False,**auth(ws))
+    assert result["removedEnclave"]==uid
+    doc=GeoMap(raw(ws))
+    assert set(doc.by_id)=={"OUTER","FOREIGN",other_uid}
+    assert doc.by_id["OUTER"].area_m2==884
+    assert len(geometry_of(doc.by_id["OUTER"]).interiors)==1
+    old,new=before.by_id[other_uid],doc.by_id[other_uid]
+    assert before.lines[old.start:old.end]==doc.lines[new.start:new.end]
+    assert_foreign(before,doc)
+
+
+def test_collapse_triangle_parent_with_collinear_hole_nodes():
+    # An imported parent may have more native P records than its exact
+    # triangular enclave, while still representing precisely the same area.
+    from geostudio.web_app.ring_nodes import edit_multipart
+    ws,uid,fid=setup([[8,8],[12,8],[8,12]])
+    outer=ws._doc.by_id["OUTER"]
+    segment=next(i for i in outer.vertex_indices if
+                 {(outer.points[i].x,outer.points[i].y),
+                  (outer.points[i+1].x,outer.points[i+1].y)}=={(8,8),(12,8)})
+    edit_multipart(ws._doc,"OUTER",insert=(segment,[(10,8)]))
+    ws._reindex(ws._doc,ws._doc.filename)
+    assert_joined(ws,uid)
+    assert len(ws._doc.by_id["OUTER"].ring_indices[1])==5
+    response=ws.delete_vertex(fid,0,shared=False,**auth(ws))
+    assert response["removedEnclave"]==uid and response["object"]["areaM2"]==900
+
+
+def test_collapse_is_rejected_if_another_same_code_object_occupies_hole():
+    ws,uid,fid=setup([[8,8],[12,8],[8,12]])
+    # Deliberately malformed legacy overlap: don't silently cover an
+    # unrelated same-code polygon when the enclosing triangle disappears.
+    other=ws._doc.append_polygon([(8.5,8.5),(9,8.5),(8.5,9)],
+                                 code="5310",fields={"A1":"overlap"})
+    ws._reindex(ws._doc,ws._doc.filename)
+    initial=raw(ws)
+    with pytest.raises(ValueError,match="nakłada"):
+        ws.delete_vertex(fid,0,shared=False,**auth(ws))
+    assert raw(ws)==initial
+    assert other in ws._doc.by_id and uid in ws._doc.by_id
+
+
+def test_collapse_returns_current_parent_id_when_child_is_before_parent():
+    # Imported MAPs need not order the enclave after its enclosing object.
+    ws,uid,fid=setup([[8,8],[12,8],[8,12]])
+    doc=ws._doc
+    child=doc.by_id[uid]
+    records=doc.lines[child.start:child.end]
+    del doc.lines[child.start:child.end]
+    doc.lines[doc.by_id["OUTER"].start:doc.by_id["OUTER"].start]=records
+    doc._parse()
+    ws._reindex(doc,doc.filename)
+    assert ws.details("f0")["sourceUid"]==uid
+    assert ws.details("f1")["sourceUid"]=="OUTER"
+    result=ws.delete_vertex("f0",0,shared=False,**auth(ws))
+    assert result["selectedId"]=="f0"
+    assert result["object"]["sourceUid"]=="OUTER"
+
+
+def test_final_enclave_click_reselects_current_parent_in_browser():
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    root=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const code=fs.readFileSync(process.argv[1],"utf8");
+const part=code.slice(code.indexOf("  async function deleteSelectedVertex()"),
+                      code.indexOf("  async function commitVertexDrag("));
+const state={tool:"nodes",detail:{closed:true,code:"5310"},edit:{},editBusy:false,
+  active:"old-child",selectedVertex:2,pinned:new Set(["old-child","other"]),
+  selectionRequest:1};
+const refreshed=[],messages=[];
+let requested;
+const api=async(path,options)=>{
+ requested={path,options};
+ return {removedEnclave:"child",removedHoles:1,selectedId:"new-parent",
+         sourceCode:"5310",foreignCodesProtected:true,
+         affectedObjects:[{uid:"child",code:"5310"},{uid:"parent",code:"5310"}]};
+};
+const f=new Function("state","api","editRequestBody","updateEditState","updateDeleteNodeButton",
+ "refreshEditedDocument","updateSelectionCount","inform","requestDraw",
+ part+";return deleteSelectedVertex;")(
+ state,api,()=>({}),()=>{},()=>{},async fid=>refreshed.push(fid),()=>{},
+ m=>messages.push(m),()=>{});
+(async()=>{
+ await f();
+ assert.equal(requested.path,"/api/object/old-child/vertices/2");
+ assert.deepEqual(refreshed,["new-parent"]);
+ assert.equal(state.pinned.size,0);
+ assert.equal(state.selectedVertex,null);
+ assert.equal(state.editBusy,false);
+ assert.match(messages[0],/Usunięto enklawę i wypełniono otwór/);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+    result=subprocess.run([node,"-e",script,str(root/"map.js")],
+                          capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
