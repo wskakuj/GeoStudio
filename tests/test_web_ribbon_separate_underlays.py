@@ -40,11 +40,12 @@ def test_ribbon_contains_all_existing_tools_without_duplicate_ids():
         "tool-advanced-select","tool-find","tool-replace-phrase",
         "tool-bulk-edit","tool-delete-node","tool-copy",
         "tool-delete-objects","tool-new-polygon","tool-draw-snap",
-        "tool-merge","tool-split","tool-winding","tool-line","tool-fit",
+        "tool-merge","tool-split","tool-line","tool-fit",
         "tool-labels","tool-label-move","tool-label-config","tool-grid",
         "tool-underlay"
     }
     assert previous_tools<=set(ids)
+    assert "tool-winding" not in ids
     # Zakładka „Eksport” usunięta — jej narzędzia są w nagłówku.
     assert {"tool-raster","tool-crs"}<=set(ids)
     assert "tool-layout-ribbon" not in ids

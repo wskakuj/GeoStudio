@@ -46,6 +46,14 @@ def export_archive(entries, *, epsg=None):
         prj = CRS.from_epsg(epsg).to_wkt(version="WKT1_ESRI").encode("utf-8")
     else:
         prj = None
+    # Compute actual DBF widths once, rather than padding every empty field
+    # to 254 bytes (important for cadastral maps with many thousands of objects).
+    entries = list(entries)
+    widths = {field: 1 for field in ("UID", *FIELDS)}
+    for _, obj in entries:
+        for field in widths:
+            value = obj.uid if field == "UID" else obj.fields.get(field, "")
+            widths[field] = max(widths[field], len(_dbf_text(value).encode("utf-8")))
     layers = {}
     attributes = BytesIO()
     invalid = 0
@@ -58,10 +66,10 @@ def export_archive(entries, *, epsg=None):
                                       shapeType=shape_type, encoding="utf-8")
             writer.field("FID", "C", size=24)
             writer.field("CODE", "C", size=8)
-            writer.field("UID", "C", size=254)
+            writer.field("UID", "C", size=widths["UID"])
             writer.field("GEOM_NOTE", "C", size=32)
             for field in FIELDS:
-                writer.field(field, "C", size=254)
+                writer.field(field, "C", size=widths[field])
             layers[layer] = (writer, buffers)
         return layers[layer][0]
 
@@ -137,4 +145,6 @@ def export_archive(entries, *, epsg=None):
             f"Poligony o nieprawidłowej topologii przeniesione jako linie: {invalid}; "
             "oznaczenie GEOM_NOTE=INVALID_POLYGON.\n"
         ).encode("utf-8"))
+    if out.tell() > MAX_EXPORT_BYTES:
+        raise ValueError("Archiwum SHP przekracza 120 MB. Zawęź obszar.")
     return out.getvalue()
