@@ -50,6 +50,7 @@ FILL_RULES_KEY = "fills:rules"
 FILL_OPERATORS = ("zawiera", "rowna", "zaczyna", "konczy", "nie_zawiera")
 CODES = {
     "5214": "Linia obrębu",
+    "4100": "Łączniki · 4100",
     "5216": "Działki",
     "5220": "Użytki",
     "5230": "Użytki",
@@ -947,7 +948,7 @@ class PreviewWorkspace:
                     or not isinstance(item["id"],str) or len(item["id"])>80 or item["id"] in ids
                     or not isinstance(item["text"],str) or len(item["text"])>1500
                     or len(item["text"].splitlines())>16
-                    or (item["kind"]=="compartment" and (type(item.get("fontSize",12)) not in (int,float) or not 6<=item.get("fontSize",12)<=72))
+                    or (item["kind"]=="compartment" and (type(item.get("fontSize",12)) not in (int,float) or not isfinite(item.get("fontSize",12)) or item.get("fontSize",12)<=0))
                     or not all(type(item[k]) in (float,int) and isfinite(item[k]) and abs(item[k])<1e9
                                for k in ("x","y","w","h"))
                     or min(item["w"],item["h"])<=0):
@@ -2984,7 +2985,7 @@ class PreviewWorkspace:
                                filename: str, extension: str,
                                content: bytes) -> str:
         """One-use, bounded browser-generated image buffer for native Save As."""
-        valid={"png","jpg","tif","dxf","pdf"}
+        valid={"png","jpg","tif","dxf","pdf","zip"}
         if (extension not in valid or not isinstance(filename,str)
                 or len(filename)>140 or filename in {".",".."}
                 or any(ch in filename for ch in "/\\\0\r\n")
@@ -3056,6 +3057,25 @@ class PreviewWorkspace:
             data=render_vector_pdf(features,options)
             base=_display_name(self._doc.filename)
             return base[:-4]+"_arkusz_wektorowy.pdf", data
+
+    def export_shp(self, document_token: str, revision: int, bounds=None, epsg=None) -> tuple[str, bytes]:
+        """Export current native geometry in standard GIS east/north axes."""
+        from .shapefile_export import export_archive
+        from geostudio.coordinates import KNOWN_EPSG
+        with self._lock:
+            self._require_edit(document_token, revision)
+            if bounds is not None and (not isinstance(bounds,(list,tuple)) or len(bounds)!=4
+                    or any(type(v) not in (int,float) or not isfinite(v) for v in bounds)
+                    or bounds[2]<=bounds[0] or bounds[3]<=bounds[1]):
+                raise ValueError("Niepoprawny prostokąt eksportu SHP.")
+            if epsg is None:
+                epsg=self.map_epsg
+            if epsg is not None and (type(epsg) is not int or epsg not in KNOWN_EPSG):
+                raise ValueError("Nieobsługiwany układ EPSG dla eksportu SHP.")
+            entries=(entry for entry in self._entries if bounds is None or _intersects(entry.bbox,bounds))
+            content=export_archive(((entry.fid,entry.obj) for entry in entries),epsg=epsg)
+            name=_display_name(self._doc.filename)
+            return name[:-4]+"_SHP.zip",content
 
     def export_dxf(self, document_token: str, bounds=None) -> tuple[str, bytes]:
         """Editable R2010 DXF with native X/Y, geometry/description layers.
