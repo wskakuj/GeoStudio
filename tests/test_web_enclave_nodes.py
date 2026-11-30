@@ -336,6 +336,10 @@ def test_collapse_returns_current_parent_id_when_child_is_before_parent():
     result=ws.delete_vertex("f0",0,shared=False,**auth(ws))
     assert result["selectedId"]=="f0"
     assert result["object"]["sourceUid"]=="OUTER"
+    assert ws.step_history("undo",**auth(ws))["selectedId"]=="f0"
+    assert ws.details("f0")["sourceUid"]==uid
+    assert ws.step_history("redo",**auth(ws))["selectedId"]=="f0"
+    assert ws.details("f0")["sourceUid"]=="OUTER"
 
 
 def test_final_enclave_click_reselects_current_parent_in_browser():

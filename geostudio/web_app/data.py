@@ -3126,9 +3126,15 @@ class PreviewWorkspace:
                 item = self._history.redo()
             else:
                 raise ValueError("Nieznana operacja historii.")
+            selection={}
             if item is not None:
                 self._revision += 1
-            return {**self._editing_status(), "changed": item is not None}
+                if item.label=="Usunięcie enklawy i wypełnienie otworu":
+                    uids=item.selection_before if direction=="undo" else item.selection_after
+                    uid=uids[0] if uids else None
+                    obj=self._doc.by_id.get(uid)
+                    selection["selectedId"]=self._object_id.get(id(obj)) if obj else None
+            return {**self._editing_status(), "changed": item is not None,**selection}
 
 
 

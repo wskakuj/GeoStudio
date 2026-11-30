@@ -470,7 +470,13 @@
       });
       updateEditState(response);
       if(response.changed) {
-        await refreshEditedDocument(state.active);
+        if(Object.prototype.hasOwnProperty.call(response,"selectedId")){
+          state.active=null;state.detail=null;state.pinned.clear();
+          state.selectedVertex=null;state.lastPick=null;state.hoverInsert=null;
+          state.selectionRequest++;
+          await refreshEditedDocument(response.selectedId);
+          updateSelectionCount();
+        }else await refreshEditedDocument(state.active);
         notifyHost();
         inform(direction==="undo"?"Cofnięto zmianę w kopii.":"Ponowiono zmianę w kopii.");
       }
@@ -4539,7 +4545,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       :"Wspólne węzły: wyłączone";
     $("geometry-help").textContent="P · Aktywny kod: "+code+
       ". Środkowy przycisk myszy lub Delete usuwa węzeł; przeciągnij, żeby przesunąć; "+
-      "dwuklik na krawędzi dodaje węzeł. Pusty trójkątny otwór zniknie po usunięciu węzła; ostatni węzeł zaznaczonej trójkątnej enklawy usuwa ją i wypełnia jej otwór. "+link+". Inne kody bez zmian.";
+      "dwuklik na krawędzi dodaje węzeł. Pusty trójkątny otwór zniknie po usunięciu węzła; gdy zaznaczona enklawa ma trzy węzły, kolejne usunięcie węzła usuwa ją i wypełnia otwór. "+link+". Inne kody bez zmian.";
   }
   function updateDeleteNodeButton() {
     const enabled=state.tool==="nodes"&&state.meta&&state.detail?.closed&&
