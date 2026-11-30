@@ -140,7 +140,48 @@ class LocalRecoveryStore:
     def candidate(self,source: Path,source_sha: str) -> dict | None:
         return self.candidate_source(self._key(source),source_sha)
 
-    def latest_for_source(self,source_key,source_sha):
+    def _skip_marker(self, generation: str) -> Path:
+        # Use the exact validated generation, never a source name or path.
+        if (not isinstance(generation,str) or
+                not re.fullmatch(r"[0-9a-f]{24}\.[0-9a-f]{16}\.MAP",generation)):
+            raise ValueError("Nieprawidłowa wersja kopii awaryjnej.")
+        return self.directory/(generation+".skipped")
+
+    def _is_skipped(self, manifest) -> bool:
+        try:
+            with self._skip_marker(manifest["mapFile"]).open("rb") as marker:
+                return marker.read(32)==b"skipped\n"
+        except OSError:
+            return False
+
+    def skip_entries(self, entries) -> dict:
+        """Remember only the displayed generations; keep every recovery file.
+
+        Separate atomic markers preserve compatibility with older manifests.
+        A newer checkpoint uses a different generation and cannot be hidden
+        by a stale dialog or a previously skipped copy.
+        """
+        if not isinstance(entries,list) or len(entries)>20:
+            raise ValueError("Nieprawidłowa lista kopii awaryjnych.")
+        for entry in entries:
+            if not isinstance(entry,dict) or set(entry)!={"key","generation"}:
+                raise ValueError("Nieprawidłowy opis kopii awaryjnej.")
+            key,generation=entry["key"],entry["generation"]
+            self._key_index(key)
+            self._skip_marker(generation)
+            if not generation.startswith(key+"."):
+                raise ValueError("Wersja kopii nie pasuje do identyfikatora.")
+        with _STORE_LOCK:
+            skipped=0
+            for entry in entries:
+                manifest=self._metadata_key(entry["key"])
+                if manifest is None or manifest["mapFile"]!=entry["generation"]:
+                    continue
+                _atomic_new(self._skip_marker(manifest["mapFile"]),b"skipped\n")
+                skipped+=1
+            return {"skipped":skipped,"changed":len(entries)-skipped}
+
+    def latest_for_source(self,source_key,source_sha,*,include_skipped=True):
         """Find the newest verified journal for this exact input, including v1."""
         with _STORE_LOCK:
             records=[]
@@ -150,7 +191,8 @@ class LocalRecoveryStore:
                     continue
                 meta=self._metadata_key(key)
                 if (meta and meta.get("sourceKey",key)==source_key and
-                        meta["sourceHash"]==source_sha):
+                        meta["sourceHash"]==source_sha and
+                        (include_skipped or not self._is_skipped(meta))):
                     records.append((meta["savedAt"],key))
             for _,key in sorted(records,reverse=True):
                 found=self._load_key(key,source_sha)
@@ -158,8 +200,8 @@ class LocalRecoveryStore:
                     return key,found
             return None
 
-    def candidate_source(self,source_key,source_sha):
-        found=self.latest_for_source(source_key,source_sha)
+    def candidate_source(self,source_key,source_sha,*,include_skipped=True):
+        found=self.latest_for_source(source_key,source_sha,include_skipped=include_skipped)
         if found is None:
             return None
         key,(meta,raw,_)=found
@@ -173,9 +215,10 @@ class LocalRecoveryStore:
         return {"available":True,"savedAt":manifest["savedAt"],
                 "revision":manifest["revision"],"bytes":len(map_bytes)}
 
-    def entries(self,limit=20) -> list[dict]:
-        """Only named, checksum-verified local snapshots are offered at startup.
-        Legacy journals remain available through reopening their source MAP.
+    def entries(self,limit=20,*,include_skipped=True) -> list[dict]:
+        """List named, checksum-verified local snapshots.
+        Automatic offers exclude skipped generations; the manual catalog
+        can still recover them. Legacy journals remain available through reopening their source MAP.
         No path to an original MAP is returned or opened by this catalog.
         """
         with _STORE_LOCK:
@@ -185,7 +228,8 @@ class LocalRecoveryStore:
                 if not re.fullmatch(r"[0-9a-f]{24}",key):
                     continue
                 meta=self._metadata_key(key)
-                if meta and "sourceName" in meta:
+                if (meta and "sourceName" in meta and
+                        (include_skipped or not self._is_skipped(meta))):
                     records.append((meta["savedAt"],key))
             result=[]
             for _,key in sorted(records,reverse=True):
@@ -193,9 +237,12 @@ class LocalRecoveryStore:
                 if loaded is None:
                     continue
                 meta,raw,_=loaded
+                skipped=self._is_skipped(meta)
+                if skipped and not include_skipped:
+                    continue
                 result.append({"key":key,"generation":meta["mapFile"],
                     "name":meta["sourceName"],"savedAt":meta["savedAt"],
-                    "revision":meta["revision"],"bytes":len(raw)})
+                    "revision":meta["revision"],"bytes":len(raw),"skipped":skipped})
                 if len(result)>=limit:
                     break
             return result
@@ -224,6 +271,11 @@ class LocalRecoveryStore:
             removed=True
         except OSError:
             pass
+        if manifest is not None:
+            try:
+                self._skip_marker(manifest["mapFile"]).unlink()
+            except OSError:
+                pass
         return removed
 
     def save(self,source: Path,source_sha: str,
@@ -281,6 +333,8 @@ class LocalRecoveryStore:
                 if previous[field] not in (map_name,topo_name):
                     try:(self.directory/previous[field]).unlink()
                     except OSError:pass
+            try:self._skip_marker(previous["mapFile"]).unlink()
+            except OSError:pass
         return {"saved":True,"revision":revision,
                 "bytes":len(map_bytes),"savedAt":manifest["savedAt"],
                 "generation":map_name}

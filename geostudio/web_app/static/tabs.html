@@ -43,12 +43,12 @@
 <dialog id="recovery-dialog" class="update-card" aria-labelledby="recovery-title">
   <header class="update-heading"><div><small>GEOSTUDIO · KOPIE AWARYJNE</small>
     <h2 id="recovery-title">Odzyskaj niezapisane zmiany</h2></div></header>
-  <p>GeoStudio znalazło lokalne kopie poprzedniej pracy. Wybierz mapę do odzyskania. Oryginał na dysku nie zostanie zmieniony.</p>
+  <p>GeoStudio znalazło lokalne kopie poprzedniej pracy. Wybierz mapę do odzyskania lub pomiń wszystkie pokazane kopie. Pominięte kopie nadal znajdziesz pod przyciskiem „Odzyskaj zmiany”. Oryginał na dysku nie zostanie zmieniony.</p>
   <label for="recovery-list">Dostępne kopie</label>
   <select id="recovery-list" size="5" class="recovery-list" aria-label="Dostępne kopie awaryjne"></select>
   <p id="recovery-status" role="status" aria-live="polite"></p>
   <footer class="update-footer"><div class="update-actions">
-    <button type="button" id="recovery-later" class="update-later">Później</button>
+    <button type="button" id="recovery-later" class="update-later">Pomiń</button>
     <button type="button" id="recovery-restore" class="update-install">Odzyskaj wybraną mapę</button>
   </div></footer>
 </dialog>

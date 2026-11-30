@@ -223,7 +223,9 @@ class DocumentNativeBridge:
         finally:
             self._registry.end_operation()
 
-    def list_recoveries(self):
+    def list_recoveries(self, automatic=False):
+        if type(automatic) is not bool:
+            raise ValueError("Nieprawidłowy tryb listy kopii awaryjnych.")
         if not self._registry.recovery_enabled:
             return []
         if self._access_gate is not None and not self._access_gate.allows_native("restore_saved_session"):
@@ -239,8 +241,18 @@ class DocumentNativeBridge:
                 continue
             if session.workspace.editing_status().get("dirty") and session.native._recovery_generation:
                 active.add(session.native._recovery_key)
-        return [r for r in LocalRecoveryStore(preference_file().parent/"recovery").entries()
-                if r["key"] not in active]
+        return [r for r in LocalRecoveryStore(preference_file().parent/"recovery").entries(
+                    include_skipped=not automatic) if r["key"] not in active]
+
+    def skip_recoveries(self, entries):
+        """Persist a dismissal locally without deleting or restoring any MAP."""
+        if not self._registry.recovery_enabled:
+            raise ValueError("Kopie awaryjne są niedostępne.")
+        if self._access_gate is not None and not self._access_gate.allows_native("restore_saved_session"):
+            raise PermissionError("Odzyskiwanie wymaga aktywnego dostępu.")
+        from .native_picker import preference_file
+        from .recovery import LocalRecoveryStore
+        return LocalRecoveryStore(preference_file().parent/"recovery").skip_entries(entries)
 
     def change_account(self) -> dict:
         """Open a fresh login without killing this potentially dirty workspace."""

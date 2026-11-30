@@ -192,3 +192,161 @@ def test_recovery_button_shares_tab_toolbar_style():
         assert rule in shared
     assert "#compare-maps:hover:not(:disabled),#recover-maps:hover:not(:disabled){background:var(--active)}" in css
     assert "[hidden]{display:none!important}" in css
+
+
+def _dismissal(record):
+    return {field:record[field] for field in ("key","generation")}
+
+
+def test_skip_displayed_recoveries_persists_without_removing_backups(local,tmp_path,monkeypatch):
+    cfg,store,pending=local
+    src=tmp_path/"mapa.MAP"
+    src.write_bytes(map_bytes())
+    monkeypatch.setattr(native_picker.NativeMapPicker,"_choose_path",lambda self:str(src))
+    registry=documents.DocumentRegistry(recovery_enabled=True)
+    ids=[registry.initial_id,registry.create()]
+    bridge=documents.DocumentNativeBridge(registry)
+    for key,value in zip(ids,["one","two"]):
+        bridge.document_call(key,"open_map",[])
+        change(registry.get(key).workspace,value)
+    assert bridge._allow_window_close()
+    fresh=documents.DocumentNativeBridge(documents.DocumentRegistry(recovery_enabled=True))
+    offered=fresh.list_recoveries(True)
+    assert len(offered)==2
+    before={r["key"]:store.load_key(r["key"]) for r in offered}
+    assert fresh.skip_recoveries([_dismissal(r) for r in offered])=={"skipped":2,"changed":0}
+    assert LocalRecoveryStore(store.directory).entries(include_skipped=False)==[]
+    restarted=documents.DocumentRegistry(recovery_enabled=True)
+    ui=documents.DocumentNativeBridge(restarted)
+    assert ui.list_recoveries(True)==[]
+    manual=ui.list_recoveries()
+    assert len(manual)==2 and all(r["skipped"] for r in manual)
+    assert all(store.load_key(r["key"])==before[r["key"]] for r in manual)
+    # Opening the original MAP must not bypass the dismissal.
+    opened=ui.document_call(restarted.initial_id,"open_map",[])
+    assert "recoveryAvailable" not in opened["metadata"]
+    assert src.read_bytes()==map_bytes()
+    # New edits to the source create a separate, unskipped journal.
+    session=restarted.get(restarted.initial_id)
+    change(session.workspace,"new unsaved work")
+    assert ui._allow_window_close()
+    next_start=documents.DocumentNativeBridge(documents.DocumentRegistry(recovery_enabled=True))
+    offered=next_start.list_recoveries(True)
+    assert len(offered)==1 and not offered[0]["skipped"]
+    assert GeoMap(store.load_key(offered[0]["key"])[1]).by_id["DZ-1"].fields["A1"]=="new unsaved work"
+    assert len(next_start.list_recoveries())==3
+
+
+def test_recovered_skipped_copy_is_offered_again_only_after_new_edits(local):
+    cfg,store,pending=local
+    first=documents.DocumentRegistry(recovery_enabled=True)
+    session=first.get(first.initial_id)
+    session.native._open_uploaded(map_bytes(),"upload.MAP")
+    change(session.workspace,"before skip")
+    assert documents.DocumentNativeBridge(first)._allow_window_close()
+    old=store.entries()[0]
+    store.skip_entries([_dismissal(old)])
+    # Manual restoration alone does not rewrite a skipped generation.
+    second=documents.DocumentRegistry(recovery_enabled=True)
+    ui=documents.DocumentNativeBridge(second)
+    ui.document_call(second.initial_id,"restore_saved_session",[old["key"],old["generation"]])
+    assert ui._allow_window_close()
+    assert store.entries(include_skipped=False)==[]
+    assert store.entries()[0]["generation"]==old["generation"]
+    third=documents.DocumentRegistry(recovery_enabled=True)
+    ui=documents.DocumentNativeBridge(third)
+    ui.document_call(third.initial_id,"restore_saved_session",[old["key"],old["generation"]])
+    change(third.get(third.initial_id).workspace,"after skip")
+    assert ui._allow_window_close()
+    new=store.entries(include_skipped=False)[0]
+    assert new["key"]==old["key"] and new["generation"]!=old["generation"]
+    assert store.skip_entries([_dismissal(old)])=={"skipped":0,"changed":1}
+    assert store.entries(include_skipped=False)==[new]
+    assert GeoMap(store.load_key(new["key"])[1]).by_id["DZ-1"].fields["A1"]=="after skip"
+    assert not store._skip_marker(old["generation"]).exists()
+
+
+def test_skip_does_not_hide_unlisted_or_invalid_generations(local):
+    from hashlib import sha256
+    cfg,store,pending=local
+    source=sha256(map_bytes()).hexdigest()
+    a,b="a"*24,"b"*24
+    for key in (a,b):
+        store.save_key(key,source,map_bytes(),b"{}",1,name="upload.MAP")
+    records={r["key"]:r for r in store.entries()}
+    with pytest.raises(ValueError):
+        store.skip_entries([_dismissal(records[a]),{"key":b,"generation":"../bad.MAP"}])
+    assert len(store.entries(include_skipped=False))==2
+    with pytest.raises(ValueError):
+        store.skip_entries([{"key":a,"generation":records[b]["generation"]}])
+    store.skip_entries([_dismissal(records[a])])
+    assert [r["key"] for r in store.entries(include_skipped=False)]==[b]
+    # Marker files do not change journal validation or physical bytes.
+    assert store.load_key(a)[1]==map_bytes()
+    assert store.discard_key(a,generation=records[a]["generation"])
+    assert not store._skip_marker(records[a]["generation"]).exists()
+
+
+def test_skip_recovery_requires_access_and_local_recovery(local):
+    registry=documents.DocumentRegistry(recovery_enabled=True)
+    class Denied:
+        def allows_native(self,operation):
+            return False
+    ui=documents.DocumentNativeBridge(registry,access_gate=Denied())
+    with pytest.raises(PermissionError):
+        ui.skip_recoveries([])
+    with pytest.raises(ValueError):
+        documents.DocumentNativeBridge(documents.DocumentRegistry()).skip_recoveries([])
+
+
+def test_recovery_skip_ui_persists_displayed_list_before_closing():
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    root=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
+    html=(root/"tabs.html").read_text("utf-8")
+    assert 'id="recovery-later" class="update-later">Pomiń</button>' in html
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const code=fs.readFileSync(process.argv[1],"utf8");
+assert.ok(code.includes("const available=await refreshRecovery(true)"));
+const section=code.slice(code.indexOf('  const recoveryDialog=$("recovery-dialog");'),
+  code.indexOf("  async function initVersionBadge()"));
+const listeners={},options=[];
+const elements={
+  "recovery-dialog":{open:true,close(){this.open=false;},addEventListener(k,f){listeners[k]=f;}},
+  "recover-maps":{},"recovery-list":{replaceChildren(){options.length=0;},append(o){options.push(o);}},
+  "recovery-restore":{},"recovery-later":{},"recovery-status":{}
+};
+for(const el of Object.values(elements))if(!el.addEventListener)el.addEventListener=()=>{};
+const records=[{key:"one",generation:"first",name:"MAP 1",savedAt:"2026-01-01",revision:1},
+  {key:"two",generation:"second",name:"MAP 2",savedAt:"2026-01-02",revision:2}];
+const calls=[];
+let finish,fail=false;
+const bridge={async list_recoveries(automatic){calls.push(automatic);return records;},
+  skip_recoveries(entries){calls.push(entries);return new Promise((resolve,reject)=>{
+    finish=()=>fail?reject(Error("disk full")):resolve({skipped:2,changed:0});});}};
+const api=new Function("$","waitForBridge","document","accessActive",section+
+  "\nreturn {refreshRecovery,skipRecovery};")(
+  k=>elements[k],async()=>bridge,{createElement(){return {};}},true);
+(async()=>{
+  assert.equal(await api.refreshRecovery(true),true);
+  assert.equal(calls[0],true);
+  let skipping=api.skipRecovery();await Promise.resolve();
+  assert.equal(elements["recovery-dialog"].open,true);
+  assert.equal(elements["recovery-restore"].disabled,true);
+  assert.deepEqual(calls[1],[{key:"one",generation:"first"},{key:"two",generation:"second"}]);
+  finish();await skipping;
+  assert.equal(elements["recovery-dialog"].open,false);
+  await api.refreshRecovery();
+  assert.equal(calls[2],false);
+  elements["recovery-dialog"].open=true;fail=true;
+  skipping=api.skipRecovery();await Promise.resolve();finish();await skipping;
+  assert.equal(elements["recovery-dialog"].open,true);
+  assert.match(elements["recovery-status"].textContent,/disk full/);
+  assert.equal(elements["recovery-later"].disabled,false);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+    result=subprocess.run([node,"-e",script,str(root/"tabs.js")],
+                          capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
