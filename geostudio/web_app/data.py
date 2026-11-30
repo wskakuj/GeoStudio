@@ -32,8 +32,8 @@ from geostudio.web_app.topology_safety import rings_overlap, rings_contact, ring
 from geostudio.web_app.geometry_6a import (polygon_of, geometry_of, visible_difference,
     shape_parts, split_simple, merge_simple, merge_multipart, rings_from_shape,
     creation_overlap)
-from geostudio.web_app.ring_nodes import (enclave_neighbors, edit_multipart,
-    before_shapes, validate_added_area)
+from geostudio.web_app.ring_nodes import (enclave_neighbors, enclave_collapse_target,
+    edit_multipart, before_shapes, validate_added_area)
 from geostudio.interactions import find_snap, closest_point_on_edge, polygon_is_valid
 from geostudio.library_render import (native_fill_color,parse_cdf,
     cdf_for_object,parse_lay_pen_styles,lay_for_code,parse_sym_primitives,
@@ -2951,6 +2951,46 @@ class PreviewWorkspace:
                 "object": self.details(fid),
             }
 
+    def _collapse_triangular_enclave(self,obj,parent_uid,hole_index):
+        """Remove a selected triangular enclave and fill its exact hole.
+
+        Both native geometries and child-specific presentation metadata are
+        edited together. The former parent+child coverage must be identical
+        after collapse; other same-code objects may not be overlapped.
+        """
+        uid=obj.uid
+        parent=self._doc.by_id[parent_uid]
+        before={parent_uid:geometry_of(parent)}
+        expected=before[parent_uid].union(geometry_of(obj))
+        foreign_before=self._foreign_code_digest(self._doc,obj.code)
+        with self._history.begin("Usunięcie enklawy i wypełnienie otworu",
+                                 selection_before=(uid,)) as transaction:
+            if edit_multipart(self._doc,parent_uid,fill_hole=hole_index)!=1:
+                raise ValueError("Nie udało się bezpiecznie wypełnić otworu.")
+            self._doc.delete_objects([uid])
+            self._styles[TOPOLOGY_STACK_KEY]={"uids":[u for u in self._overlay_uids() if u!=uid]}
+            self._styles.pop(uid,None)
+            self._label_positions.pop(uid,None)
+            validate_added_area(self._doc,before,obj.code)
+            if not geometry_of(self._doc.by_id[parent_uid]).equals(expected):
+                raise ValueError("Wypełnienie otworu zmieniłoby zasięg obu poligonów.")
+            if self._foreign_code_digest(self._doc,obj.code)!=foreign_before:
+                raise ValueError("Wykryto zmianę innego kodu. Cofnięto operację.")
+            transaction.set_selection_after((parent_uid,))
+        self._reindex(self._doc,self._doc.filename)
+        self._revision+=1
+        self._objects_preview_key=""
+        self._move_preview_key=""
+        self._bulk_preview_key=""
+        selected_id=self._object_id[id(self._doc.by_id[parent_uid])]
+        return {**self._editing_status(),"changed":True,
+                "sourceCode":obj.code,"foreignCodesProtected":True,
+                "removedSameCodeVertices":0,"removedHoles":1,
+                "removedEnclave":uid,"selectedId":selected_id,
+                "affected":[uid,parent_uid],
+                "affectedObjects":[{"uid":u,"code":obj.code} for u in (uid,parent_uid)],
+                "object":self.details(selected_id)}
+
     def delete_vertex(self, fid: str, index: int, *,
                       shared: bool, document_token: str, revision: int) -> dict:
         """Remove selected native P vertex, protecting other codes and topology.
@@ -2976,9 +3016,13 @@ class PreviewWorkspace:
                 raise ValueError("Niejednoznaczny identyfikator :ID obiektu.")
             if not obj.is_closed or index not in obj.vertex_indices:
                 raise ValueError("Wskaż istniejący węzeł zamkniętego poligonu.")
-            if len(obj.points) <= 4:
-                raise ValueError("Nie można usunąć węzła z poligonu trójkątnego.")
             selected = obj.points[index]
+            if len(obj.ring_indices)==1 and len(obj.ring_indices[0])==4:
+                target=enclave_collapse_target(self._doc,obj,index,
+                    self._index.nearby(selected.x,selected.y,.002))
+                if target is not None:
+                    return self._collapse_triangular_enclave(obj,*target)
+                raise ValueError("Nie można usunąć węzła z poligonu trójkątnego, który nie jest enklawą z pasującym otworem.")
             removals: dict[str, set[int]] = {obj.uid: {index}}
             enclave=enclave_neighbors(self._doc,obj,index,
                 self._index.nearby(selected.x,selected.y,.002))
@@ -3012,6 +3056,12 @@ class PreviewWorkspace:
                                 "Sąsiedni poligon tego samego kodu ma wspólną "
                                 "krawędź bez węzła. Dodaj najpierw jego punkt "
                                 "lub wyłącz tryb wspólnych węzłów.")
+            # A selected parent hole cannot implicitly delete a live child.
+            # Select the child itself to collapse its final triangle.
+            for uid in enclave.intersection(removals):
+                neighbor=self._doc.by_id[uid]
+                if len(neighbor.ring_indices)==1 and len(neighbor.ring_indices[0])==4:
+                    raise ValueError("Otwór zawiera trójkątną enklawę. Zaznacz mały poligon i usuń jego węzeł, aby wypełnić otwór.")
             for uid in removals:
                 candidate = self._doc.by_id.get(uid)
                 if (candidate is None or candidate.code != obj.code or

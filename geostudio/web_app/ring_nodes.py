@@ -81,6 +81,29 @@ def enclave_neighbors(doc,obj,index,candidates):
     return {other.uid}
 
 
+def enclave_collapse_target(doc,obj,index,candidates):
+    """The selected simple triangle can disappear only into its exact hole.
+
+    Return the native parent ID and a vertex on the matching hole. No
+    unrelated triangle, exterior island or approximate match is deletable
+    by this gesture. A hole with extra collinear nodes can still be filled.
+    """
+    rings=obj.ring_indices
+    if len(rings)!=1 or len(rings[0])!=4 or index not in rings[0][:-1]:
+        return None
+    neighbors=enclave_neighbors(doc,obj,index,candidates)
+    if not neighbors:
+        return None
+    parent=doc.by_id[next(iter(neighbors))]
+    shapes=_rings(parent)
+    child=geometry_of(obj)
+    matches=[i for i,shape in enumerate(shapes)
+             if shape.equals(child) and _depth(shapes,i)%2==1]
+    if len(matches)!=1:
+        return None
+    return parent.uid,parent.ring_indices[matches[0]][0]
+
+
 def _coordinates(raw,x,y):
     match=POINT_RE.match(raw.rstrip(b"\r\n"))
     eol=raw[len(raw.rstrip(b"\r\n")):]
@@ -101,17 +124,19 @@ def _new(raw,x,y):
     return f"P {int(match.group(1))}   {x:.3f}   {y:.3f}".encode("ascii")+eol
 
 
-def edit_multipart(doc,uid,*,moves=None,insert=None,delete=None):
+def edit_multipart(doc,uid,*,moves=None,insert=None,delete=None,fill_hole=None):
     """Edit one multipart object; return 1 only when an empty hole is removed.
 
     Each unique native vertex is addressable by its original raw P index.
     A triangular hole may be removed; a triangular exterior never may.
+    The dedicated fill_hole operation removes a whole matched hole, including
+    any extra collinear vertices, during an atomic enclave collapse.
     The caller checks whether added area would overlap another same-code
     polygon before committing the history transaction.
     """
     obj=doc.by_id[uid]
     parts=obj.ring_indices
-    if len(parts)<2 or sum(v is not None for v in (moves,insert,delete))!=1:
+    if len(parts)<2 or sum(v is not None for v in (moves,insert,delete,fill_hole))!=1:
         raise ValueError("Nieprawidłowa edycja konturu wieloczęściowego.")
     indices=[i for part in parts for i in part]
     if indices!=list(range(len(indices))):
@@ -163,8 +188,8 @@ def edit_multipart(doc,uid,*,moves=None,insert=None,delete=None):
         coords[r][i+1:i+1]=new
         rows[r][i+1:i+1]=[_new(rows[r][i],x,y) for x,y in new]
     else:
-        r,i=locate(delete)
-        if len(coords[r])<=3:
+        r,i=locate(fill_hole if fill_hole is not None else delete)
+        if fill_hole is not None or len(coords[r])<=3:
             if _depth(old,r)%2!=1:
                 raise ValueError("Nie można usunąć węzła z poligonu trójkątnego.")
             if any(_relation(old[r],other)=="contains"
