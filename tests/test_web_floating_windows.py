@@ -250,13 +250,18 @@ for(const name of ['create','line','calibration']){
  const field=fields[(name==='calibration'?'raster-visual':name)+'-dialog'];
  floatingWindows[name]={show(){field.open=true;},close(){field.close();}};
 }
-const canvas={style:{}},shell={classList:{remove(){}}};
+let captured=7;
+const removedClasses=[];
+const canvas={style:{},hasPointerCapture:id=>id===captured,
+ releasePointerCapture:id=>{assert.equal(id,captured);captured=null;}};
+const shell={classList:{remove:name=>removedClasses.push(name)}};
 let cancelled=0;
 const f=new Function('state','$','gcpView','raster','floatingWindows','canvas','shell',
  'requestDraw','updateEditState','updateGcpUi','cancelSheetTransforms','inform',
  'let drawingAttributeEpoch=0,drawingInspectionDrag=null,attributeSave=null;'+
  part('  function drawingAttributesOpen()','  function setupFloatingWindows()')+
  part('  function clearAutoCalibration(){','  async function startAutoCalibration(){')+
+ part('  function cancelBlockRectangle(){','  function drawBlockRectangle(){')+
  part('  function openVisualCalibration(){','  function gcpMapPoint(')+
  'return {openDrawingAttributes,openVisualCalibration,inspectMapDuringAttributes};')(
  state,id=>fields[id],gcpView,raster,floatingWindows,canvas,shell,
@@ -266,7 +271,13 @@ f.openDrawingAttributes('create');assert.equal(fields['create-dialog'].open,true
 state.editBusy=true;f.openVisualCalibration();
 assert.equal(gcpView.open,false,'Saving a drawing cannot be interrupted by calibration');
 assert.equal(fields['create-dialog'].open,true);
-state.editBusy=false;f.openVisualCalibration();
+state.editBusy=false;
+state.blockRectPicking=true;state.blockRectDrag={id:7};
+f.openVisualCalibration();
+assert.equal(state.blockRectPicking,false,'Calibration cancels rectangle picking');
+assert.equal(state.blockRectDrag,null);
+assert.equal(captured,null,'Calibration releases the rectangle pointer');
+assert.ok(removedClasses.includes('block-rect-picking'));
 assert.equal(fields['create-dialog'].open,false);assert.equal(gcpView.open,true);
 assert.equal(fields['raster-visual-dialog'].open,true);assert.equal(cancelled,1);
 const click={target:canvas,preventDefault(){throw Error('Attributes stole a GCP click');}};

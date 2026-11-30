@@ -100,6 +100,11 @@ def test_tls_contexts_exist():
 def test_gcp_magnet_and_crosshair_in_client():
     assert "function gcpSnapPoint(world,altKey){" in JS
     assert "const GCP_SNAP_PX=26;" in JS
-    assert "function paintCrosshair(){" in JS
-    assert 'for(const [color,width] of [["#0b1a26",3],["#ffffff",1.4]])' in JS
-    assert "paintCrosshair();" in JS
+    css = Path("geostudio/web_app/static/styles.css").read_text(encoding="utf-8")
+    assert '--gs-crosshair: url("data:image/svg+xml,' in css
+    assert '#map-canvas { touch-action:none; outline:0; cursor:var(--gs-crosshair); }' in css
+    assert '#raster-gcp-canvas{cursor:var(--gs-crosshair);}' in css
+    assert 'canvas.style.cursor=close?"grab":gcpView.waiting?"var(--gs-crosshair)":"";' in JS
+    assert '>=0?"grab":"var(--gs-crosshair)";' in JS
+    assert '$("raster-gcp-canvas").style.cursor="var(--gs-crosshair)";' in JS
+    assert "paintCrosshair();" not in JS
