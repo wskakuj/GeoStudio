@@ -248,6 +248,7 @@ class PreviewWorkspace:
         self._revision = 0
         self._document_token = ""
         self._bulk_preview_key = ""
+        self._literation_preview = None
         self._replace_preview_key = ""
         self._move_preview_key = ""
         self._objects_preview_key = ""
@@ -273,6 +274,7 @@ class PreviewWorkspace:
             self._revision = 0
             self._document_token = token_hex(16)
             self._bulk_preview_key = ""
+            self._literation_preview = None
             self._move_preview_key = ""
             self._objects_preview_key = ""
             self._trace_batch_preview = None
@@ -1589,6 +1591,41 @@ class PreviewWorkspace:
                 **self._editing_status(),
             },
         }
+
+    def preview_literation(self,tolerance,*,document_token,revision):
+        from .literowanie import plan_literation
+        with self._lock:
+            self._require_edit(document_token,revision)
+            self._literation_preview=None
+            report=plan_literation(self._doc,tolerance)
+            key=token_hex(24)
+            self._literation_preview=(document_token,revision,key,report)
+            return {**self._editing_status(),**report,"previewKey":key}
+
+    def apply_literation(self,tolerance,*,document_token,revision,preview_key):
+        from .literowanie import apply_literation,validated_tolerance
+        with self._lock:
+            self._require_edit(document_token,revision)
+            tol=validated_tolerance(tolerance)
+            plan=self._literation_preview
+            if (not plan or not isinstance(preview_key,str) or
+                    plan[:3]!=(document_token,revision,preview_key) or
+                    plan[3]["tolerance"]!=tol):
+                raise RuntimeError("Podgląd literowania wygasł. Oblicz go ponownie.")
+            self._literation_preview=None
+            report=plan[3]
+            if not report["canApply"]:
+                return {**self._editing_status(),"changed":False,"changedObjects":0}
+            foreign=self._foreign_code_digest(self._doc,"5310")
+            with self._history.begin("Literowanie wydzieleń ("+str(report["changedObjects"])+")"):
+                added=apply_literation(self._doc,report)
+                if self._foreign_code_digest(self._doc,"5310")!=foreign:
+                    raise ValueError("Wykryto zmianę innego kodu. Cofnięto literowanie.")
+            self._reindex(self._doc,self._doc.filename)
+            self._revision+=1
+            return {**self._editing_status(),"changed":True,
+                    "changedObjects":report["changedObjects"],"nativeLabelsAdded":added,
+                    "selected":report["selected"],"complexes":report["complexes"]}
 
     def preview_bulk_fields(self, ids: list[str], changes: dict, *,
                             document_token: str, revision: int) -> dict:
@@ -3142,7 +3179,7 @@ class PreviewWorkspace:
                                filename: str, extension: str,
                                content: bytes) -> str:
         """One-use, bounded browser-generated image buffer for native Save As."""
-        valid={"png","jpg","tif","dxf","pdf","zip"}
+        valid={"png","jpg","tif","dxf","pdf","zip","csv"}
         if (extension not in valid or not isinstance(filename,str)
                 or len(filename)>140 or filename in {".",".."}
                 or any(ch in filename for ch in "/\\\0\r\n")

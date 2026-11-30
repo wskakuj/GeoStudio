@@ -834,6 +834,29 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError,TypeError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.post("/api/literowanie/preview")
+    async def literowanie_preview(request: Request):
+        payload=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.preview_literation,payload.get("tolerance"),
+                document_token=payload.get("documentToken"),revision=payload.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/literowanie/apply")
+    async def literowanie_apply(request: Request):
+        payload=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.apply_literation,payload.get("tolerance"),
+                document_token=payload.get("documentToken"),revision=payload.get("revision"),
+                preview_key=payload.get("previewKey"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.post("/api/bulk/preview")
     async def bulk_preview(request: Request):
         payload = await edit_payload(request, 256 * 1024)

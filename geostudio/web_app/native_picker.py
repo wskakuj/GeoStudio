@@ -577,7 +577,7 @@ class NativeMapPicker:
         original MAP. The dialog process returns only the selected path.
         """
         suggested,extension,data=self._workspace.generated_export(ticket)
-        known={"png":"PNG","jpg":"JPG","tif":"TIFF","dxf":"DXF","pdf":"PDF","zip":"SHP (ZIP)"}
+        known={"png":"PNG","jpg":"JPG","tif":"TIFF","dxf":"DXF","pdf":"PDF","zip":"SHP (ZIP)","csv":"Raport CSV"}
         if extension not in known:
             raise ValueError("Niedozwolony typ eksportu.")
         directory=(self._source_path.parent if self._source_path

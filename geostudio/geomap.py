@@ -819,7 +819,8 @@ class GeoMap:
         return 0
 
     def ensure_native_label_records(self, uid: str,
-                                    donor_uids: list[str] | tuple[str, ...] = ()) -> int:
+                                    donor_uids: list[str] | tuple[str, ...] = (),
+                                    *, reparse: bool = True) -> int:
         """Keep the native L 1/2/3 label descriptors after building a polygon.
 
         GEO-MAP's label-placement records are *not* derived from :A1/:A2.
@@ -885,7 +886,8 @@ class GeoMap:
         if not starts:
             raise ValueError("Nie można bezpiecznie zakotwiczyć etykiet bez P.")
         self.lines[starts[0]:starts[0]]=to_insert
-        self._parse()
+        if reparse:
+            self._parse()
         return len(to_insert)
 
     def replace_polygon_components(self, uid: str,
