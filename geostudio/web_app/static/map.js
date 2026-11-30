@@ -1811,6 +1811,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       fields:Object.fromEntries(["a1","a2"].filter(key=>$("create-"+key).value)
         .map(key=>[key.toUpperCase(),$("create-"+key).value])),
       mergeSameA1:!!$("create-merge-a1")?.checked,
+      cutContained:true,
       points:state.drawPoints.map(p=>p.slice())
     };
     throw Error("Nieznana operacja.");
@@ -1901,7 +1902,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         (which==="copy"?"Utworzymy kopie: ":"Utworzymy poligon: ")+
         (which==="copy"?display(report.selected):"1")+
         "\nKody: "+codes+"\nPunkty P: "+display(report.vertexCount)+
-        "\nBez zmiany oryginalnych rekordów. Całość można cofnąć Ctrl+Z.";
+        (report.cutParent
+          ?"\nWycięcie otworu z większego poligonu: "+display(report.cutParent.holeAreaM2)+" m²."
+          :"\nBez zmiany oryginalnych rekordów.")+" Całość można cofnąć Ctrl+Z.";
       state.objectPreview={which,request,report};
       $(which+"-apply").disabled=!report.canApply;
     }catch(error){
@@ -1954,7 +1957,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       await refreshEditedDocument(null,{documentToken:result.documentToken,revision:result.revision});
       if(request.documentToken!==state.edit?.documentToken)return;
       updateSelectionCount();
-      inform(result.mergedSameA1
+      inform(result.cutParent
+        ?"Utworzono poligon i wycięto otwór w większym. Ctrl+Z cofa obie zmiany. Rysuj następny."
+        :result.mergedSameA1
         ?"Poligon utworzony i scalony z "+result.mergedSameA1+
           " wydzieleniem o tym samym A1. Rysuj następny — tryb N aktywny."
         :"Poligon utworzony. Rysuj następny — tryb N nadal aktywny.");
