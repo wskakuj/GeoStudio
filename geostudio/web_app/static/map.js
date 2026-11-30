@@ -4538,8 +4538,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       ?"Wspólne węzły i przyciąganie: tylko kod "+code
       :"Wspólne węzły: wyłączone";
     $("geometry-help").textContent="P · Aktywny kod: "+code+
-      ". Kliknij węzeł + Delete, aby usunąć; przeciągnij, żeby przesunąć; "+
-      "dwuklik na krawędzi dodaje węzeł. "+link+". Inne kody bez zmian.";
+      ". Środkowy przycisk myszy lub Delete usuwa węzeł; przeciągnij, żeby przesunąć; "+
+      "dwuklik na krawędzi dodaje węzeł. Pusty trójkątny otwór zniknie po usunięciu węzła. "+link+". Inne kody bez zmian.";
   }
   function updateDeleteNodeButton() {
     const enabled=state.tool==="nodes"&&state.meta&&state.detail?.closed&&
@@ -4584,7 +4584,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(tool==="nodes"&&(!state.detail||!state.detail.closed))
       inform("Tryb P: wybierz zamknięty poligon i przeciągnij jego węzeł.");
     else if(tool==="nodes")
-      inform("Tryb P: przeciągnij jeden z węzłów. Ctrl+Z cofa zmianę.");
+      inform("Tryb P: przeciągnij węzeł lub kliknij go kółkiem myszy, aby usunąć. Ctrl+Z cofa zmianę.");
     else if(tool==="link")
       inform("Łącznik 4100: kliknij punkt początkowy i końcowy — znak "+
         "powstanie w środku odcinka. Enter lub dwuklik kończy rysowanie.");
@@ -4871,10 +4871,17 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const pts=state.detail.points||[];
     return pts.length>1?pts.slice(0,-1):[];
   }
+  function editableVertexParts(){
+    const pts=editableVertices();
+    if(!pts.length)return [];
+    return Array.isArray(state.detail.vertexParts)
+      ?state.detail.vertexParts
+      :[Array.from({length:pts.length},(_,i)=>i)];
+  }
   function closestEditableVertex(screen) {
     let index=-1,best=11*11;
     const pts=editableVertices();
-    for(let i=0;i<pts.length;i++){
+    for(const i of editableVertexParts().flat()){
       const p=worldToScreen(...Object.values(nativeWorldPoint(pts[i])));
       const dist=(screen.x-p.x)**2+(screen.y-p.y)**2;
       if(dist<best){best=dist;index=i;}
@@ -4887,7 +4894,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!state.detail?.closed||state.detail.geometryTruncated)return null;
     const pts=state.detail.points||[];
     let best=null;
-    for(let i=0;i<pts.length-1;i++){
+    for(const i of editableVertexParts().flat()){
       if(pts[i].type===0)continue; // no hidden P0 component connector
       const a=nativeWorldPoint(pts[i]),b=nativeWorldPoint(pts[i+1]);
       const pa=worldToScreen(a.x,a.y),pb=worldToScreen(b.x,b.y);
@@ -4925,7 +4932,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(state.sharedNodes&&feature.code!==state.detail?.code)continue;
       // The neighbor that moves together with a dragged corner cannot be
       // the snap target of its own OLD, stationary boundary.
-      if(state.sharedNodes&&state.vertexDrag){
+      if(state.vertexDrag&&linkedNodeFeature(feature)){
         const activePoint=editableVertices()[state.vertexDrag.index];
         if(activePoint){
           const original=nativeWorldPoint(activePoint), bb=feature.bbox;
@@ -4970,6 +4977,32 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     return match?{point:match.point,kind:match.kind,code:match.code}
                 :{point:world,kind:null,code:null};
+  }
+  function linkedNodeFeature(feature){
+    if(feature.code!==state.detail?.code||feature.id===state.active)return false;
+    if(state.sharedNodes)return true;
+    const parts=editableVertexParts(),drag=state.vertexDrag;
+    if(!drag||(parts.length<2&&feature.geometry.length<2))return false;
+    const ring=parts.find(part=>part.includes(drag.index));
+    if(!ring)return false;
+    const pts=editableVertices();
+    const contour=ring.map(i=>{const p=nativeWorldPoint(pts[i]);return [p.x,p.y];});
+    contour.push(contour[0]);
+    const source=contour[ring.indexOf(drag.index)],bb=feature.bbox;
+    if(source[0]<bb[0]-.002||source[0]>bb[2]+.002||
+       source[1]<bb[1]-.002||source[1]>bb[3]+.002)return false;
+    // Exact hole/shell match, not a single coincident vertex. The backend
+    // also checks ring nesting and uses full-precision native geometry.
+    const parity=(all,selected,point)=>all.reduce((n,r)=>n+(r!==selected&&
+      containsPoint(r,point[0],point[1])?1:0),0)%2;
+    const activeParts=parts.map(part=>part===ring?contour:part.map(i=>{
+      const w=nativeWorldPoint(pts[i]);return [w.x,w.y];
+    }));
+    const activeDepth=parity(activeParts,contour,contour[0]);
+    return feature.geometry.some(other=>other.length>=4&&
+      parity(feature.geometry,other,other[0])!==activeDepth&&
+      contour.every(p=>edgeDist(other,p[0],p[1])<=.0015)&&
+      other.every(p=>edgeDist(contour,p[0],p[1])<=.0015));
   }
   function sameCodeNeighborPreview(feature, source, destination) {
     // Display the SAME-CODE topology that will be committed to native MAP.
@@ -5016,7 +5049,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const drag=state.vertexDrag;
     if(!drag)return;
     drag.follow=null;
-    if(ev.altKey||!state.snapEnabled)return;
+    if(ev.altKey||!state.snapEnabled||editableVertexParts().length!==1||
+       state.features.some(f=>f.id!==drag.fid&&f.geometry.length>1&&linkedNodeFeature(f)))return;
     boundaryTimer=setTimeout(()=>{
       if(state.vertexDrag!==drag||state.active!==drag.fid||state.tool!=="nodes"||!state.snapEnabled)return;
       const ring=editableVertices().map(pt=>{const w=nativeWorldPoint(pt);return [w.x,w.y];});
@@ -5033,10 +5067,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const points=editableVertices();
     if(!points.length)return;
     const drag=state.vertexDrag;
-    if(drag&&state.sharedNodes){
+    if(drag){
       const source=nativeWorldPoint(points[drag.index]);
       for(const feature of state.features){
-        if(feature.id===drag.fid||feature.code!==drag.code||!isVisible(feature))
+        if(feature.id===drag.fid||!linkedNodeFeature(feature)||!isVisible(feature))
           continue;
         if(source.x<feature.bbox[0]-.002||source.x>feature.bbox[2]+.002||
            source.y<feature.bbox[1]-.002||source.y>feature.bbox[3]+.002)
@@ -5054,19 +5088,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(drag){
       ctx.beginPath();
-      for(let i=0;i<points.length;i++){
-        const world=i===drag.index?drag.preview:nativeWorldPoint(points[i]);
-        const p=worldToScreen(world.x,world.y);
-        if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);
+      for(const part of editableVertexParts()){
+        part.forEach((i,j)=>{
+          const world=i===drag.index?drag.preview:nativeWorldPoint(points[i]);
+          const p=worldToScreen(world.x,world.y);
+          if(j===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);
+        });
+        ctx.closePath();
       }
-      ctx.closePath();
       ctx.strokeStyle="#0b958b";
       ctx.lineWidth=2.2;
       ctx.setLineDash([6,4]);
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    for(let i=0;i<points.length;i++){
+    for(const i of editableVertexParts().flat()){
       const world=drag&&drag.index===i?drag.preview:nativeWorldPoint(points[i]);
       const p=worldToScreen(world.x,world.y);
       if(p.x< -10||p.x>state.width+10||p.y< -10||p.y>state.height+10)continue;
@@ -5188,7 +5224,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       }
       state.selectedVertex=null;
       await refreshEditedDocument(fid);
-      inform("Usunięto węzeł "+code+
+      inform(response.removedHoles?"Usunięto pusty otwór i przywrócono powierzchnię poligonu. Ctrl+Z cofa.":
+        "Usunięto węzeł "+code+
         (response.removedSameCodeVertices
           ?" i "+response.removedSameCodeVertices+" wspólnych węzłów "+code:"")+
         ". Ctrl+Z przywraca węzły.");
@@ -7182,7 +7219,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(ticket!==state.selectionRequest||state.active!==fid)return;
       state.inspectorCache.set(fid,detail);state.detail=detail;
       if(state.selectedVertex!==null&&
-         state.selectedVertex>=Math.max(0,detail.pointCount-1))
+         !editableVertexParts().some(part=>part.includes(state.selectedVertex)))
         state.selectedVertex=null;
       updateDeleteNodeButton();updateInspector();
       $("map-status").textContent=detail.code+" · "+detail.layer;
@@ -7226,7 +7263,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(world.x<b[0]-radius||world.x>b[2]+radius||
          world.y<b[1]-radius||world.y>b[3]+radius)continue;
       const dist=Math.min(...f.geometry.map(p=>edgeDist(p,world.x,world.y)));
-      const inside=f.closed&&f.geometry.some(p=>p.length>=4&&containsPoint(p,world.x,world.y));
+      const inside=f.closed&&f.geometry.reduce((n,p)=>n+(p.length>=4&&containsPoint(p,world.x,world.y)?1:0),0)%2===1;
       if(inside||dist<=radius){
         candidates.push({fid:f.id,code:f.code,dist,inside,
                          area:(b[2]-b[0])*(b[3]-b[1])});
