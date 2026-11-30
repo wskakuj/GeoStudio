@@ -13,7 +13,7 @@ from .geomap import GeoMap
 
 def linked_vertex_moves(doc: GeoMap, uid: str, index: int,
                         new_x: float, new_y: float, *,
-                        tolerance: float = 0.0015) -> dict[str, dict[int, tuple[float, float]]]:
+                        tolerance: float = 0.0015, only_uids=None) -> dict[str, dict[int, tuple[float, float]]]:
     """Return all same-code vertices sharing the original selected corner.
 
     No geometry changes happen here. Each source vertex may be repeated by
@@ -23,17 +23,18 @@ def linked_vertex_moves(doc: GeoMap, uid: str, index: int,
     current = doc.by_id[uid]
     if not current.is_closed:
         raise ValueError("Edycja wspólnej granicy wymaga zamkniętego poligonu.")
-    if not 0 <= index < len(current.points) - 1:
+    if index not in current.vertex_indices:
         raise IndexError("Niepoprawny indeks węzła.")
     old = current.points[index]
     changes = {uid: {index: (new_x, new_y)}}
     for other in doc.objects:
-        if other.uid == uid or other.code != current.code or not other.is_closed:
+        if (other.uid == uid or other.code != current.code or not other.is_closed
+                or (only_uids is not None and other.uid not in only_uids)):
             continue
         matches = {
-            other_index: (new_x, new_y)
-            for other_index, point in enumerate(other.points[:-1])
-            if hypot(point.x - old.x, point.y - old.y) <= tolerance
+            i: (new_x, new_y)
+            for i in other.vertex_indices
+            if hypot(other.points[i].x - old.x, other.points[i].y - old.y) <= tolerance
         }
         if matches:
             changes[other.uid] = matches
@@ -59,7 +60,7 @@ class LinkedVertexPlan:
 
 def linked_vertex_plan(doc: GeoMap, uid: str, index: int, new_x: float,
                        new_y: float, *, tolerance: float = 0.0015,
-                       endpoint_clearance: float = 0.005) -> LinkedVertexPlan:
+                       endpoint_clearance: float = 0.005, only_uids=None) -> LinkedVertexPlan:
     """Plan corner edits on same-code polygons, even on a neighbor's edge.
 
     A source corner sitting inside a neighboring segment is a T-junction:
@@ -72,16 +73,17 @@ def linked_vertex_plan(doc: GeoMap, uid: str, index: int, new_x: float,
     """
     current = doc.by_id[uid]
     moves = linked_vertex_moves(doc, uid, index, new_x, new_y,
-                                tolerance=tolerance)
+                                tolerance=tolerance,only_uids=only_uids)
     start = current.points[index]
     inserts: dict[str, tuple[int, tuple[float, float]]] = {}
     for other in doc.objects:
         if (other.uid == uid or other.code != current.code or
                 not other.is_closed or not other.uid or
-                other.uid in moves):
+                other.uid in moves or
+                (only_uids is not None and other.uid not in only_uids)):
             continue
         candidates = []
-        for i in range(len(other.points) - 1):
+        for i in other.vertex_indices:
             a, b = other.points[i], other.points[i + 1]
             if a.point_type == 0:
                 # P 0 closes a display component; no invisible bridges.

@@ -105,8 +105,8 @@ class GeometryIndex:
                 parts = [[(p.x, p.y) for p in part] for part in o.display_parts]
                 distance = min((boundary_distance(x, y, part) for part in parts),
                                default=float('inf'))
-                interior = any(len(part) >= 4 and part[0] == part[-1]
-                               and point_in_ring(x, y, part[:-1]) for part in parts)
+                interior = sum(len(part) >= 4 and part[0] == part[-1]
+                               and point_in_ring(x, y, part[:-1]) for part in parts) % 2 == 1
             else:
                 pts = [(p.x, p.y) for p in o.points]
                 distance = boundary_distance(x, y, pts)
