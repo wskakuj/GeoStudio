@@ -544,15 +544,15 @@
         <p class="select-explain" id="bulk-selection-description">Wybierz najpierw obiekty na mapie lub przez Ctrl+H.</p>
         <label class="bulk-checkbox-line" for="bulk-enable-a1">
           <input type="checkbox" id="bulk-enable-a1">
-          <span><strong>Zmień pole A1</strong><small>Tylko jeśli pole już istnieje</small></span>
+          <span><strong>Zmień pole A1</strong><small>Dla wszystkich zaznaczonych, także bez tego pola</small></span>
         </label>
         <input type="text" id="bulk-value-a1" maxlength="512" disabled placeholder="Nowa wartość A1">
         <label class="bulk-checkbox-line" for="bulk-enable-a2">
           <input type="checkbox" id="bulk-enable-a2">
-          <span><strong>Zmień pole A2</strong><small>Tylko jeśli pole już istnieje</small></span>
+          <span><strong>Zmień pole A2</strong><small>Dla wszystkich zaznaczonych, także bez tego pola</small></span>
         </label>
         <input type="text" id="bulk-value-a2" maxlength="512" disabled placeholder="Nowa wartość A2">
-        <p class="select-explain">Zaznacz wyłącznie pola, które chcesz zmienić. Puste pole jest dozwolone i oznacza wyczyszczenie istniejącej wartości. Pozostałe pola i geometria zostają nietknięte.</p>
+        <p class="select-explain">Zaznacz wyłącznie pola, które chcesz zmienić. Brakujące A1/A2 zostaną dodane. Pusta nowa wartość czyści istniejące pole, nie tworzy pustych rekordów. Pozostałe atrybuty i geometria zostają nietknięte.</p>
         <p class="select-preview" id="bulk-summary" role="status">Najpierw kliknij „Sprawdź zmiany”.</p>
         <div class="bulk-samples" id="bulk-samples" hidden></div>
       </div>

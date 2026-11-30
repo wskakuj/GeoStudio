@@ -1740,7 +1740,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("bulk-value-a2").disabled=true;
     $("bulk-selection-description").textContent=
       "Wybrano "+display(ids.length)+" obiektów z całej mapy. "+
-      "Włącz A1 i/lub A2, wpisz nowe wartości i sprawdź podgląd. "+
+      "Włącz A1 i/lub A2, aby nadać wartości wszystkim zaznaczonym obiektom. "+
       "Żaden plik źródłowy nie zostanie nadpisany.";
     invalidateBulkPreview();
     $("bulk-dialog").showModal();
@@ -1771,7 +1771,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       for(const [field,edit] of Object.entries(item.fields)){
         const row=document.createElement("tr");
         for(const text of [item.code+" · "+item.uid,field,
-                           edit.before||"∅",edit.after||"∅"]){
+                           edit.before===null?"(brak pola)":edit.before||"∅",edit.after||"∅"]){
           const cell=document.createElement("td");
           cell.textContent=text;row.append(cell);
         }
@@ -1797,7 +1797,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(report.documentToken!==state.edit?.documentToken||
          report.revision!==state.edit?.revision)
         throw Error("Wersja mapy zmieniła się w trakcie podglądu.");
-      const missing=Object.entries(report.missingFields||{})
+      const added=Object.entries(report.addedFields||{})
         .map(([key,n])=>key+": "+display(n)).join(", ");
       const unchanged=Object.entries(report.alreadyEqualFields||{})
         .map(([key,n])=>key+": "+display(n)).join(", ");
@@ -1808,7 +1808,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         "Zmieni się: "+display(report.changedObjects)+" obiektów / "+
           display(report.changedFields)+" pól\n"+
         "Kody zmienianych obiektów: "+(codes||"brak")+"\n"+
-        "Brak pola (zostanie pominięty): "+(missing||"0")+"\n"+
+        "Dodane brakujące pola: "+(added||"0")+"\n"+
         "Już taka sama wartość (bez zmiany): "+(unchanged||"0")+
         (report.canApply
           ?"\nSprawdź przykłady poniżej, a następnie zatwierdź."
@@ -1852,7 +1852,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         await refreshEditedDocument(state.active);
         inform("Zmieniono "+display(result.changedObjects)+
           " obiektów, "+display(result.changedFields)+
-          " pól. Cofnij: Ctrl+Z. Pobierz kopię MAP.");
+          " pól, w tym dodano "+display(Object.values(result.addedFields||{}).reduce((a,b)=>a+b,0))+
+          ". Cofnij: Ctrl+Z. Pobierz kopię MAP.");
       }else inform("Nie było żadnych wartości do zmiany.");
     }catch(error){
       invalidateBulkPreview();
