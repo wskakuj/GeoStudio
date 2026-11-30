@@ -5,6 +5,8 @@
   --divider: #29394c; --muted: #8d9eaf; --text: #e3edf8;
   --teal: #45cbbb; --teal-dark: #116c6d; --main-bg: #FAFCFD;
   --map-ink: #374d65; --map-grid: rgba(92,127,155,.10);
+  /* Own cursor bitmap, not the Windows crosshair colour. Centre hotspot. */
+  --gs-crosshair: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2232%22%20height%3D%2232%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cg%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20stroke%3D%22%23ffffff%22%20stroke-width%3D%224.5%22%20d%3D%22M16%202V12%20M16%2020V30%20M2%2016H12%20M20%2016H30%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%222.1%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.5%22%2F%3E%3Cpath%20stroke%3D%22%23000000%22%20stroke-width%3D%222.5%22%20d%3D%22M16%202V12%20M16%2020V30%20M2%2016H12%20M20%2016H30%22%2F%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%221.5%22%20fill%3D%22%23000000%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E") 16 16, crosshair;
 }
 *, *::before, *::after { box-sizing:border-box; }
 [hidden] { display:none !important; }
@@ -95,7 +97,7 @@ kbd { font:inherit; font-size:10px; color:#9aabbb; background:#1c2a3b; border:1p
 .mini-stat span { color:#879db1; font-size:11px; }.mini-stat strong { color:#e1edf7; font-weight:680; font-size:12px; }
 .canvas-shell { position:relative; overflow:hidden; background:var(--main-bg); min-width:0; }
 #map-canvas, #map-labels-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
-#map-canvas { touch-action:none; outline:0; cursor:crosshair; }
+#map-canvas { touch-action:none; outline:0; cursor:var(--gs-crosshair); }
 /* Floating A1/A2 captions are painted independently of bitmap zoom. */
 #map-labels-canvas { pointer-events:none; }
 .canvas-shell.panning #map-canvas { cursor:grab; }
@@ -228,8 +230,10 @@ button:disabled { opacity:.38; cursor:not-allowed; filter:none !important; }
 }
 .toolbar-checkbox:hover { background:#1c3a4a; }
 .toolbar-checkbox input { margin:0; width:14px; height:14px; accent-color:#37c6b5; cursor:pointer; }
-.canvas-shell.nodes-editing #map-canvas { cursor:crosshair; }
+.canvas-shell.nodes-editing #map-canvas { cursor:var(--gs-crosshair); }
 .canvas-shell.nodes-editing #map-canvas:active { cursor:grabbing; }
+/* Block rectangle must win over previous tool classes and inline GCP cursors. */
+.canvas-shell.block-rect-picking #map-canvas { cursor:var(--gs-crosshair) !important; }
 .geometry-help {
   position:absolute; bottom:52px; right:17px; z-index:2;
   background:#183748ed; color:#d8f9ef; border:1px solid #478c8b;
@@ -583,7 +587,7 @@ button:disabled { opacity:.38; cursor:not-allowed; filter:none !important; }
 .visual-calibration-body{display:flex;flex:1;min-height:0;flex-direction:column;gap:10px;padding:12px 17px 18px;overflow:auto;}
 .visual-calibration-body>*{flex-shrink:0;}
 #raster-gcp-canvas{width:100%;height:290px;flex:1 0 180px;min-height:180px;display:block;background:#092237;
-  border:1px solid #376878;border-radius:9px;cursor:crosshair;touch-action:none;}
+  border:1px solid #376878;border-radius:9px;cursor:var(--gs-crosshair);touch-action:none;}
 .calibration-progress[hidden],.calibration-proposals[hidden]{display:none!important;}
 .calibration-proposals{display:grid;gap:8px;padding:12px;border:1px solid #3e8793;border-radius:9px;font-size:12px;}
 .calibration-proposal-nav{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;gap:6px;align-items:center;}
@@ -627,7 +631,7 @@ button:disabled { opacity:.38; cursor:not-allowed; filter:none !important; }
 /* Stage 13: read-only cartography catalog and editable calibration handles. */
 .gcp-pair-tag{cursor:pointer;}
 .gcp-pair-tag.selected{border-color:#e4ad46;background:#52442b;color:#ffedc7;}
-#raster-gcp-canvas{cursor:crosshair;}
+#raster-gcp-canvas{cursor:var(--gs-crosshair);}
 .carto-catalog-dialog{width:min(810px,calc(100vw - 28px));max-height:min(92vh,940px);overflow:auto;}
 .carto-catalog-dialog .select-content{gap:11px;}
 #carto-catalog-filter{width:100%;min-height:40px;}
@@ -2053,7 +2057,7 @@ body[data-theme] .floating {flex-shrink:0;}
 
 .trace-map-overlay {
   position:absolute; inset:0; width:100%; height:100%; z-index:1;
-  touch-action:none; cursor:crosshair; outline:0;
+  touch-action:none; cursor:var(--gs-crosshair); outline:0;
 }
 .trace-map-panel {
   position:absolute; z-index:3; top:44px; right:10px;
