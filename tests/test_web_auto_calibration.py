@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import MapBuilder
-from geostudio.web_app.auto_calibration import estimate_calibration
+from geostudio.web_app.auto_calibration import estimate_calibration, _contour_supported
 from geostudio.web_app.data import PreviewWorkspace
 from geostudio.web_app.server import create_app
 from geostudio.web_app.underlay_raster import fit_gcp_payload
@@ -299,6 +299,51 @@ def test_faint_external_frame_does_not_hide_dark_parcel_footprint():
     assert stages[0] == "geometry"
     assert stages.index("outline") < stages.index("contrast")
     assert stages.index("contrast") < stages.index("contrast_fine") < stages.index("verify")
+
+
+def test_asymmetric_contour_is_only_eligible_in_review_mode():
+    # A map boundary can match the ink despite extra strokes that contribute
+    # many points to the connected raster contour.
+    assert not _contour_supported(.986,.302)
+    assert _contour_supported(.986,.302,proposals=True)
+    assert _contour_supported(.60,.42,proposals=True)
+    assert not _contour_supported(.25,.95,proposals=True)
+    assert not _contour_supported(.95,.10,proposals=True)
+
+
+def test_review_keeps_correct_map_with_many_attached_external_strokes():
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    image,rings,expected,_ = synthetic_sheet()
+    footprint = unary_union([Polygon(r) for r in rings])
+    matrix = np.array([[1.1,-.28],[.28,1.1]])
+    origin = np.array([7524000,-5846000])
+    offset = np.array([130,410.])
+    outline = (np.asarray(footprint.exterior.coords)[:,::-1]*[1,-1]-origin)@matrix.T+offset
+    center = outline.mean(0)
+    # Thin outward strokes attach to the otherwise accurate parcel boundary.
+    # This worsens the reverse contour metric without changing any MAP lines.
+    for a,b in zip(outline[:-1],outline[1:]):
+        v=b-a
+        length=np.linalg.norm(v)
+        if length<1:
+            continue
+        normal=np.array([-v[1],v[0]])/length
+        if np.dot(normal,(a+b)/2-center)<0:
+            normal=-normal
+        for f in np.linspace(.08,.92,max(1,int(length/16))):
+            start=a+v*f
+            end=start+normal*24
+            cv.line(image,tuple(np.rint(start).astype(int)),
+                    tuple(np.rint(end).astype(int)),30,1,cv.LINE_8)
+    candidates=estimate_calibration(image,rings,(720,640),proposals=True)
+    supported=[r for r in candidates if r.get("contourBackward",1)<.70]
+    assert supported, "Attached strokes must not discard a good review proposal"
+    good=min(supported,key=lambda r:np.linalg.norm(np.vstack(r["overlay"])-expected,axis=1).max())
+    assert good["approximateProposal"] is True
+    assert good["fineAgreement"] >= .90
+    assert good["fineOutlineAgreement"] >= .90
+    assert np.linalg.norm(np.vstack(good["overlay"])-expected,axis=1).max()<7
 
 
 def test_progress_reports_active_stage_and_is_scoped(monkeypatch):
