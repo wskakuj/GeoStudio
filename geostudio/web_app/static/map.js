@@ -3697,6 +3697,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(result.darkOutline||Number.isFinite(result.fineOutlineAgreement))return (result.darkOutline?"Dopasowanie po odfiltrowaniu jasnych linii. ":"Dopasowanie całego obrysu. ")+
       "Zgodność: "+percent(result.agreement)+". Kontrola pełniejszej rozdzielczości: "+percent(result.fineAgreement)+
       "; obrys: "+percent(result.fineOutlineAgreement)+"."+
+      (Number.isFinite(result.contourBackward)&&result.contourBackward<.7?
+        " Dodatkowe linie na rastrze utrudniają ocenę obrysu ("+percent(result.contourBackward)+" zgodności odwrotnej).":"")+
       (result.approximateProposal?" Wynik wstępny — wymaga szczególnie uważnej kontroli.":" Sprawdź propozycję.");
     if(result.detailMatch){
       const mode=result.visibleFraction<.85?"Kalibracja fragmentu obrębu. ":"Dopasowanie granic wewnętrznych. ";
@@ -3743,10 +3745,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
          !Number.isFinite(result.agreement)||result.agreement<0||result.agreement>1||
          (result.rotationDegrees!==undefined&&(!Number.isFinite(result.rotationDegrees)||Math.abs(result.rotationDegrees)>180))||
          (result.approximateProposal!==undefined&&typeof result.approximateProposal!=="boolean")||
+         (result.contourForward!==undefined&&!([result.contourForward,result.contourBackward].every(v=>Number.isFinite(v)&&v>=0&&v<=1)))||
+         (result.contourBackward!==undefined&&result.contourForward===undefined)||
          (result.darkOutline!==undefined&&typeof result.darkOutline!=="boolean")||
          ((result.darkOutline||result.fineOutlineAgreement!==undefined||result.approximateProposal!==undefined)&&
            (result.detailMatch||result.clippedSide||result.paperEdge||
-           ![result.fineAgreement,result.fineOutlineAgreement].every(v=>Number.isFinite(v)&&v>=(result.approximateProposal ? .75 : .9)&&v<=1)))||
+           ![result.fineAgreement,result.fineOutlineAgreement].every(v=>Number.isFinite(v)&&v>=(result.approximateProposal ? .55 : .9)&&v<=1)))||
          (result.detailMatch!==undefined&&typeof result.detailMatch!=="boolean")||
          (result.detailMatch&&(result.clippedSide||result.paperEdge||
            typeof result.approximate!=="boolean"||

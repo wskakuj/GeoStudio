@@ -4,6 +4,19 @@ from __future__ import annotations
 from time import monotonic
 
 
+def _contour_supported(forward, backward, *, proposals=False):
+    """Distinguish a confident outline from one with extra raster linework.
+
+    A long attached line can severely reduce raster-to-MAP agreement while
+    nearly every MAP boundary lies on the raster. This is only an entry gate
+    for explicit review; independent full-resolution checks still follow.
+    """
+    if forward >= .7 and backward >= .7:
+        return True
+    return proposals and ((forward >= .72 and backward >= .20) or
+                          (forward >= .55 and backward >= .35))
+
+
 def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None, proposals=False):
     """Return one strict proposal, or a ranked list of review-only placements.
 
@@ -160,9 +173,12 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         seen=[]
         for loss,ci,M,t in initial:
             v0=np.r_[M.ravel(),t]
-            if any(np.linalg.norm(v0-v)<20 for v in seen):
+            # Do not let an attached scanner line on one contour suppress a
+            # cleaner contour with almost the same initial placement.
+            if any((not proposals or old_ci==ci) and np.linalg.norm(v0-v)<20
+                   for old_ci,v in seen):
                 continue
-            seen.append(v0)
+            seen.append((ci,v0))
             c=contours[ci];mask=np.zeros((h,w),np.uint8)
             cv.polylines(mask,[np.rint(c).astype(np.int32)],True,1,1)
             dmap=cv.distanceTransform(1-mask,cv.DIST_L2,5)
@@ -173,9 +189,9 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
             xy=bp@v[:4].reshape(2,2).T+v[4:]
             forward=float(np.mean(distance(dmap,xy)<=5))
             backward=float(np.mean(cKDTree(xy).query(c)[0]<=5))
-            if forward>=.7 and backward>=.7:
+            if _contour_supported(forward,backward,proposals=proposals):
                 refined.append((a,v,forward,backward))
-            if len(seen)>=8:
+            if len(seen)>=(12 if proposals else 8):
                 break
         return refined
 
@@ -267,12 +283,16 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
             # The relaxed gate only applies to explicit user-reviewed proposals.
             seen=[]
             for loss,v,forward,backward in scored:
-                if loss>.40 or len(seen)>=6:
+                if loss>.48 or len(seen)>=6:
                     break
+                # Only a successfully validated placement may suppress a
+                # similar one. A rejected contour is not evidence against it.
                 if any(np.linalg.norm(v-old)<10 for old in seen):
                     continue
-                seen.append(v)
-                add_candidate(finish_full(v,forward,backward,loss,dark=dark))
+                candidate=finish_full(v,forward,backward,loss,dark=dark)
+                if candidate is not None:
+                    seen.append(v)
+                    add_candidate(candidate)
                 if len(pool)>=4:
                     break
             return None
@@ -288,6 +308,19 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         report("contrast_fine" if dark else "fine")
         M=best[:4].reshape(2,2);t=best[4:]
         s=coarse_scale.copy()
+        # A usable initial placement is already a legitimate proposal. Keep
+        # it if optional refinement fails or reaches its time budget.
+        initial=None
+        if proposals:
+            initial=validate_full(M/s[:,None],t/s,forward,backward,loss,dark=dark)
+        try:
+            return refine_full(M,t,s,forward,backward,loss,dark=dark) or initial
+        except CalibrationTimeout:
+            if proposals:
+                add_candidate(initial)
+            raise
+
+    def refine_full(M,t,s,forward,backward,loss,*,dark):
         for limit,delta in [(2000,4),(4200,2)]:
             s2,dmap=full_evidence(limit)
             ratio=s2/s;M=M*ratio[:,None];t=t*ratio;s=s2
@@ -298,7 +331,9 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
             a,v=fit(v0,np.full(6,delta*max(s)/.24),objective)
             if a<.28 and a<objective(v0):
                 M=v[:4].reshape(2,2);t=v[4:]
-        M=M/s[:,None];t=t/s
+        return validate_full(M/s[:,None],t/s,forward,backward,loss,dark=dark)
+
+    def validate_full(M,t,forward,backward,loss,*,dark):
         singular=np.linalg.svd(M,compute_uv=False)
         if singular[0]/singular[-1]>1.35 or np.linalg.det(M)<=0:
             if dark or proposals:
@@ -311,7 +346,7 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
         s3,dist=full_evidence(1000)
         d=distance(dist,(internal@M.T+t)*s3)
         agreement=float(np.mean(d<=4))
-        if agreement<.75:
+        if agreement<(.60 if proposals else .75):
             return None
         result = format_result(M,t,agreement,min(forward,backward))
         if dark or proposals:
@@ -320,7 +355,11 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
             # useful raster resolution, with evidence in separated quadrants.
             scale_fine,dist=full_evidence(4200)
             scores=[]
-            minimum=.75 if proposals else .90
+            # A lower quality review-only candidate must still contain real
+            # line evidence across the sheet, not merely match random dense
+            # ink. Compare weak scores with the local near-ink background.
+            minimum=.55 if proposals else .90
+            quadrant_minimum=.35 if proposals else .80
             for points in (internal,bp):
                 q=(points@M.T+t)*scale_fine
                 ds=distance(dist,q)
@@ -331,15 +370,26 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
                 for x in (False,True):
                     for y in (False,True):
                         subset=((q[:,0]>=mid[0])==x)&((q[:,1]>=mid[1])==y)
-                        if subset.sum()>=20 and np.mean(ds[subset]<=4)<(.65 if proposals else .80):
+                        if subset.sum()>=20 and np.mean(ds[subset]<=4)<quadrant_minimum:
                             return None
                 scores.append(near)
+            if proposals and min(scores)<.75:
+                corners=(xy*scale_fine)
+                lo=np.maximum(0,np.floor(corners.min(0)).astype(int))
+                hi=np.minimum(np.array(dist.shape[::-1]),np.ceil(corners.max(0)).astype(int)+1)
+                region=dist[lo[1]:hi[1],lo[0]:hi[0]]
+                if not region.size or min(scores)<float(np.mean(region<=4))+.08:
+                    return None
             result.update(fineAgreement=scores[0],fineOutlineAgreement=scores[1])
             if dark:
                 result["darkOutline"]=True
             if proposals:
                 result["approximateProposal"]=(min(scores)<.90 or agreement<.90 or
                                                 min(forward,backward)<.80 or loss>.28)
+                # The UI must distinguish a weak bidirectional contour
+                # from the finer agreement of actual parcel boundaries.
+                result["contourForward"]=forward
+                result["contourBackward"]=backward
         return result
 
     def search():
@@ -363,7 +413,9 @@ def estimate_calibration(image, rings, source_size, *, timeout=60, progress=None
                     report("verify")
                     return result
 
-        if proposals and any(not item[2].get("approximateProposal",False) for item in pool):
+        if proposals and any(min(item[2].get("fineAgreement",0),
+                                 item[2].get("fineOutlineAgreement",0))>=.90
+                             for item in pool):
             return selected_proposals()
 
         # Keep the original partial-sheet validation. Also try this when
