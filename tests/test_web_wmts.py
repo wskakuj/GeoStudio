@@ -373,3 +373,29 @@ def test_temporary_xml_error_does_not_poison_the_tile_cache(monkeypatch):
     assert Image.open(BytesIO(image)).size == (512, 512)
     assert underlay_wms._tile_cache_get(key) == tile
     assert len(attempts) == 2
+
+
+def test_detail_mode_uses_finer_native_tiles_without_changing_normal_mode(monkeypatch):
+    levels=tuple(wmts_service.TileMatrix(
+        f"r{res:g}",res/0.00028,(850000,100000),512,512,10000,10000)
+        for res in (0.125,0.25,0.5,1.0,2.0))
+    matrix_set=wmts_service.TileMatrixSet("EPSG:2180","EPSG:2180",levels)
+    published=wmts_service.WmtsLayer("Raster","Orto",("default",),("image/jpeg",),("EPSG:2180",))
+    monkeypatch.setattr(underlay_wms,"_wmts_capabilities",lambda preset:(matrix_set,))
+    monkeypatch.setattr(underlay_wms,"_wmts_layer_info",lambda preset:(published,))
+    underlay_wms._tile_cache_clear()
+    seen=[]
+    tile=_jpeg()
+    def download(url,size):
+        seen.append(parse_qs(urlsplit(url).query))
+        return tile
+    monkeypatch.setattr(underlay_wms,"_download",download)
+    bounds=underlay_wms.WMSBounds(500000,400000,500240,400320)
+    normal=underlay_wms._wmts_image("standard_wmts","Raster",2180,bounds,640,480)
+    assert {q["TILEMATRIX"][0] for q in seen}=={"r0.5"}
+    assert Image.open(BytesIO(normal)).size==(640,480)
+    seen.clear()
+    sharp=underlay_wms._wmts_image("standard_wmts","Raster",2180,bounds,1280,960,detail=True)
+    assert {q["TILEMATRIX"][0] for q in seen}=={"r0.125"}
+    assert len(seen)<=underlay_wms.WMTS_DETAIL_MAX_TILES
+    assert Image.open(BytesIO(sharp)).size==(1280,960)

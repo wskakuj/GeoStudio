@@ -440,13 +440,13 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     def underlay_wms_map(preset: str, layer: str, epsg: int,
                          xmin: float, ymin: float, xmax: float, ymax: float,
                          width: int, height: int, url: str | None = None,
-                         time: str | None = None):
-        """Read-only PNG image. Values are Canvas world coordinates."""
+                         time: str | None = None, detail: bool = False):
+        """Read-only image; optional bounded high-detail WMTS refinement."""
         if not state.metadata().get("loaded"):
             raise HTTPException(409, "Najpierw otwórz mapę MAP.")
         try:
-            image, media = wms_map_image(preset, layer, epsg, xmin, ymin,
-                                         xmax, ymax, width, height, url, time)
+            args=(preset, layer, epsg, xmin, ymin, xmax, ymax, width, height, url, time)
+            image, media = wms_map_image(*args, detail=True) if detail else wms_map_image(*args)
         except RuntimeError as exc:
             raise HTTPException(502, str(exc)) from exc
         except ValueError as exc:
@@ -1093,6 +1093,31 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             raise HTTPException(409, str(exc)) from exc
         except (ValueError, KeyError) as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/clipboard/copy")
+    async def clipboard_copy(request: Request):
+        data=await edit_payload(request, 256*1024)
+        try:
+            return await run_in_threadpool(state.copy_map_objects,data.get("ids"),
+                document_token=data.get("documentToken"),revision=data.get("revision"))
+        except LookupError as exc:
+            raise HTTPException(404,str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/clipboard/paste")
+    async def clipboard_paste(request: Request):
+        data=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.paste_map_objects,data.get("clipboardKey"),
+                data.get("x"),data.get("y"),
+                document_token=data.get("documentToken"),revision=data.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
 
     @app.post("/api/object/{fid}/vertices")
     async def insert_polygon_vertex(fid: str, request: Request):

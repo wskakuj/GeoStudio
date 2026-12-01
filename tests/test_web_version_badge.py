@@ -65,3 +65,13 @@ def test_signed_update_modal_uses_actual_progress_and_normal_close():
     assert "!startupUsed&&!updateBusy()" in js
     assert "snapshot.unfinished" in js and "unfinished:" in editor
     assert 'badge.textContent="pobieram…"' not in js
+
+
+def test_recovery_dialog_interaction_is_not_map_work():
+    from pathlib import Path
+    js=(Path(__file__).resolve().parents[1]/"geostudio/web_app/static/tabs.js").read_text("utf-8")
+    assert 'if(startupRecoveryPrompt&&$("recovery-dialog")?.open)return;' in js
+    assert "startupRecoveryPrompt=true;" in js
+    assert "finally{startupRecoveryPrompt=false;}" in js
+    assert "await runCheck(false)" in js
+    assert "!startupUsed&&!updateBusy()" in js

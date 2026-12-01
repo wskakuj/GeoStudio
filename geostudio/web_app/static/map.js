@@ -63,7 +63,7 @@
     moveIds: [], moveGhost: null, objectPreview:null,
     drawPoints:[], drawHover:null, drawSnap:null,
     labelHits:[],labelDrag:null,labelSelected:null,leaderMode:false,
-    drawMagnet:true,drawCursorWorld:null,copyIds:[],
+    drawMagnet:true,drawCursorWorld:null,copyIds:[],mapClipboard:null,clipboardTarget:null,
     geometryPreview:null,cutIds:[],lineEditId:null,
     auditReport:null, auditBusy:false, auditActiveIssue:null,
     reconciliation:null,reconByFid:new Map(),reconOverlay:false,reconBusy:false,reconPage:0,reconSelected:null,
@@ -212,6 +212,7 @@
       state.compartmentIsolation=null;state.compartmentPicking=false;
       if($("compartment-overlay"))$("compartment-overlay").checked=true;
       if($("compartment-chip"))$("compartment-chip").hidden=true;
+      state.mapClipboard=null;state.clipboardTarget=null;
       state.exportAreaBounds=null;state.exportAreaPicking=false;
       state.exportAreaDrag=null;
     }
@@ -2918,6 +2919,47 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       inform("Nie udało się skopiować: "+error.message,true);
     }finally{state.editBusy=false;updateEditState(state.edit);}
   }
+  async function copyMapSelection(){
+    if(state.editBusy||!state.edit||!state.meta)return;
+    const ids=selectedObjectIds();
+    if(!ids.length)return;
+    const request={...editRequestBody(),ids};
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    try{
+      const result=await api("/api/clipboard/copy",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(result.documentToken!==state.edit?.documentToken||result.revision!==state.edit?.revision)return;
+      state.mapClipboard={key:result.clipboardKey,token:result.documentToken};
+      state.clipboardTarget=null;
+      inform("Skopiowano "+display(result.selected)+" obiektów. Kliknij miejsce na mapie i naciśnij Ctrl+V.");
+    }catch(error){inform("Nie skopiowano obiektów: "+error.message,true);}
+    finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
+  }
+  async function pasteMapSelection(){
+    if(state.editBusy||!state.edit||!state.meta)return;
+    const clip=state.mapClipboard,target=state.clipboardTarget;
+    if(!clip||clip.token!==state.edit.documentToken)return;
+    if(!target||target.token!==clip.token){
+      inform("Kliknij miejsce wklejenia na mapie, następnie Ctrl+V.",true);return;
+    }
+    const request={...editRequestBody(),clipboardKey:clip.key,x:-target.y,y:target.x};
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    try{
+      const result=await api("/api/clipboard/paste",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(result.documentToken!==state.edit?.documentToken)return;
+      updateEditState(result);
+      const created=result.createdIds||[];
+      state.pinned=new Set(created);state.active=created[0]||null;state.detail=null;
+      state.selectedVertex=null;state.lastPick=null;
+      await refreshEditedDocument(state.active,{documentToken:result.documentToken,revision:result.revision});
+      // selectFeature can expand a single managed mark; retain the complete pasted selection.
+      if(result.documentToken!==state.edit?.documentToken)return;
+      state.pinned=new Set(created);updateSelectionCount();requestDraw();
+      inform("Wklejono "+display(created.length)+" obiektów. Ctrl+Z cofa wklejenie.");
+    }catch(error){inform("Nie wklejono obiektów: "+error.message,true);}
+    finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
+  }
   function openCopyEditor() {
     if(state.editBusy||!state.meta)return;
     const ids=selectedObjectIds();
@@ -4026,6 +4068,18 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return {width:Math.max(128,Math.min(2048,width)),
             height:Math.max(128,Math.min(2048,height))};
   }
+  function wmtsDetailDimensions(item,bounds,size){
+    if(item.preset!=="standard_wmts")return null;
+    const w=bounds[2]-bounds[0],h=bounds[3]-bounds[1],resolution=576/3779.527559;
+    if(!(w>0&&h>0)||Math.max(w/size.width,h/size.height)<=resolution*1.15)return null;
+    // Sample a more detailed source and keep a larger bitmap for local zoom.
+    // The existing endpoint's 2048px / 3M-pixel cap remains authoritative.
+    const density=Math.min(1/resolution,2048/w,2048/h,Math.sqrt(3000000/(w*h)));
+    const width=Math.max(128,Math.min(2048,Math.floor(w*density)));
+    const height=Math.max(128,Math.min(2048,Math.floor(h*density)));
+    if(width*height>3000000)return {width:size.width,height:size.height};
+    return {width:Math.max(width,size.width),height:Math.max(height,size.height)};
+  }
   function scheduleUnderlayRefresh(immediate=false){
     if(!state.meta||!underlays.some(item=>item.visible))return;
     const viewKey=underlayViewKey();
@@ -4107,6 +4161,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   async function refreshUnderlayItem(item,bounds,size,documentToken,visibleBounds){
     const density=underlayDensity(bounds,size);
     if(underlayCovers(item,visibleBounds,density)){
+      if(item.request?.refining&&item.request.documentToken===documentToken&&
+         underlayBoundsCover(item.request.bounds,visibleBounds))return item.request.promise;
       // A pan back into a ready image also makes any pending image unnecessary.
       cancelUnderlayRequest(item);
       item.error="";item.retryAfter=0;
@@ -4159,6 +4215,33 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         item.image=image;item.bounds=bounds;item.error="";item.retryAfter=0;
         item.density=underlayDensity(bounds,size);
         requestDraw();
+        // Keep the normal v2.0.151 result visible. Refinement is a separate,
+        // bounded request; failure is harmless and cannot replace that image.
+        const sharp=wmtsDetailDimensions(item,bounds,size);
+        if(sharp&&item.visible&&id===item.ticket&&!controller.signal.aborted){
+          request.refining=true;
+          clearTimeout(timeout);
+          const detailParams=new URLSearchParams(params.toString());
+          detailParams.set("detail","true");
+          detailParams.set("width",String(sharp.width));
+          detailParams.set("height",String(sharp.height));
+          try{
+            const refinementDeadline=new Promise((_,reject)=>{
+              timeout=setTimeout(()=>{
+                reject(Error("Przekroczono czas dokładniejszego WMTS."));
+                controller.abort();
+              },40000);
+            });
+            const refined=await Promise.race([
+              loadUnderlayImage(detailParams,controller.signal),refinementDeadline]);
+            if(item.visible&&id===item.ticket&&documentToken===state.edit?.documentToken&&
+               !controller.signal.aborted){
+              item.image=refined;item.density=underlayDensity(bounds,sharp);
+              requestDraw();
+            }
+          }catch(_error){/* Original view remains usable; no implicit retry. */}
+          finally{request.refining=false;}
+        }
       }catch(error){
         if((error.name==="AbortError"&&!timedOut)||id!==item.ticket||
            documentToken!==state.edit?.documentToken)return;
@@ -10060,6 +10143,8 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     // visually overlapping 5220 before our dblclick handler can insert.
     if(state.tool==="nodes"&&closestEditableSegment(p))return;
     const world=screenToWorld(p.x,p.y);
+    if(state.tool==="select"&&state.mapClipboard?.token===state.edit?.documentToken&&ev.button===0)
+      state.clipboardTarget={...world,token:state.edit.documentToken};
     if(state.tool==="select"&&state.compartmentPicking&&!ev.ctrlKey&&!ev.shiftKey&&pickCompartmentArea(world))return;
     const hits=pick(world);
     if(!hits.length){clearAdvancedSelection();return;}
@@ -10219,7 +10304,18 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
        ev.key.toLowerCase()==="f"){
       ev.preventDefault();openReplaceDialog();return;
     }
-    if(typing)return;
+    if(typing||ev.target.isContentEditable)return;
+    if((ev.ctrlKey||ev.metaKey)&&!ev.altKey&&!ev.shiftKey&&!ev.repeat&&
+       !document.querySelector("dialog[open]")&&!gcpView.open&&!state.editBusy&&
+       state.tool==="select"&&!pendingSheet&&!state.compartmentPicking&&!state.blockRectPicking){
+      const key=ev.key.toLowerCase();
+      if(key==="c"&&selectedObjectIds().length&&!window.getSelection()?.toString()){
+        ev.preventDefault();copyMapSelection();return;
+      }
+      if(key==="v"&&state.mapClipboard?.token===state.edit?.documentToken){
+        ev.preventDefault();pasteMapSelection();return;
+      }
+    }
     // Delete in the calibration workspace must never delete a MAP feature.
     if(gcpView.open&&ev.key==="Delete"&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey){
       ev.preventDefault();

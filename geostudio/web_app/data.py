@@ -264,6 +264,7 @@ class PreviewWorkspace:
         self._objects_preview_key = ""
         self._trace_batch_preview = None
         self._geometry_preview_key = ""
+        self._map_clipboard = None
         self._generated_export = None
         self._settlement_cache = None
         self._reconciliation = None
@@ -289,6 +290,7 @@ class PreviewWorkspace:
             self._parcel_inventory_name = ""
             self._revision = 0
             self._document_token = token_hex(16)
+            self._map_clipboard = None
             self._bulk_preview_key = ""
             self._literation_preview = None
             self._compartment_a1_preview = None
@@ -2198,6 +2200,64 @@ class PreviewWorkspace:
                     "delta": report["delta"],
                     "snapApplied": report["snapApplied"],
                     "topologyDetached": bool(report["topologyConflicts"])}
+
+    def copy_map_objects(self, ids, *, document_token, revision):
+        """Keep an immutable, document-local snapshot; Ctrl+C is not an edit."""
+        from .object_clipboard import capture
+        with self._lock:
+            self._require_edit(document_token,revision)
+            if (not isinstance(ids,list) or not 1<=len(ids)<=500 or
+                    any(not isinstance(fid,str) for fid in ids) or
+                    len(set(ids))!=len(ids)):
+                raise ValueError("Zaznacz od 1 do 500 obiektów.")
+            selected=[]
+            for fid in ids:
+                entry=self._lookup.get(fid)
+                if entry is None:
+                    raise LookupError("Nie znaleziono zaznaczonego obiektu.")
+                selected.append(entry.obj)
+            snapshot=capture(self._doc,selected,self._uid_counts,self._styles,
+                             self._label_positions,self._live_sheet_items())
+            key=token_hex(24)
+            self._map_clipboard=(key,snapshot)
+            return {"clipboardKey":key,"selected":len(snapshot["objects"]),
+                    "documentToken":document_token,"revision":revision}
+
+    def paste_map_objects(self, clipboard_key, x, y, *, document_token, revision):
+        """Paste the snapshot at a new center, with new native IDs and undo."""
+        from .object_clipboard import translated
+        with self._lock:
+            self._require_edit(document_token,revision)
+            if (not self._map_clipboard or not isinstance(clipboard_key,str) or
+                    clipboard_key!=self._map_clipboard[0]):
+                raise RuntimeError("Schowek tej mapy jest pusty. Skopiuj obiekty ponownie.")
+            plan=translated(self._doc,self._map_clipboard[1],x,y)
+            created=plan["uids"]
+            record=self._styles.get("cartography:sheet",{})
+            items=[*record.get("items",[]),*plan["items"]]
+            groups={**record.get("groups",{}),**plan["groups"]}
+            if plan["items"]:
+                self._validate_sheet_items(items)
+            original=list(self._doc.lines)
+            with self._history.begin("Wklej obiekty ("+str(len(created))+")"):
+                if self._doc.lines and not self._doc.lines[-1].endswith(b"\\n"):
+                    self._doc.lines[-1]+=plan["eol"]
+                self._doc.lines.extend(plan["lines"])
+                self._doc._parse()
+                if (b"".join(self._doc.lines).startswith(b"".join(original)) is False or
+                        any(uid not in self._doc.by_id for uid in created)):
+                    raise ValueError("Nie można bezpiecznie zapisać kopii.")
+                self._styles.update(plan["styles"])
+                self._label_positions.update(plan["labels"])
+                if plan["items"]:
+                    self._styles["cartography:sheet"]={**record,"items":items,"groups":groups}
+                self._raise_to_top([uid for uid in created
+                                    if self._doc.by_id[uid].is_closed and
+                                    self._doc.by_id[uid].code in {"5216","5220","5230","5310"}])
+            self._reindex(self._doc,self._doc.filename)
+            self._revision+=1
+            return {**self._editing_status(),"changed":True,"createdUids":created,
+                    "createdIds":[self._object_id[id(self._doc.by_id[uid])] for uid in created]}
 
     def _object_operation_plan(self, payload: dict, *, document_token: str,
                                revision: int) -> dict:
