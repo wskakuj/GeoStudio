@@ -552,3 +552,59 @@ const report=(revision,rows)=>({documentToken:"doc",revision,rows,inventoryName:
 """
     result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+
+def test_sidebar_reconciliation_shared_filter_without_modal():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    js=Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  // Revision-bound forest reconciliation."),
+                      text.indexOf("  // One click prepares and saves"));
+const nodes=new Map();
+const element=()=>({hidden:false,value:"",textContent:"",checked:false,disabled:false,
+ dataset:{},style:{},children:[],files:[],append(...a){this.children.push(...a);},
+ replaceChildren(){this.children=[];},addEventListener(name,fn){this[name]=fn;}});
+const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+const missing={number:"1",scope:"S",status:"missing",canExport:true,
+ lsM2:500,geoM2:0,settledM2:0,parts:[],warnings:[],fids:["f1"],bounds:[1,2,3,4]};
+const gain={...missing,number:"2",status:"gain",lsM2:100,geoM2:300,settledM2:300,
+ parts:[{}],fids:["f2"]};
+const outside={...missing,number:"3",status:"outside",canExport:false,settledM2:null,
+ fids:[],bounds:null};
+const state={inspectorTab:"reconciliation",edit:{documentToken:"d",revision:1},
+ reconciliation:{documentToken:"d",revision:1,rows:[missing,gain,outside]},
+ inventoryName:"Test.xlsx",inventoryCount:3,reconByFid:new Map(),reconOverlay:true};
+const ui=new Function("$","state","document","display","requestDraw",
+ part+`;let focused=null;
+ selectReconRow=row=>{state.reconSelected=row;};focusReconRow=()=>{focused=state.reconSelected;};
+ renderReconciliation=()=>renderReconSidebar();
+ return {renderReconSidebar,reconViewChanged,setReconOverlay,focused:()=>focused};`)(
+ $,state,{createElement:element},String,()=>{});
+$("recon-filter").value="missing";ui.renderReconSidebar();
+assert.equal($("recon-side-results").hidden,false);
+assert.equal($("recon-side-filter").value,"missing");
+assert.match($("recon-side-source").textContent,/Test.xlsx.*3 działek/);
+assert.equal($("recon-side-rows").children.length,1);
+assert.equal($("recon-side-rows").children[0].children[2].textContent,"Bilans -0,0500 ha");
+$("recon-side-rows").children[0].click();assert.equal(ui.focused(),missing);
+$("recon-filter").value="plus";ui.reconViewChanged();
+assert.equal($("recon-side-rows").children[0].children[0].children[0].textContent,"2");
+assert.equal($("recon-side-rows").children[0].children[2].textContent,"Bilans +0,0200 ha");
+ui.setReconOverlay(false);assert.equal($("recon-overlay").checked,false);
+assert.equal($("recon-side-overlay").checked,false);
+$("recon-filter").value="outside";ui.reconViewChanged();
+assert.equal($("recon-side-rows").children[0].disabled,true);
+state.edit.revision=2;ui.renderReconSidebar();
+assert.equal($("recon-side-results").hidden,true);
+assert.equal($("recon-side-save").disabled,true);
+assert.equal($("recon-side-rows").children.length,0);
+"""
+    result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr

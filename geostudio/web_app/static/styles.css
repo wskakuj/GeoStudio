@@ -2787,7 +2787,7 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 .recon-detail p {margin:5px 0;font-size:12px;color:var(--ui-muted);white-space:normal;}
 
 /* Readable, selection-aware inspector tabs; no change to document geometry. */
-.inspector-tabs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:8px;position:sticky;top:0;z-index:3;background:var(--ui-surface);border-bottom:1px solid var(--ui-edge);}
+.inspector-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:8px;position:sticky;top:0;z-index:3;background:var(--ui-surface);border-bottom:1px solid var(--ui-edge);}
 .inspector-tabs button {min-width:0;padding:7px 4px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ui-muted);font:inherit;font-size:12px;font-weight:650;cursor:pointer;}
 .inspector-tabs button:hover {background:var(--ui-accent-soft);color:var(--ui-ink);}
 .inspector-tabs button[aria-selected="true"] {background:var(--ui-accent-soft);border-color:var(--ui-accent);color:var(--ui-accent);}
@@ -2860,3 +2860,24 @@ body[data-theme="dark"] .inspector-recon-delta[data-sign="minus"]>strong {color:
 .recon-switch input:disabled~span {opacity:.55;cursor:not-allowed;}
 .recon-force-switch {padding:10px 12px;border:1px solid var(--ui-edge);border-radius:8px;background:var(--ui-panel);font-weight:600;}
 .recon-map-legend-refresh {border-left:3px solid #d4a20d;padding-left:7px;font-size:11px;color:var(--ui-ink);overflow-wrap:anywhere;}
+
+/* Map-level inspector reconciliation, sharing the full dialog's report. */
+.inspector-recon-panel {flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#3b5266 transparent;}
+.recon-side-top,.recon-side-results {display:grid;gap:9px;min-width:0;}
+.recon-side-source {font-size:12px;font-weight:650;color:var(--ui-accent);margin:0;overflow-wrap:anywhere;}
+.recon-side-label {display:grid;gap:4px;font-size:12px;color:var(--ui-muted);min-width:0;}
+.recon-side-label select,.recon-side-label input {width:100%;min-width:0;border:1px solid var(--ui-edge);border-radius:7px;background:var(--ui-input);color:var(--ui-ink);padding:7px 8px;font:inherit;}
+.recon-side-results .recon-switch {margin:3px 0;}
+.recon-side-missing {white-space:normal!important;text-align:left;border-left:3px solid #d4a20d!important;}
+.recon-side-rows {display:grid;gap:6px;min-width:0;}
+.recon-side-row {display:grid;gap:4px;min-width:0;width:100%;text-align:left;background:var(--ui-panel);color:var(--ui-ink);border:1px solid var(--ui-edge);border-left:4px solid var(--ui-edge);border-radius:7px;padding:8px;cursor:pointer;font:inherit;}
+.recon-side-row:not(:disabled):hover {background:var(--ui-hover);}
+.recon-side-row:focus-visible {outline:2px solid var(--ui-accent);outline-offset:1px;}
+.recon-side-row:disabled {cursor:default;opacity:.72;}
+.recon-side-row-top {display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;}
+.recon-side-row-status,.recon-side-row-detail {font-size:11px;color:var(--ui-muted);overflow-wrap:anywhere;}
+.recon-side-row-balance {font-size:12px;font-variant-numeric:tabular-nums;}
+.recon-side-row-balance[data-sign="plus"] {color:#17723d;}
+.recon-side-row-balance[data-sign="minus"] {color:#b72b35;}
+body[data-theme="dark"] .recon-side-row-balance[data-sign="plus"] {color:#64d78a;}
+body[data-theme="dark"] .recon-side-row-balance[data-sign="minus"] {color:#ff8589;}
