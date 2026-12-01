@@ -15,7 +15,8 @@ def test_area_panel_markup_and_js():
                  "compartment-add-number","outline-style-dash","outline-style-preview",
                  "compartment-pick","compartment-isolate","tool-compartments","compartment-chip",
                  "compartment-a1-number","compartment-a1-preserve","compartment-a1-preview",
-                 "compartment-a1-apply","compartment-literowanie","compartment-edit-number"):
+                 "compartment-a1-apply","compartment-literowanie","compartment-edit-number",
+                 "compartment-name","compartment-rename"):
         assert f'id="{name}"' in html
     assert '>Oddziały</button>' in html
     node=shutil.which("node")
@@ -74,7 +75,8 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  assert.equal($("compartment-a1-samples").children[0].children[1].textContent," → 70fx");
  $("compartment-a1-number").value="72";ui.changeCompartmentA1();
  assert.equal(state.compartmentA1Preview,null);
- assert.equal($("compartment-a1-apply").disabled,true);
+ assert.equal($("compartment-a1-apply").disabled,false);
+ assert.equal($("compartment-literowanie").disabled,false);
  assert.deepEqual(state.center,{x:50,y:-25});
  assert.equal($("compartment-number-form").hidden,false);
  await ui.selectCompartmentDivisions();

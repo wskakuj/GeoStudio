@@ -1056,8 +1056,46 @@ class PreviewWorkspace:
         with self._lock:
             self._require_edit(document_token,revision)
             from .compartment_boundary import area_report
-            return {**area_report(self._doc),"documentToken":self._document_token,
+            report=area_report(self._doc)
+            names=self._styles.get("compartments:names",{})
+            for area in report["areas"]:
+                name=names.get(area["geometryKey"],"") if isinstance(names,dict) else ""
+                area["name"]=name if isinstance(name,str) and len(name)<=120 else ""
+            return {**report,"documentToken":self._document_token,
                     "revision":self._revision}
+
+    def rename_compartment(self,area_id,name,*,document_token,revision):
+        from .compartment_boundary import area_report
+        with self._lock:
+            self._require_edit(document_token,revision)
+            if (not isinstance(name,str) or len(name)>120 or
+                    any(ord(ch)<32 for ch in name)):
+                raise ValueError("Nazwa oddziału może zawierać do 120 znaków, bez znaków sterujących.")
+            name=name.strip()
+            area=next((a for a in area_report(self._doc)["areas"] if a["id"]==area_id),None)
+            if area is None:
+                raise ValueError("Nie znaleziono oddziału. Przelicz podział 5214.")
+            key=area["geometryKey"]
+            old=self._styles.get("compartments:names",{})
+            names={k:v for k,v in old.items()
+                   if isinstance(k,str) and re.fullmatch(r"[0-9a-f]{64}",k)
+                   and isinstance(v,str) and len(v)<=120} if isinstance(old,dict) else {}
+            if names.get(key,"")==name:
+                return {**self._editing_status(),"changed":False,"name":name}
+            if name:
+                if key not in names and len(names)>=2048:
+                    raise ValueError("Za dużo zapisanych nazw oddziałów.")
+                names[key]=name
+            else:
+                names.pop(key,None)
+            with self._history.begin("Nazwa oddziału"):
+                if names:
+                    self._styles["compartments:names"]=names
+                else:
+                    self._styles.pop("compartments:names",None)
+            self._revision+=1
+            return {**self._editing_status(),"changed":True,"name":name}
+
 
     def preview_compartment_a1(self,area_id,number,preserve_letters,*,document_token,revision):
         from .compartment_a1 import plan_assignment
@@ -1800,19 +1838,43 @@ class PreviewWorkspace:
                     plan[3]["tolerance"]!=tol or plan[3]["fallbackOddzial"]!=fallback):
                 raise RuntimeError("Podgląd literowania wygasł. Oblicz go ponownie.")
             self._literation_preview=None
-            report=plan[3]
-            if not report["canApply"]:
-                return {**self._editing_status(),"changed":False,"changedObjects":0}
-            foreign=self._foreign_code_digest(self._doc,"5310")
-            with self._history.begin("Literowanie wydzieleń ("+str(report["changedObjects"])+")"):
-                added=apply_literation(self._doc,report)
-                if self._foreign_code_digest(self._doc,"5310")!=foreign:
-                    raise ValueError("Wykryto zmianę innego kodu. Cofnięto literowanie.")
-            self._reindex(self._doc,self._doc.filename)
-            self._revision+=1
-            return {**self._editing_status(),"changed":True,
-                    "changedObjects":report["changedObjects"],"nativeLabelsAdded":added,
-                    "selected":report["selected"],"complexes":report["complexes"]}
+            return self._apply_literation_report(plan[3])
+
+    def literate_compartment(self,area_id,number,tolerance,*,document_token,revision):
+        """One-click numbered and lettered selected face, in one history step."""
+        from .literowanie import plan_literation
+        with self._lock:
+            self._require_edit(document_token,revision)
+            if not isinstance(area_id,str) or not re.fullmatch(r"area-[1-9][0-9]{0,2}",area_id):
+                raise ValueError("Nieprawidłowy identyfikator oddziału.")
+            self._literation_preview=None
+            report=plan_literation(self._doc,tolerance,area_id=area_id,area_number=number)
+            return self._apply_literation_report(report)
+
+    def _apply_literation_report(self,report):
+        from .literowanie import apply_literation
+        extras={"selected":report["selected"],"complexes":report["complexes"],
+                "number":report.get("number",""),"crossingSkipped":report.get("crossingSkipped",0),
+                "autoCount":report.get("autoCount",0)}
+        if not report["canApply"]:
+            return {**self._editing_status(),"changed":False,"changedObjects":0,**extras}
+        targets={r["uid"] for r in report["rows"] if r["before"]!=r["after"]}
+        def untouched():
+            digest=sha256()
+            for obj in self._doc.objects:
+                if obj.uid not in targets:
+                    for raw in self._doc.lines[obj.start:obj.end]:
+                        digest.update(raw)
+            return digest.digest()
+        before=untouched()
+        with self._history.begin("Literowanie wydzieleń ("+str(report["changedObjects"])+")"):
+            added=apply_literation(self._doc,report)
+            if untouched()!=before:
+                raise ValueError("Wykryto zmianę poza zakresem literowania. Cofnięto operację.")
+        self._reindex(self._doc,self._doc.filename)
+        self._revision+=1
+        return {**self._editing_status(),"changed":True,
+                "changedObjects":report["changedObjects"],"nativeLabelsAdded":added,**extras}
 
     def preview_bulk_fields(self, ids: list[str], changes: dict, *,
                             document_token: str, revision: int) -> dict:

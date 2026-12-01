@@ -467,30 +467,32 @@
             <button type="button" id="compartment-refresh" class="button primary">Przelicz podział 5214</button>
             <button type="button" id="compartment-pick" class="button ghost" aria-pressed="false" disabled>Wybierz obszar na mapie</button>
             <p id="compartment-status" class="registry-note" role="status" aria-live="polite"></p>
-            <button type="button" id="compartment-literowanie" class="button ghost">Przejdź do literowania 5310</button>
             <p class="registry-note">Esc odznacza wybrany obszar i przywraca pełny widok wydzieleń.</p>
           </div>
           <div id="compartment-results" class="inspector-section recon-side-results" hidden>
             <div id="compartment-rows" class="recon-side-rows"></div>
             <div id="compartment-detail" class="compartment-detail" hidden>
               <h3 id="compartment-title"></h3>
+              <label class="recon-side-label">Własna nazwa oddziału <input id="compartment-name" maxlength="120" placeholder="Nazwa domyślna" autocomplete="off"></label>
+              <button type="button" id="compartment-rename" class="button ghost">Zapisz nazwę</button>
               <p id="compartment-description" class="registry-note"></p>
               <button type="button" id="compartment-select-divisions" class="button primary">Zaznacz wydzielenia 5310</button>
               <label class="recon-switch"><input id="compartment-isolate" type="checkbox" role="switch"><span class="recon-switch-track" aria-hidden="true"></span><span>Pokaż tylko wydzielenia tego obszaru</span></label>
               <p id="compartment-crossing" class="registry-note"></p>
               <div id="compartment-a1-form" class="compartment-a1-form">
-                <h3>Numer oddziału w A1 wydzieleń 5310</h3>
+                <h3>Numer i literowanie wydzieleń 5310</h3>
                 <p id="compartment-a1-summary" class="registry-note"></p>
                 <label class="recon-side-label">Numer oddziału (cyfry)
                   <input id="compartment-a1-number" inputmode="numeric" maxlength="128" placeholder="np. 70" autocomplete="off">
                 </label>
+                <button type="button" id="compartment-literowanie" class="button primary" disabled>Zaliteruj</button>
+                <p class="registry-note">Nada numer oddziału i litery wszystkim wydzieleniom 5310 w całości w tym oddziale, bez dodatkowego okna.</p>
                 <label class="recon-switch"><input id="compartment-a1-preserve" type="checkbox" role="switch" checked><span class="recon-switch-track" aria-hidden="true"></span><span>Zachowaj istniejące litery wydzieleń</span></label>
-                <p class="registry-note">Np. 2fx → 70fx. Bez zachowania liter wszystkie A1 będą miały sam numer, gotowy do literowania. Brakujące A1 zostaną dodane.</p>
-                <button type="button" id="compartment-a1-preview" class="button ghost">Sprawdź zmiany A1</button>
+                <button type="button" id="compartment-a1-apply" class="button ghost" disabled>Zastosuj tylko numer A1</button>
+                <button type="button" id="compartment-a1-preview" class="button ghost" hidden>Podgląd A1</button>
                 <div id="compartment-a1-result" class="compartment-a1-result" hidden>
                   <p id="compartment-a1-status" class="registry-note" role="status" aria-live="polite"></p>
                   <div id="compartment-a1-samples" class="compartment-a1-samples"></div>
-                  <button type="button" id="compartment-a1-apply" class="button primary" disabled>Zastosuj numer w A1</button>
                 </div>
               </div>
               <button type="button" id="compartment-edit-number" class="button ghost" hidden>Edytuj numer 6900 i wielkość</button>
@@ -724,11 +726,11 @@
         </label>
         <input type="text" id="bulk-value-a2" maxlength="512" disabled placeholder="Nowa wartość A2">
         <p class="select-explain">Zaznacz wyłącznie pola, które chcesz zmienić. Brakujące A1/A2 zostaną dodane. Pusta nowa wartość czyści istniejące pole, nie tworzy pustych rekordów. Pozostałe atrybuty i geometria zostają nietknięte.</p>
-        <p class="select-preview" id="bulk-summary" role="status">Najpierw kliknij „Sprawdź zmiany”.</p>
+        <p class="select-preview" id="bulk-summary" role="status">Kliknij „Zastosuj zmiany” — sprawdzenie nastąpi automatycznie.</p>
         <div class="bulk-samples" id="bulk-samples" hidden></div>
       </div>
       <div class="select-actions">
-        <button type="button" id="bulk-preview" class="button ghost">Sprawdź zmiany</button>
+        <button type="button" id="bulk-preview" class="button ghost">Podgląd (opcjonalnie)</button>
         <button type="submit" id="bulk-apply" class="button primary" disabled>Zastosuj zmiany</button>
       </div>
     </form>
@@ -829,10 +831,10 @@
         <label for="literowanie-tolerance">Tolerancja łączenia kompleksów [m]</label>
         <input id="literowanie-tolerance" type="text" inputmode="decimal" maxlength="12" value="1.0" aria-describedby="literowanie-help">
         <p class="select-explain" id="literowanie-help">Jak w FORESTLY: numer oddziału z A1, a gdy go tam nie ma — z A6. Kompleksy od północnego wschodu do południowego zachodu, ciąg liter a, b, c, d, f, …, z, ax, bx, … . Istniejące litery A1 zostaną zastąpione. Inne atrybuty i geometria pozostaną bez zmian.</p>
-        <label for="literowanie-fallback-oddzial">Numer oddziału dla wydzieleń bez numeru (opcjonalnie)</label>
-        <input id="literowanie-fallback-oddzial" type="text" inputmode="numeric" maxlength="128" placeholder="np. 1" aria-describedby="literowanie-fallback-help">
-        <p class="select-explain" id="literowanie-fallback-help">Uzupełnia tylko wydzielenia, w których ani A1, ani A6 nie zaczyna się od numeru oddziału. Nie zmienia istniejących numerów. Pozostaw puste, aby wymagać numeru w każdym wydzieleniu.</p>
-        <p id="literowanie-summary" class="select-preview" role="status" aria-live="polite">Oblicz podgląd, aby sprawdzić nowe oznaczenia.</p>
+        <label for="literowanie-fallback-oddzial">Numer dla nierozpoznanych wydzieleń (tylko gdy potrzebny)</label>
+        <input id="literowanie-fallback-oddzial" type="text" inputmode="numeric" maxlength="128" placeholder="Automatycznie z oddziałów 5214" aria-describedby="literowanie-fallback-help">
+        <p class="select-explain" id="literowanie-fallback-help">Program sam ustali brakujące numery z oddziałów 5214 (numer 6900, A2 granicy lub jednoznaczne A1/A6). Podaj numer tylko wtedy, gdy automatyczne rozpoznanie nie jest możliwe. Istniejące numery pozostaną bez zmian.</p>
+        <p id="literowanie-summary" class="select-preview" role="status" aria-live="polite">Kliknij Zaliteruj — program sam sprawdzi i zapisze zmiany.</p>
         <div id="literowanie-groups" class="bulk-samples" hidden></div>
         <div id="literowanie-rows" class="bulk-samples" hidden></div>
         <div id="literowanie-pagination" class="literowanie-pagination" hidden>
@@ -842,7 +844,7 @@
         </div>
       </div>
       <div class="select-actions">
-        <button type="button" id="literowanie-preview" class="button ghost">Oblicz podgląd</button>
+        <button type="button" id="literowanie-preview" class="button ghost">Podgląd (opcjonalnie)</button>
         <button type="button" id="literowanie-csv" class="button ghost" disabled>Raport CSV</button>
         <button type="submit" id="literowanie-apply" class="button primary" disabled>Zaliteruj</button>
       </div>

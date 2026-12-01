@@ -341,7 +341,7 @@ const f=new Function("$","state","document","display","editRequestBody","updateE
  $,state,{createElement:create},String,()=>({...state.edit}),s=>{state.edit=s;},api,
  async fid=>refresh.push(fid),m=>notices.push(m),async()=>true);
 (async()=>{
- f.updateLiterowanieControls();assert.equal($("literowanie-apply").disabled,true);
+ f.updateLiterowanieControls();assert.equal($("literowanie-apply").disabled,false);
  await f.previewLiterowanie();
  assert.equal(calls[0].request.tolerance,1);
  assert.equal(calls[0].request.fallbackOddzial,"7");
@@ -363,6 +363,13 @@ const f=new Function("$","state","document","display","editRequestBody","updateE
  assert.equal(state.editBusy,false);
  await f.saveLiterowanieCsv();
  assert.ok(notices.some(m=>m.includes("CSV")));
+ // Reopen a fresh revision: one click must execute preview and apply.
+ state.edit={documentToken:"map",revision:0};
+ $("literowanie-fallback-oddzial").value="7";
+ await f.applyLiterowanie({preventDefault(){}});
+ assert.equal(calls.length,4);
+ assert.ok(calls[2].path.endsWith("/preview"));
+ assert.ok(calls[3].path.endsWith("/apply"));
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
     result=subprocess.run([node,"-e",script,str(root/"map.js")],

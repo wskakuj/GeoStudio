@@ -154,12 +154,38 @@ def validated_fallback_oddzial(value):
     return value
 
 
-def plan_literation(doc, tolerance=DEFAULT_TOLERANCE, *, fallback_oddzial=None):
+def plan_literation(doc, tolerance=DEFAULT_TOLERANCE, *, fallback_oddzial=None,
+                    area_id=None, area_number=None):
     tolerance=validated_tolerance(tolerance)
     fallback=validated_fallback_oddzial(fallback_oddzial)
     selected=[(f"f{i}",o) for i,o in enumerate(doc.objects) if o.code=="5310"]
+    # Resolve missing numbers for each complete 5310 in the 5214 network.
+    # Global lettering preserves existing numeric A1/A6; selected-area
+    # lettering deliberately assigns its chosen number before ordering.
+    auto_numbers={}
+    selected_area=None
+    forced_number=""
+    needs_number=any(not (ODDZIAL_RE.match(o.fields.get("A1","")) or
+                          ODDZIAL_RE.match(o.fields.get("A6",""))) for _,o in selected)
+    if area_id is not None or needs_number:
+        from .compartment_boundary import area_report
+        areas=area_report(doc)["areas"]
+        if area_id is not None:
+            selected_area=next((a for a in areas if a["id"]==area_id),None)
+            if selected_area is None:
+                raise ValueError("Nie znaleziono oddziału. Przelicz podział 5214.")
+            forced_number=validated_fallback_oddzial(area_number) or selected_area["defaultNumber"]
+            if not forced_number:
+                raise ValueError("Nie ustalono jednoznacznego numeru oddziału. Wpisz go w inspektorze.")
+            members=set(selected_area["divisionIds"])
+            selected=[(fid,obj) for fid,obj in selected if fid in members]
+        else:
+            for area in areas:
+                if area["defaultNumber"]:
+                    for fid in area["divisionIds"]:
+                        auto_numbers[fid]=area["defaultNumber"]
     if not selected:
-        raise ValueError("Na mapie nie znaleziono wydzieleń kodu 5310.")
+        raise ValueError("Na mapie nie znaleziono wydzieleń kodu 5310 w wybranym zakresie.")
     if len(selected)>MAX_OBJECTS:
         raise ValueError(f"Literowanie obsługuje maksymalnie {MAX_OBJECTS:,} wydzieleń w jednej mapie.")
     counts=Counter(o.uid for o in doc.objects if o.uid)
@@ -167,6 +193,7 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE, *, fallback_oddzial=None):
     missing=[]
     invalid=[]
     fallback_count=0
+    auto_count=0
     for fid,obj in selected:
         # A1 first, then A6, exactly as FORESTLY. Use an explicit user
         # supplied number only if neither source starts with a number.
@@ -177,12 +204,20 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE, *, fallback_oddzial=None):
         if match is None:
             match=ODDZIAL_RE.match(a6)
             source="A6"
-        if match is None:
-            if not fallback:
+        if selected_area is not None:
+            oddzial=forced_number
+            source="5214"
+        elif match is None:
+            if fid in auto_numbers:
+                oddzial=auto_numbers[fid]
+                source="5214"
+                auto_count+=1
+            elif fallback:
+                oddzial=fallback
+                source="manual"
+            else:
                 missing.append(f"{obj.uid or fid} (wiersz {obj.start+1}, A1={a1[:60]!r}, A6={a6[:60]!r})")
                 continue
-            oddzial=fallback
-            source="manual"
         else:
             oddzial=match.group(1)
         if (not obj.uid or counts[obj.uid]!=1 or doc.by_id.get(obj.uid) is not obj or
@@ -205,7 +240,7 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE, *, fallback_oddzial=None):
     if missing or invalid:
         messages=[]
         if missing:
-            messages.append(f"Brak numeru oddziału w A1/A6: {len(missing)} wydzieleń (np. {', '.join(missing[:5])}). Możesz podać numer oddziału dla brakujących wydzieleń w oknie literowania.")
+            messages.append(f"Brak numeru oddziału w A1/A6: {len(missing)} wydzieleń (np. {', '.join(missing[:5])}). Nie rozpoznano jednoznacznego numeru z podziału 5214. Możesz podać numer oddziału dla brakujących wydzieleń w oknie literowania.")
         if invalid:
             messages.append(f"Nieprawidłowa geometria lub niejednoznaczne atrybuty/ID: {len(invalid)} wydzieleń (np. {', '.join(invalid[:5])}).")
         raise ValueError(" ".join(messages)+" Popraw mapę i ponów literowanie; niczego nie zmieniono.")
@@ -246,7 +281,10 @@ def plan_literation(doc, tolerance=DEFAULT_TOLERANCE, *, fallback_oddzial=None):
             "unchanged":len(selected)-changed,"groups":summary,
             "complexes":sum(item["complexes"] for item in summary),
             "tolerance":tolerance,"fallbackOddzial":fallback,
-            "fallbackCount":fallback_count,"rows":rows,"canApply":bool(changed)}
+            "fallbackCount":fallback_count,"autoCount":auto_count,
+            "areaId":area_id,"number":forced_number,
+            "crossingSkipped":len(selected_area["crossingIds"]) if selected_area else 0,
+            "rows":rows,"canApply":bool(changed)}
 
 
 def apply_literation(doc,report):
