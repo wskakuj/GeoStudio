@@ -7,6 +7,7 @@ never rewrite MAP vertices, close larger gaps or cut source 5310 polygons.
 from __future__ import annotations
 
 import re
+from hashlib import sha256
 from shapely.geometry import LineString, MultiPoint, Point
 from shapely.ops import polygonize_full, snap, unary_union
 from shapely.errors import GEOSException
@@ -193,19 +194,31 @@ def area_report(doc):
         suggestions=_face_numbers(face,lines)
         # Match the prefix convention of the existing literowanie tool.
         a1_counts={}
+        inferred=set()
         a1_missing=0
         for fid in inside:
-            match=re.match(r"^\s*([0-9]+)",doc.objects[int(fid[1:])].fields.get("A1",""))
+            fields=doc.objects[int(fid[1:])].fields
+            match=re.match(r"^\s*([0-9]+)",fields.get("A1",""))
+            fallback_match=match or re.match(r"^\s*([0-9]+)",fields.get("A6",""))
+            if fallback_match:
+                inferred.add(fallback_match.group(1))
             if match:
                 key=match.group(1)
                 a1_counts[key]=a1_counts.get(key,0)+1
             else:
                 a1_missing+=1
+        # Prefer the visible 6900, then boundary A2, then unanimous A1/A6.
+        # Ambiguous labels are never guessed or truncated.
+        candidates=numbers or suggestions or sorted(inferred)
+        default_number=(candidates[0] if len(candidates)==1 and
+                        re.fullmatch(r"[0-9]{1,128}",candidates[0]) else "")
         rings=[face.exterior,*face.interiors]
         # Browser geometry uses easting and negative northing.
         geometry=[[[y,-x] for x,y in ring.coords] for ring in rings]
         x0,y0,x1,y1=face.bounds
         rows.append({"id":"area-"+str(i+1),"areaM2":face.area,
+                     "geometryKey":sha256(face.normalize().wkb).hexdigest(),
+                     "defaultNumber":default_number,
                      "geometry":geometry,"bounds":[y0,-x1,y1,-x0],
                      "numbers":numbers,"numberCount":len(matched),
                      "numberUids":[obj.uid for obj,_ in matched if obj.uid],

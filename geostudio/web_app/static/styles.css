@@ -2905,3 +2905,6 @@ body[data-theme="dark"] .recon-side-row-balance[data-sign="minus"] {color:#ff858
 .compartment-a1-sample {display:flex;justify-content:space-between;gap:8px;font-size:12px;overflow-wrap:anywhere;align-items:baseline;}
 .compartment-a1-sample span {color:var(--ui-muted);min-width:0;}
 .compartment-a1-sample strong {color:var(--ui-accent);min-width:0;}
+
+/* Keep the old optional A1 preflight off the simplified inspector. */
+#compartment-a1-preview[hidden]{display:none!important;}

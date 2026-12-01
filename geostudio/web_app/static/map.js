@@ -1630,13 +1630,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("literowanie-tolerance").disabled=busy;
     $("literowanie-fallback-oddzial").disabled=busy;
     $("literowanie-preview").disabled=busy;
-    $("literowanie-apply").disabled=busy||!current||p.applied||!p.report.canApply;
+    $("literowanie-apply").disabled=busy||(current&&(p.applied||!p.report.canApply));
     $("literowanie-csv").disabled=busy||!current;
     $("literowanie-prev").disabled=busy||!current||literowaniePage===0;
     $("literowanie-next").disabled=busy||!current||
       (literowaniePage+1)*LITEROWANIE_PAGE_SIZE>=p.report.rows.length;
   }
-  function invalidateLiterowanie(message="Oblicz podgląd, aby sprawdzić nowe oznaczenia."){
+  function invalidateLiterowanie(message="Kliknij Zaliteruj. Program automatycznie sprawdzi i zastosuje zmiany."){
     literowaniePreview=null;literowaniePage=0;
     $("literowanie-summary").textContent=message;
     for(const id of ["literowanie-groups","literowanie-rows"]){
@@ -1652,7 +1652,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(document.querySelector("dialog[open]"))return;
     $("literowanie-map").textContent="Aktywna mapa: "+state.meta.name+
       ". Zakres: wszystkie wydzielenia 5310, także poza widocznym obszarem. "+
-      "Zmiany zatwierdzisz dopiero po podglądzie; Ctrl+Z cofa całą operację.";
+      "Brakujące numery zostaną ustalone z oddziałów 5214. Ctrl+Z cofa całą operację.";
     $("literowanie-fallback-oddzial").value="";
     invalidateLiterowanie();
     $("literowanie-dialog").showModal();
@@ -1720,6 +1720,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         "Wydzielenia: "+display(report.selected)+" · oddziały: "+display(report.groups.length)+
         " · kompleksy: "+display(report.complexes)+"\n"+
         "Zmieni się A1: "+display(report.changedObjects)+" · już poprawne: "+display(report.unchanged)+
+        (report.autoCount?"\nAutomatycznie rozpoznano oddział dla "+display(report.autoCount)+" wydzieleń.":"")+
         (report.fallbackCount?"\nUzupełniony oddział "+report.fallbackOddzial+": "+display(report.fallbackCount)+" wydzieleń bez numeru w A1/A6.":"")+
         (report.canApply?"\nSprawdź kolejność i zatwierdź literowanie.":"\nWszystkie litery są już zgodne z algorytmem.");
       literowanieTable("literowanie-groups",
@@ -1731,15 +1732,18 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   async function applyLiterowanie(event){
     event.preventDefault();
-    if(literowanieBusy||state.editBusy||!literowanieCurrent()||
-       literowaniePreview.applied||!literowaniePreview.report.canApply)return;
-    const p=literowaniePreview;
+    if(literowanieBusy||state.editBusy)return;
     let request;
     try{request=literowanieRequest();}
     catch(error){invalidateLiterowanie(error.message);return;}
-    if(JSON.stringify(request)!==JSON.stringify(p.request)){
-      invalidateLiterowanie("Ustawienia zmienione. Oblicz podgląd ponownie.");return;
+    // A user click is sufficient; issue the revision-bound server plan
+    // automatically if the optional preview has not been run.
+    if(!literowanieCurrent()||JSON.stringify(request)!==JSON.stringify(literowaniePreview.request)){
+      await previewLiterowanie();
     }
+    const p=literowaniePreview;
+    if(!literowanieCurrent()||!p||p.applied||!p.report.canApply||
+       JSON.stringify(request)!==JSON.stringify(p.request))return;
     literowanieBusyState(true);
     $("literowanie-summary").textContent="Zapisywanie oznaczeń A1 w kopii roboczej…";
     try{
@@ -2469,9 +2473,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
 
   function invalidateBulkPreview() {
     state.bulkPreview=null;
-    $("bulk-apply").disabled=true;
+    $("bulk-apply").disabled=state.editBusy||state.bulkPreviewBusy||!($("bulk-enable-a1").checked||$("bulk-enable-a2").checked);
     $("bulk-summary").textContent=
-      "Wprowadź wartości i kliknij „Sprawdź zmiany” przed zatwierdzeniem.";
+      "Wprowadź wartości i kliknij Zastosuj zmiany. Program sam sprawdzi wszystkie obiekty.";
     $("bulk-samples").hidden=true;
     $("bulk-samples").replaceChildren();
   }
@@ -2536,12 +2540,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     table.append(tbody);container.append(table);container.hidden=false;
   }
   async function previewBulkChanges() {
-    if(state.editBusy)return;
+    if(state.editBusy||state.bulkPreviewBusy)return;
     invalidateBulkPreview();
     let payload;
     try{payload=bulkRequest();}
     catch(error){$("bulk-summary").textContent=error.message;return;}
-    const button=$("bulk-preview");button.disabled=true;
+    const button=$("bulk-preview");state.bulkPreviewBusy=true;button.disabled=true;$("bulk-apply").disabled=true;
     $("bulk-summary").textContent="Sprawdzanie wszystkich zaznaczonych obiektów…";
     try{
       const report=await api("/api/bulk/preview",{
@@ -2576,30 +2580,35 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }catch(error){
       $("bulk-summary").textContent="Nie można sprawdzić zmian: "+error.message;
       inform("Podgląd edycji zbiorowej: "+error.message,true);
-    }finally{button.disabled=false;}
+    }finally{state.bulkPreviewBusy=false;button.disabled=false;$("bulk-apply").disabled=state.editBusy||!($("bulk-enable-a1").checked||$("bulk-enable-a2").checked);}
   }
   async function applyBulkChanges(event) {
     event.preventDefault();
-    if(state.editBusy||!state.bulkPreview)return;
-    const preview=state.bulkPreview;
-    if(JSON.stringify(bulkRequest())!==JSON.stringify(preview.payload)){
-      invalidateBulkPreview();
-      inform("Zmieniono dane po podglądzie. Sprawdź zmiany ponownie.",true);
-      return;
-    }
-    if(preview.report.changedObjects>=100&&!window.confirm(
-      "Potwierdź zbiorową zmianę "+display(preview.report.changedObjects)+
-      " obiektów. Całą operację można cofnąć Ctrl+Z."))
-      return;
+    if(state.editBusy||state.bulkPreviewBusy)return;
+    let payload;
+    try{payload=bulkRequest();}
+    catch(error){$("bulk-summary").textContent=error.message;return;}
     const button=$("bulk-apply");
     state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
-    button.disabled=true;$("bulk-preview").disabled=true;
+    button.disabled=true;$("bulk-preview").disabled=true;$("bulk-close").disabled=true;
+    const inputs=["bulk-enable-a1","bulk-enable-a2","bulk-value-a1","bulk-value-a2"];
+    for(const id of inputs)$(id).disabled=true;
+    $("bulk-summary").textContent="Sprawdzanie i zapisywanie zmian A1/A2…";
     try{
-      const result=await api("/api/bulk/apply",{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({...preview.payload,previewKey:preview.previewKey})
+      const report=await api("/api/bulk/preview",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)
       });
+      if(report.documentToken!==state.edit?.documentToken||report.revision!==state.edit?.revision||
+         payload.documentToken!==state.edit?.documentToken||payload.revision!==state.edit?.revision)
+        throw Error("Mapa zmieniła się podczas sprawdzania.");
+      if(!report.canApply){
+        $("bulk-dialog").close();inform("Nie było żadnych wartości do zmiany.");return;
+      }
+      const result=await api("/api/bulk/apply",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...payload,previewKey:report.previewKey})
+      });
+      if(result.documentToken!==state.edit?.documentToken)return;
       state.bulkPreview=null;
       updateEditState(result);
       $("bulk-dialog").close();
@@ -2608,17 +2617,20 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         inform("Zmieniono "+display(result.changedObjects)+
           " obiektów, "+display(result.changedFields)+
           " pól, w tym dodano "+display(Object.values(result.addedFields||{}).reduce((a,b)=>a+b,0))+
-          ". Cofnij: Ctrl+Z. Pobierz kopię MAP.");
+          ". Cofnij: Ctrl+Z. Zapisz mapę.");
       }else inform("Nie było żadnych wartości do zmiany.");
     }catch(error){
-      invalidateBulkPreview();
-      $("bulk-summary").textContent=
-        "Nie udało się zastosować zmian: "+error.message+
-        ". Ponownie sprawdź podgląd.";
+      state.bulkPreview=null;
+      $("bulk-summary").textContent="Nie udało się zastosować zmian: "+error.message;
       inform("Edycja zbiorowa: "+error.message,true);
     }finally{
       state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);
-      button.disabled=true;$("bulk-preview").disabled=false;
+      $("bulk-preview").disabled=false;$("bulk-close").disabled=false;
+      for(const field of ["a1","a2"]){
+        $("bulk-enable-"+field).disabled=false;
+        $("bulk-value-"+field).disabled=!$("bulk-enable-"+field).checked;
+      }
+      button.disabled=!($("bulk-enable-a1").checked||$("bulk-enable-a2").checked);
     }
   }
   function invalidateMovePreview() {
@@ -6673,7 +6685,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       $("compartment-status").textContent="Nie udało się rozpoznać obszarów: "+error.message;
     }finally{
       if(ticket===state.compartmentRequest){
-        state.compartmentLoading=false;renderCompartmentAreas();requestDraw();
+        state.compartmentLoading=false;
+        const restore=state.compartmentRestore;
+        state.compartmentRestore=null;
+        if(restore?.token===token&&compartmentCurrent()){
+          const area=state.compartmentReport.areas.find(a=>a.geometryKey===restore.key);
+          if(area)focusCompartmentArea(area,false);
+        }
+        renderCompartmentAreas();requestDraw();
       }
     }
   }
@@ -6681,7 +6700,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return compartmentCurrent()?state.compartmentReport.areas.find(a=>a.id===state.compartmentSelected)||null:null;
   }
   function compartmentName(area,index){
-    return area.numbers.length?"Oddział "+area.numbers.join(" / "):"Obszar "+(index+1);
+    return area.name||(area.numbers.length?"Oddział "+area.numbers.join(" / "):"Obszar "+(index+1));
   }
   function renderCompartmentAreas(){
     const report=compartmentCurrent()?state.compartmentReport:null,busy=state.editBusy||state.compartmentLoading;
@@ -6718,7 +6737,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       button.setAttribute("aria-pressed",String(area.id===state.compartmentSelected));
       button.disabled=!!busy;name.textContent=compartmentName(area,i);
       info.className="recon-side-row-detail";
-      info.textContent=reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydz."+
+      info.textContent=(area.name&&area.defaultNumber?"Nr "+area.defaultNumber+" · ":"")+reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydz."+
         (area.crossingIds.length?" · przecina: "+display(area.crossingIds.length):"");
       button.append(name,info);button.addEventListener("click",()=>focusCompartmentArea(area));
       list.append(button);
@@ -6726,6 +6745,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const area=compartmentArea();
     $("compartment-detail").hidden=!area;
     if(!area)return;
+    $("compartment-name").disabled=!!busy;
+    $("compartment-rename").disabled=!!busy;
     $("compartment-title").textContent=compartmentName(area,report.areas.indexOf(area));
     $("compartment-description").textContent=reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydzieleń w całości.";
     $("compartment-select-divisions").disabled=!!busy||!area.divisionIds.length;
@@ -6759,7 +6780,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // literowanie intentionally uses numeric prefixes only.
     if(area.numbers.length)return area.numbers.length===1&&/^[0-9]{1,128}$/.test(area.numbers[0])?area.numbers[0]:"";
     const suggestions=area.suggestions||[];
-    return suggestions.length===1&&/^[0-9]{1,128}$/.test(suggestions[0])?suggestions[0]:"";
+    if(suggestions.length)return suggestions.length===1&&/^[0-9]{1,128}$/.test(suggestions[0])?suggestions[0]:"";
+    return area.defaultNumber||"";
   }
   function compartmentA1Current(preview=state.compartmentA1Preview){
     const area=compartmentArea();
@@ -6795,9 +6817,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       line.className="compartment-a1-sample";before.textContent=row.before||"(brak A1)";
       after.textContent=" → "+row.after;line.append(before,after);samples.append(line);
     }
-    $("compartment-a1-apply").disabled=locked||!preview?.canApply;
+    $("compartment-a1-apply").disabled=locked||!valid||!area.divisionIds.length;
+    $("compartment-literowanie").disabled=locked||!valid||!area.divisionIds.length;
     $("compartment-a1-apply").textContent=preview?.canApply?
-      "Zastosuj A1 dla "+display(preview.changedObjects)+" wydzieleń":"Zastosuj numer w A1";
+      "Zastosuj A1 dla "+display(preview.changedObjects)+" wydzieleń":"Zastosuj tylko numer A1";
   }
   function changeCompartmentA1(){
     state.compartmentA1Preview=null;state.compartmentA1Message="";
@@ -6830,13 +6853,18 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
   }
   async function applyCompartmentA1(){
-    if(state.editBusy||state.compartmentA1Busy||!compartmentA1Current()||!state.compartmentA1Preview.canApply)return;
-    const preview=state.compartmentA1Preview,request={...editRequestBody(),previewKey:preview.previewKey};
+    if(state.editBusy||state.compartmentA1Busy)return;
+    const request=compartmentA1Request();if(!request)return;
     state.compartmentA1Busy=true;state.editBusy=true;state.editBusySince=Date.now();
     updateEditState(state.edit);renderCompartmentAreas();
     try{
-      const result=await api("/api/compartments/a1/apply",{method:"POST",
+      const preview=await api("/api/compartments/a1/preview",{method:"POST",
         headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(!compartmentA1Current(preview))throw Error("Mapa lub oddział zmienił się podczas sprawdzania.");
+      if(!preview.canApply){inform("Wszystkie numery A1 są już poprawne.");return;}
+      const result=await api("/api/compartments/a1/apply",{method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...editRequestBody(),previewKey:preview.previewKey})});
       if(request.documentToken!==state.edit?.documentToken||request.revision!==state.edit?.revision||
          result.documentToken!==request.documentToken)return;
       state.compartmentA1Preview=null;
@@ -6852,12 +6880,61 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       updateEditState(state.edit);renderCompartmentAreas();
     }
   }
+  async function literateCompartment(){
+    if(state.editBusy||state.compartmentA1Busy)return;
+    const request=compartmentA1Request();if(!request)return;
+    const raw=String($("literowanie-tolerance").value||"1").trim().replace(",",".");
+    const tolerance=Number(raw);
+    if(!raw||!/^[0-9]+(?:\.[0-9]+)?$/.test(raw)||!Number.isFinite(tolerance)||tolerance<0||tolerance>1000){
+      inform("Ustaw poprawną tolerancję literowania (0–1000 m).",true);return;
+    }
+    state.compartmentA1Busy=true;state.editBusy=true;state.editBusySince=Date.now();
+    updateEditState(state.edit);renderCompartmentAreas();
+    try{
+      const result=await api("/api/compartments/literowanie",{method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...request,tolerance})});
+      if(request.documentToken!==state.edit?.documentToken||request.revision!==state.edit?.revision||
+         result.documentToken!==request.documentToken)return;
+      updateEditState(result);
+      if(result.changed)await refreshEditedDocument(state.active,{
+        documentToken:result.documentToken,revision:result.revision});
+      inform("Oddział "+request.number+": "+display(result.changedObjects)+" zmienionych wydzieleń z "+
+        display(result.selected)+". "+(result.crossingSkipped?
+        "Pominięte przecięcia granic: "+display(result.crossingSkipped)+". ":"")+"Ctrl+Z cofa.");
+    }catch(error){inform("Nie udało się zaliterować oddziału: "+error.message,true);}
+    finally{
+      state.compartmentA1Busy=false;state.editBusy=false;state.editBusySince=0;
+      updateEditState(state.edit);renderCompartmentAreas();
+    }
+  }
+  async function renameCompartment(){
+    const area=compartmentArea();
+    if(!area||state.editBusy)return;
+    const request={...editRequestBody(),areaId:area.id,name:$("compartment-name").value.trim()};
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);renderCompartmentAreas();
+    try{
+      const result=await api("/api/compartments/name",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(request.documentToken!==state.edit?.documentToken||request.revision!==state.edit?.revision||
+         result.documentToken!==request.documentToken)return;
+      if(result.changed){
+        state.compartmentRestore={key:area.geometryKey,token:request.documentToken};
+        updateEditState(result);
+      }
+      inform(result.name?"Zapisano nazwę oddziału: "+result.name:"Przywrócono domyślną nazwę oddziału.");
+    }catch(error){inform("Nie zapisano nazwy oddziału: "+error.message,true);}
+    finally{
+      state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);renderCompartmentAreas();
+    }
+  }
   function focusCompartmentArea(area,zoom=true){
     if(!compartmentCurrent()||state.editBusy||!state.compartmentReport.areas.includes(area))return;
     state.compartmentSelected=area.id;state.compartmentPicking=false;
     if(state.compartmentIsolation)replaceCompartmentIsolation(area);
     $("compartment-number").value=area.suggestions.length===1?area.suggestions[0]:"";
     $("compartment-a1-number").value=compartmentA1Suggestion(area);
+    $("compartment-name").value=area.name||"";
     $("compartment-a1-preserve").checked=true;
     state.compartmentA1Preview=null;state.compartmentA1Message="";
     if(zoom){
@@ -10337,7 +10414,8 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("literowanie-fallback-oddzial").addEventListener("input",()=>invalidateLiterowanie());
   $("literowanie-dialog").addEventListener("cancel",ev=>{if(literowanieBusy)ev.preventDefault();});
   $("literowanie-dialog").addEventListener("close",()=>{literowaniePreview=null;});
-  link("bulk-close",()=>$("bulk-dialog").close());
+  link("bulk-close",()=>{if(!state.editBusy&&!state.bulkPreviewBusy)$("bulk-dialog").close();});
+  $("bulk-dialog").addEventListener("cancel",ev=>{if(state.editBusy||state.bulkPreviewBusy)ev.preventDefault();});
   link("bulk-preview",previewBulkChanges);
   $("bulk-form").addEventListener("submit",applyBulkChanges);
   for(const field of ["a1","a2"]){
@@ -10564,7 +10642,8 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("compartment-edit-number",editCompartmentNumber);
   link("compartment-a1-preview",previewCompartmentA1);
   link("compartment-a1-apply",applyCompartmentA1);
-  link("compartment-literowanie",openLiterowanie);
+  link("compartment-literowanie",literateCompartment);
+  link("compartment-rename",renameCompartment);
   $("compartment-a1-number").addEventListener("input",changeCompartmentA1);
   $("compartment-a1-preserve").addEventListener("change",changeCompartmentA1);
   $("compartment-overlay").addEventListener("change",requestDraw);
