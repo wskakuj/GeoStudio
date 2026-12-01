@@ -50,24 +50,85 @@ def test_workbook_preserves_objects_filters_units_and_safe_text():
     assert report["divisions"]==6 and report["parcels"]==2
     assert report["positions"]==6 and report["missingA1"]==1
     wb=load_workbook(BytesIO(raw))
-    assert wb.sheetnames==["Wydzielenia","Przecięcia","Informacje"]
+    assert wb.sheetnames==["Wydzielenia","Przecięcia"]
     ws,ds=wb["Wydzielenia"],wb["Przecięcia"]
-    assert ws.freeze_panes==ds.freeze_panes=="C5"
-    assert ws.tables["Wydzielenia5310"].ref=="A4:K10"
-    assert ds.tables["Przeciecia5310"].ref=="A4:K11"
-    assert ws["A5"].value=="1a" and ws["B5"].value==.01 and ws["C5"].value==100
-    assert ws["D5"].value==.01 and ws["G5"].value==0 and ws["H5"].value==2
+    assert ws.freeze_panes=="B5" and ds.freeze_panes=="C5"
+    assert ws.max_column==5 and ds.max_column==4
+    assert ws.max_row==10 and ds.max_row==11
+    assert list(c.value for c in ws[4])==[
+        "A1 wydzielenia","Pow. wydzielenia [ha]","Suma przecięć [ha]",
+        "Różnica [ha]","Liczba działek"]
+    assert list(c.value for c in ds[4])==[
+        "A1 wydzielenia","Działka A2","Pow. na działce [ha]","Pow. wydzielenia [ha]"]
+    assert not ws.tables and not ds.tables
+    assert ws.auto_filter.ref=="A4:E10" and ds.auto_filter.ref=="A4:D11"
+    assert ws["A5"].value=="1a" and ws["B5"].value==.01 and ws["C5"].value==.01
+    assert ws["D5"].value==0 and ws["E5"].value==2
     assert ds["A5"].value==ds["A6"].value=="1a"
     assert [ds[f"B{r}"].value for r in (5,6)]==["101","102"]
-    assert [ds[f"D{r}"].value for r in (5,6)]==[50,50]
-    outside=next(row for row in ds.iter_rows(min_row=5) if row[6].value=="f5")
-    assert outside[1].value=="—" and outside[3].value is None
-    tiny=next(row for row in ds.iter_rows(min_row=5) if row[6].value=="f7")
-    assert tiny[3].value==.25
-    formula=next(row for row in ds.iter_rows(min_row=5) if row[6].value=="f8")
+    assert [ds[f"C{r}"].value for r in (5,6)]==[.005,.005]
+    assert [ds[f"D{r}"].value for r in (5,6)]==[.01,.01]
+    outside=next(row for row in ds.iter_rows(min_row=5) if row[0].value=="1c")
+    assert outside[1].value=="—" and outside[2].value is None
+    tiny=next(row for row in ds.iter_rows(min_row=5) if row[0].value=="1d")
+    # Positive geometry is retained as a row even if it rounds to 0.0000 ha.
+    assert tiny[2].value==0
+    formula=next(row for row in ds.iter_rows(min_row=5) if row[0].value=="=1+1")
     assert formula[0].value=="=1+1" and formula[0].data_type=="s"
-    assert ws["B5"].number_format=="0.000000"
+    for sheet, cols in [(ws,"BCD"),(ds,"CD")]:
+        for col in cols:
+            for row in range(5,sheet.max_row+1):
+                cell=sheet[f"{col}{row}"]
+                assert cell.number_format=="0.0000"
+                if cell.value is not None:
+                    assert isinstance(cell.value,(int,float))
+                    assert cell.value==round(cell.value,4)
     wb.close()
+
+
+def test_stored_hectares_round_to_four_decimal_places():
+    from geostudio.web_app.settlement_excel import _ha
+    assert _ha(12345.6789)==1.2346
+    assert _ha(12344.9999)==1.2345
+    assert _ha(12345)==1.2345
+    assert _ha(.5)==.0001 and _ha(-.5)==-.0001
+    assert _ha(.25)==0 and _ha(-.25)==0 and _ha(None) is None
+    # Verify a fractional square metre round trip, not just a format string.
+    data=(MapBuilder().object("5216","P",{"A2":"0001"},square(0,0))
+          .object("5310","S",{"A1":"1a"},[(0,0),(1.6,0),(1.6,1),(0,1)]).build())
+    raw,report=generate_xlsx(SettlementIndex(GeoMap(data)),"round.MAP")
+    wb=load_workbook(BytesIO(raw))
+    assert report["intersectionAreaM2"]==pytest.approx(1.6)
+    assert wb["Wydzielenia"]["B5"].value==.0002
+    assert wb["Wydzielenia"]["C5"].value==.0002
+    assert wb["Przecięcia"]["B5"].value=="0001"
+    assert wb["Przecięcia"]["C5"].value==.0002
+    wb.close()
+
+
+def test_excel_package_has_simple_valid_filtered_ranges():
+    from xml.etree import ElementTree as ET
+    from zipfile import ZipFile
+    raw,_=generate_xlsx(SettlementIndex(GeoMap(fixture())),"Próba.MAP")
+    ns={"m":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(BytesIO(raw)) as archive:
+        assert archive.testzip() is None
+        names=archive.namelist()
+        assert not any(n.startswith("xl/tables/") for n in names)
+        assert not any(n.startswith("xl/worksheets/sheet3") for n in names)
+        for name in names:
+            if name.endswith((".xml",".rels")):
+                ET.fromstring(archive.read(name))
+        for number,ref,merges in [(1,"A4:E10",["A1:E1","A2:E2"]),
+                                  (2,"A4:D11",["A1:D1","A2:D2"])]:
+            xml=ET.fromstring(archive.read(f"xl/worksheets/sheet{number}.xml"))
+            assert xml.find("m:autoFilter",ns).get("ref")==ref
+            assert xml.find("m:tableParts",ns) is None
+            assert xml.find("m:conditionalFormatting",ns) is None
+            # openpyxl stores merge ranges in a set; XML order is immaterial.
+            # Compare sorted lists to also reject missing or duplicate ranges.
+            assert sorted(c.get("ref") for c in xml.findall("m:mergeCells/m:mergeCell",ns))==sorted(merges)
+            assert not xml.findall(".//m:f",ns)
 
 
 def test_enclave_multipart_and_visible_cutouts():
@@ -143,9 +204,12 @@ def test_invalid_geometries_retained_and_reported():
     assert r["invalidDivisions"]==1 and r["rows"][0]["areaM2"]==4
     data,report=generate_xlsx(index,"invalid.MAP")
     assert report["invalidDivisions"]==1
-    ws=load_workbook(BytesIO(data))["Wydzielenia"]
-    assert ws["A6"].value=="1b" and ws["C6"].value is None
-    assert "Nieprawidłowa geometria" in ws["K6"].value
+    wb=load_workbook(BytesIO(data))
+    ws=wb["Wydzielenia"]
+    assert ws["A6"].value=="1b" and ws["B6"].value is None
+    assert ws["C6"].value is None and ws["D6"].value is None and ws["E6"].value is None
+    assert report["warnedDivisions"]>=1
+    wb.close()
 
 
 def test_settlement_ui_markup_and_safe_rendering():
@@ -170,7 +234,7 @@ def test_inspector_rendering_clears_on_selection_and_warns():
     script=r"""
 const assert=require("node:assert/strict"),fs=require("node:fs");
 const text=fs.readFileSync(process.argv[1],"utf8");
-const part=text.slice(text.indexOf("  const settlementAreaFormat="),
+const part=text.slice(text.indexOf("  const settlementHaFormat="),
                       text.indexOf("  function updateInspector() {"));
 function element(){
  return {hidden:false,textContent:"",title:"",children:[],
@@ -186,12 +250,20 @@ render({code:"5216",parcelSettlement:{parcel:"101",count:2,totalIntersectionM2:1
   differenceM2:98.75,rows:[{a1:"1a",areaM2:1,id:"f1",uid:"UID1"},
                           {a1:"",areaM2:.25,id:"f2",warnings:"Brak A1"}]}});
 assert.equal(section.hidden,false);
+assert.equal($("inspector-parcel-heading").textContent,"Wydzielenia na działce 101 (2)");
 assert.equal(rows.children.length,2);
 assert.equal(rows.children[0].children[0].textContent,"1a");
 assert.equal(rows.children[1].children[0].textContent,"(brak A1)");
-assert.match(rows.children[1].children[1].textContent,/0,25 m²/);
-assert.match($("inspector-parcel-total").textContent,/1,25 m²/);
+assert.equal(rows.children[0].children[1].textContent,"0,0001 ha");
+assert.equal(rows.children[1].children[1].textContent,"0,0000 ha");
+assert.equal($("inspector-parcel-total").textContent,"Suma: 0,0001 ha");
 assert.equal($("inspector-parcel-warning").hidden,false);
+render({code:"5216",parcelSettlement:{parcel:"102",count:2,totalIntersectionM2:12445.6789,
+  differenceM2:5,rows:[{a1:"2a",areaM2:12345.6789},{a1:"2b",areaM2:100}]}});
+assert.equal(rows.children[0].children[1].textContent,"1,2346 ha");
+assert.equal(rows.children[1].children[1].textContent,"0,0100 ha");
+assert.equal($("inspector-parcel-total").textContent,"Suma: 1,2446 ha");
+assert.equal($("inspector-parcel-warning").hidden,true);
 render({code:"5216",parcelSettlement:{error:"Niepoprawna geometria"}});
 assert.equal(rows.children.length,0);
 assert.equal($("inspector-parcel-warning").textContent,"Niepoprawna geometria");

@@ -162,9 +162,24 @@ def _selftest(workspace) -> int:
                             b"*5310 0 0 0\n:A1[1a]\nP 1 0 0\nP 1 5 0\nP 1 5 5\nP 1 0 5\nP 1 0 0\n")
         xlsx, settlement = generate_xlsx(SettlementIndex(sample_map), "selftest.MAP")
         with ZipFile(BytesIO(xlsx)) as archive:
+            names = archive.namelist()
             if (settlement["intersectionAreaM2"] != 25 or
-                    "xl/worksheets/sheet2.xml" not in archive.namelist()):
+                    "xl/worksheets/sheet2.xml" not in names or
+                    "xl/worksheets/sheet3.xml" in names or
+                    any(name.startswith("xl/tables/") for name in names) or
+                    archive.testzip() is not None):
                 return 1
+        from openpyxl import load_workbook
+        checked = load_workbook(BytesIO(xlsx))
+        try:
+            if (checked.sheetnames != ["Wydzielenia", "Przecięcia"] or
+                    checked["Wydzielenia"].max_column != 5 or
+                    checked["Przecięcia"].max_column != 4 or
+                    checked["Przecięcia"]["C5"].value != 0.0025 or
+                    checked["Przecięcia"]["C5"].number_format != "0.0000"):
+                return 1
+        finally:
+            checked.close()
         # Verify the bundled ONNX DLLs, both local models and real OCR, using
         # a generated number/circle fixture. No user raster or network is used.
         from .raster_a1 import selftest_raster_a1
