@@ -185,13 +185,18 @@ def _selftest(workspace) -> int:
         from .reconciliation import inventory, reconcile
         from .reconciliation_excel import generate_reconciled
         registry=Workbook()
-        registry.active.append(["Numer działki","Pow. działki","pow ls","J. rej."])
-        registry.active.append(["1",100,25,"1"])
+        registry.active.append(["Numer działki","Pow. działki","pow ls","J. rej.","Właściciel"])
+        registry.active.append(["1",100,25,"1","1/1 [własność] Osoba testowa; Adres testowy"])
         source=BytesIO()
         registry.save(source)
         registry.close()
-        report=reconcile(sample_map,SettlementIndex(sample_map),inventory(source.getvalue(),"m2"),
-                         {"small":0},"Excel")
+        from .reconciliation import parcel_inventory
+        entries=inventory(source.getvalue(),"m2")
+        detail=parcel_inventory(sample_map,sample_map.objects[0],entries)
+        if (detail["fieldM2"]!=100 or detail["owners"][0]["share"]!="1/1"
+                or detail["owners"][0]["address"]!="Adres testowy"):
+            return 1
+        report=reconcile(sample_map,SettlementIndex(sample_map),entries,{"small":0},"Excel")
         if report["summary"]["settledM2"]!=25 or report["summary"]["review"]:
             return 1
         checked=load_workbook(BytesIO(generate_reconciled(report)))

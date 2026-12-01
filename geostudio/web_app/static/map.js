@@ -195,6 +195,7 @@
       if(state.blockRectPicking)cancelBlockRectangle();
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
+      if($("recon-source")?.value==="loaded")$("recon-source").value="Excel";
       state.inspectorTab="object";
       state.exportAreaBounds=null;state.exportAreaPicking=false;
       state.exportAreaDrag=null;
@@ -1759,9 +1760,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(had)requestDraw();
   }
   function reconSourceUI(){
-    const excel=$("recon-source").value==="Excel";
-    for(const id of ["recon-file-label","recon-unit-label","recon-fallback-label"])
+    const source=$("recon-source").value,excel=source==="Excel";
+    for(const id of ["recon-file-label","recon-unit-label"])
       $(id).hidden=!excel;
+    $("recon-fallback-label").hidden=source==="A6";
   }
   function openReconciliation(){
     if(state.editBusy||document.querySelector("dialog[open]"))return;
@@ -7898,6 +7900,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       invalidateReconciliation("Zmieniono ewidencję. Przelicz rozliczenie ponownie.");
       // Avoid accidentally reusing a previously chosen, different workbook.
       $("recon-file").value="";
+      $("recon-source").value=file?"loaded":"Excel";reconSourceUI();
       await refreshInspectorInventory();
       status=file?"Wczytano "+display(result.count)+" działek.":"Odłączono Excel.";
     }catch(error){status="Nie można zmienić ewidencji: "+error.message;}

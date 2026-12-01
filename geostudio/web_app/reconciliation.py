@@ -350,19 +350,27 @@ def inventory_match(key, entries, map_scopes, source_scopes):
 def parcel_inventory(doc, obj, entries):
     """Only this selected parcel's information, from Excel first, then A6."""
     key=map_key(obj)
-    scopes={map_key(o)[0] for o in doc.objects if o.code=="5216"}
+    keys=[map_key(o) for o in doc.objects if o.code=="5216"]
+    scopes={k[0] for k in keys}
     source_scopes={k[0] for k in entries if k[0]}
-    rec,used=inventory_match(key,entries,scopes,source_scopes)
-    note=""
+    if not key[1]:
+        rec,used=None,key
+        note="Brak poprawnego A2. Nie można dopasować właścicieli."
+    elif keys.count(key)>1:
+        rec,used=None,key
+        note="Powtarzający się identyfikator działki. Nie można jednoznacznie dopasować właścicieli."
+    else:
+        rec,used=inventory_match(key,entries,scopes,source_scopes)
+        note=""
     if rec is not None and used!=key:
         note="Dopasowano po numerze działki w jednym obrębie."
     if rec is None:
         rec=map_inventory(obj,key[1],key[0])
         if rec is not None:
-            note="Dane A6 z mapy mogą być nieaktualne. Brak danych właścicieli z XLSX."
+            note=" ".join(filter(None,(note,"Dane A6 z mapy mogą być nieaktualne. Brak jednoznacznych danych właścicieli z XLSX.")))
     if rec is None:
         return dict(number=key[1],scope=key[0],source=None,fieldM2=None,lsM2=None,
-                    register="",owners=[],holders=[],uses=[],note="Brak danych ewidencyjnych tej działki.")
+                    register="",owners=[],holders=[],uses=[],note=" ".join(filter(None,(note,"Brak danych ewidencyjnych tej działki."))))
     return dict(number=key[1],scope=key[0],source=rec["source"],fieldM2=rec["field"],
                 lsM2=rec["ls"],register=rec["register"],owners=rec["owners"],
                 holders=rec["holders"],uses=rec["uses"],
