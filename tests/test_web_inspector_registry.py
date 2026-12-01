@@ -102,14 +102,14 @@ def test_a6_fallback_wrong_scope_and_missing_data():
     doc=GeoMap(fixture_map())
     entries=inventory(fixture_registry(),"m2")
     a6=parcel_inventory(doc,doc.objects[0],{})
-    assert a6["source"]=="A6" and not a6["owners"]
-    assert a6["fieldM2"]==10000 and a6["lsM2"]==2000
-    assert a6["uses"]==[{"code":"LsIV","areaM2":2000},{"code":"RIV","areaM2":8000}]
+    assert a6["source"] is None and not a6["owners"]
+    assert a6["fieldM2"] is None and a6["lsM2"] is None
+    assert not a6["uses"]
     absent=parcel_inventory(doc,doc.objects[2],entries)
     assert absent["source"] is None and absent["fieldM2"] is None
     wrong=GeoMap(fixture_map("123456_2.0002"))
     r=parcel_inventory(wrong,wrong.objects[0],entries)
-    assert r["source"]=="A6" and not r["owners"]
+    assert r["source"] is None and not r["owners"]
     unknown=GeoMap(fixture_map(""))
     assert not parcel_inventory(unknown,unknown.objects[0],entries)["owners"]
     duplicate=GeoMap((MapBuilder()
@@ -133,7 +133,7 @@ def test_local_api_scoped_selection_import_reuse_clear_and_edit():
         assert c.post(imp,params=req,content=fixture_registry()).status_code==403
         r=c.get(get("f0"),headers=auth,params=req)
         assert r.status_code==200,r.text
-        assert r.json()["source"]=="A6"
+        assert r.json()["source"] is None
         r=c.post(imp,params={**req,"unit":"m2","filename":"Ewidencja.xlsx"},headers=auth,content=fixture_registry())
         assert r.status_code==200,r.text
         assert r.json()["count"]==2
@@ -155,14 +155,14 @@ def test_local_api_scoped_selection_import_reuse_clear_and_edit():
         req["revision"]=w.editing_status()["revision"]
         assert c.get(get("f0"),params=req,headers=auth).json()["source"]=="Excel"
         assert c.delete(imp,params=req,headers=auth).status_code==200
-        assert c.get(get("f0"),params=req,headers=auth).json()["source"]=="A6"
+        assert c.get(get("f0"),params=req,headers=auth).json()["source"] is None
         assert c.post("/api/settlement/reconcile",params={**req,"source":"loaded"},headers=auth).status_code==400
         assert c.post(imp,params=req,headers=auth,content=fixture_registry()).status_code==200
         new=w.load_map(raw,"Other.MAP")
         newreq={"documentToken":new["documentToken"],"revision":new["revision"]}
         assert c.get(get("f0"),params=req,headers=auth).status_code==409
         d=c.get(get("f0"),params=newreq,headers=auth).json()
-        assert d["source"]=="A6" and d["inventoryCount"]==0 and not d["owners"]
+        assert d["source"] is None and d["inventoryCount"]==0 and not d["owners"]
 
 
 def test_reconciliation_import_populates_inventory_for_all_parcels():
@@ -181,13 +181,15 @@ def test_registry_inspector_markup_and_async_stale_response():
     static=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
     html=(static/"index.html").read_text("utf-8")
     js=(static/"map.js").read_text("utf-8")
-    for name in ("object","geometry","divisions","inventory"):
+    for name in ("object","divisions","inventory"):
         assert f'id="inspector-tab-{name}"' in html
         assert f'id="inspector-pane-{name}"' in html
     assert 'id="inspector-inventory-file"' in html
     assert 'id="inspector-inventory-owners"' in html
     assert 'id="inspector-inventory-uses"' in html
-    assert 'addField(geom,"Powierzchnia",settlementAreaText(detail.areaM2))' in js
+    assert 'id="inspector-tab-geometry"' not in html
+    assert 'id="inspector-inventory-unit"' not in html
+    assert 'Obręb ID' not in js
     node=shutil.which("node")
     if not node:
         pytest.skip("Node.js is required")
@@ -235,9 +237,12 @@ const ui=new Function("$","state","document","display","notifyHost","settlementA
  assert.equal($("inspector-inventory-owners").children.length,0);
  state.detail={code:"5310",id:"f2"};
  ui.setInspectorTab("inventory",false);
- assert.equal(state.inspectorTab,"object");
+ assert.equal(state.inspectorTab,"inventory");
  assert.equal($("inspector-tab-inventory").hidden,true);
  assert.equal($("inspector-tab-divisions").hidden,true);
+ state.detail=null;ui.setInspectorTab(state.inspectorTab,false);
+ state.detail={code:"5216",id:"f1"};ui.setInspectorTab(state.inspectorTab,false);
+ assert.equal($("inspector-pane-inventory").hidden,false);
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
     result=subprocess.run([node,"-e",script,str(static/"map.js")],

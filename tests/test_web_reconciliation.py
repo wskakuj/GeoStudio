@@ -90,7 +90,8 @@ def test_import_multiline_continuation_repeated_rows_and_units():
     assert not e[(SCOPE,"1")]["issue"]
     assert e[(SCOPE,"2")]["ls"]==0
     raw=xlsx([["12/3",1.25,0.0501,"10"]],["Numer działki","Pow. działki","pow ls","J. rej."])
-    assert inventory(raw,"ha")[("","12/3")]["ls"]==501
+    with pytest.raises(ValueError):
+        inventory(raw,"ha")
     with pytest.raises(ValueError):
         inventory(b"not an xlsx","m2")
     with pytest.raises(ValueError):
@@ -322,3 +323,17 @@ assert.equal($("recon-save").disabled,true);
     result=subprocess.run([node,"-e",script,str(static/"map.js")],
                           capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_legacy_xls_inventory_square_metres():
+    import xlwt
+    from io import BytesIO
+    book=xlwt.Workbook()
+    sheet=book.add_sheet("Ewidencja")
+    for i,row in enumerate([["Numer działki","Pow. działki","pow ls","J. rej."],["431",980,700,"1"]]):
+        for j,value in enumerate(row):
+            sheet.write(i,j,value)
+    buf=BytesIO()
+    book.save(buf)
+    rec=inventory(buf.getvalue(),"m2")[("","431")]
+    assert rec["field"]==980 and rec["ls"]==700

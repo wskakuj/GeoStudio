@@ -182,6 +182,9 @@ def _selftest(workspace) -> int:
             checked.close()
         # Exercise the reconciliation workbook/import in the frozen build.
         from openpyxl import Workbook
+        import xlrd
+        if not callable(xlrd.open_workbook):
+            return 1
         from .reconciliation import inventory, reconcile
         from .reconciliation_excel import generate_reconciled
         registry=Workbook()

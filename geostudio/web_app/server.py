@@ -1490,8 +1490,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                                       revision: int, unit: str="m2", filename: str="Ewidencja.xlsx"):
         from .reconciliation import MAX_INVENTORY_BYTES
         try:
-            if len(filename)>255 or not filename.lower().endswith(".xlsx"):
-                raise ValueError("Wybierz plik ewidencji .xlsx.")
+            if len(filename)>255 or not filename.lower().endswith((".xls",".xlsx")):
+                raise ValueError("Wybierz plik ewidencji .xls lub .xlsx.")
             raw=await receive(request,MAX_INVENTORY_BYTES)
             return await run_in_threadpool(state.import_parcel_inventory,
                                            documentToken,revision,raw,unit,filename)
@@ -1525,8 +1525,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         from .reconciliation import MAX_INVENTORY_BYTES
         import json
         try:
-            if len(filename)>255:
-                raise ValueError("Za długa nazwa pliku ewidencji.")
+            if len(filename)>255 or (filename and not filename.lower().endswith((".xls",".xlsx"))):
+                raise ValueError("Wybierz plik ewidencji .xls lub .xlsx.")
             if len(settings)>4096:
                 raise ValueError("Za duże ustawienia rozliczenia.")
             cfg=json.loads(settings)

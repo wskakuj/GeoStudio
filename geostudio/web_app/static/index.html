@@ -457,7 +457,6 @@
           </div>
           <div class="inspector-tabs" role="tablist" aria-label="Zakładki inspektora">
             <button type="button" id="inspector-tab-object" role="tab" aria-selected="true" aria-controls="inspector-pane-object">Obiekt</button>
-            <button type="button" id="inspector-tab-geometry" role="tab" aria-selected="false" aria-controls="inspector-pane-geometry" tabindex="-1">Geometria</button>
             <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
             <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
           </div>
@@ -478,12 +477,9 @@
             <div class="inspector-section registry-controls">
               <h3>Ewidencja gruntów</h3>
               <p id="inspector-inventory-source" class="registry-note" role="status" aria-live="polite"></p>
-              <label class="registry-unit">Jednostka w pliku
-                <select id="inspector-inventory-unit"><option value="m2">m² (np. 4300)</option><option value="ha">ha (np. 0,4300)</option></select>
-              </label>
-              <input type="file" id="inspector-inventory-file" accept=".xlsx" hidden>
+              <input type="file" id="inspector-inventory-file" accept=".xls,.xlsx" hidden>
               <div class="registry-actions">
-                <button type="button" id="inspector-inventory-load" class="button primary">Wczytaj XLSX</button>
+                <button type="button" id="inspector-inventory-load" class="button primary">Wczytaj Excel</button>
                 <button type="button" id="inspector-inventory-clear" class="button ghost" hidden>Odłącz Excel</button>
               </div>
               <p id="inspector-inventory-message" class="registry-note" role="status" aria-live="polite"></p>
@@ -550,7 +546,6 @@
             </div>
           </div>
           </div>
-          <div id="inspector-pane-geometry" class="inspector-tab-pane inspector-section" role="tabpanel" aria-labelledby="inspector-tab-geometry" hidden><h3>Geometria</h3><div id="inspector-geometry" class="inspector-fields"></div></div>
         </div>
         <div class="inspector-bottom"><div class="lock-symbol">⌁</div><span>Plik źródłowy pozostaje nienaruszony. Po edycji pobierz osobną kopię MAP.</span></div>
       </aside>
@@ -646,26 +641,20 @@
     <div class="select-content recon-content">
       <p class="select-explain" id="recon-map"></p>
       <div class="recon-inputs">
-        <label>Źródło ewidencji
-          <select id="recon-source"><option value="Excel">Excel (.xlsx)</option><option value="loaded">Wczytana ewidencja XLSX</option><option value="A6">A6 z mapy</option></select>
-        </label>
-        <label id="recon-file-label">Plik ewidencji <input id="recon-file" type="file" accept=".xlsx"></label>
-        <label id="recon-unit-label">Jednostka w Excelu
-          <select id="recon-unit"><option value="m2">m² (np. 4300)</option><option value="ha">ha (np. 0,4300)</option></select>
-        </label>
+        <label id="recon-file-label">Ewidencja Excel (.xls, .xlsx) <input id="recon-file" type="file" accept=".xls,.xlsx"></label>
+        <p id="recon-inventory-note" class="select-explain"></p>
         <button type="button" class="button primary" id="recon-calculate">Rozlicz mapę</button>
       </div>
-      <label id="recon-fallback-label" class="recon-check"><input id="recon-fallback" type="checkbox" checked> Uzupełnij brakujące działki danymi A6 (mogą być nieaktualne)</label>
       <details class="recon-settings">
-        <summary>Zasady rozliczenia (ha)</summary>
+        <summary>Zaawansowane zasady rozliczenia (ha) — opcjonalne</summary>
         <div class="recon-inputs">
-          <label>Minimum przecięcia <input id="recon-minimum" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
-          <label>Małe wydzielenia ≤ <input id="recon-small" type="number" min="0" max="100" step="0.0001" value="0.0040"></label>
-          <label>Tolerancja porównania <input id="recon-tolerance" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
-          <label>Próg nadmiaru <input id="recon-excess" type="number" min="0" max="100" step="0.0001" value="0.1000"></label>
+          <label title="Przecięcia mniejsze niż ten próg nie są rozliczane.">Minimum przecięcia <input id="recon-minimum" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
+          <label title="Małe rozliczone pozycje są przenoszone do największej zachowanej pozycji tej działki.">Małe wydzielenia ≤ <input id="recon-small" type="number" min="0" max="100" step="0.0001" value="0.0040"></label>
+          <label title="Różnica w granicach tolerancji jest oznaczana jako zgodna.">Tolerancja porównania <input id="recon-tolerance" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
+          <label title="Powyżej tego nadmiaru program nie wymusza wyrównania do Ls.">Próg nadmiaru <input id="recon-excess" type="number" min="0" max="100" step="0.0001" value="0.1000"></label>
         </div>
         <label class="recon-check"><input id="recon-force" type="checkbox"> Wymuś proporcjonalne wyrównanie istniejących Ls do ewidencji</label>
-        <p class="select-explain">Surowa geometria pozostaje bez zmian. Rozliczenie dzieli powierzchnię proporcjonalnie, z dokładnością 0,0001 ha. Małe pozycje przenoszone są do największej zachowanej pozycji tej samej działki.</p>
+        <p class="select-explain">Domyślnie: minimum 0,0010 ha (10 m²), małe pozycje do 0,0040 ha (40 m²), tolerancja różnic 0,0010 ha, próg nadmiaru 0,1000 ha. Nie trzeba zmieniać ustawień. Surowa geometria pozostaje bez zmian. Rozliczenie dzieli powierzchnię proporcjonalnie, z dokładnością 0,0001 ha. Małe pozycje przenoszone są do największej zachowanej pozycji tej samej działki.</p>
       </details>
       <p id="recon-status" class="select-preview" role="status" aria-live="polite">Wybierz ewidencję i rozlicz aktywną mapę.</p>
       <div id="recon-results" hidden>
@@ -685,7 +674,7 @@
         <div class="recon-legend">Zielony — więcej lasu · czerwony — mniej lasu · żółty — nieotaksowane · fioletowy — do sprawdzenia · szary — zgodne</div>
         <div class="recon-table-scroll">
           <table class="recon-table"><thead><tr>
-            <th>Działka</th><th>Źródło</th><th>Ls ewid. [ha]</th><th>Mapa [ha]</th><th>Różnica [ha]</th><th>Rozliczone [ha]</th><th>Status</th>
+            <th>Działka</th><th>Źródło</th><th class="recon-number">Ls ewid. [ha]</th><th class="recon-number">Mapa [ha]</th><th class="recon-number">Różnica [ha]</th><th class="recon-number">Rozliczone [ha]</th><th>Status</th>
           </tr></thead><tbody id="recon-rows"></tbody></table>
         </div>
         <div class="recon-pager">
@@ -696,7 +685,7 @@
         <div id="recon-detail" class="recon-detail" hidden>
           <strong id="recon-detail-title"></strong>
           <p id="recon-detail-note"></p>
-          <div class="recon-parts-scroll"><table class="recon-table"><thead><tr><th>A1</th><th>Mapa [ha]</th><th>Rozliczone [ha]</th><th>Uwagi</th></tr></thead><tbody id="recon-parts"></tbody></table></div>
+          <div class="recon-parts-scroll"><table class="recon-table"><thead><tr><th>A1</th><th class="recon-number">Mapa [ha]</th><th class="recon-number">Rozliczone [ha]</th><th>Uwagi</th></tr></thead><tbody id="recon-parts"></tbody></table></div>
           <button type="button" class="button ghost" id="recon-locate">Pokaż działkę na mapie</button>
         </div>
       </div>

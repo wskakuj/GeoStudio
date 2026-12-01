@@ -54,6 +54,7 @@ $Args = @(
     "--hidden-import", "uvicorn.protocols.websockets.auto",
     "--hidden-import", "uvicorn.lifespan.on",
     "--hidden-import", "shapely",
+    "--collect-submodules", "xlrd",
     # PySide6 is a base dependency of the desktop editor, but the web preview
     # never imports Qt. Without these exclusions PyInstaller analyses and
     # bundles ~500 MB of Qt on every build, which is what made the Windows
