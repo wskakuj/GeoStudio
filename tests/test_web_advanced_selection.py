@@ -147,11 +147,15 @@ def test_pywebview_js_bridge_has_no_native_window_or_workspace(tmp_path):
     workspace = PreviewWorkspace()
     picker = NativeMapPicker(workspace, settings=tmp_path / "preferences.json")
     exposed = [name for name in dir(picker) if not name.startswith("_")]
-    assert exposed == ["check_update", "install_update", "open_libraries", "open_map",
+    # Folder VAL uses a native, user-selected directory; the bridge never
+    # exposes a filesystem path parameter, workspace, or window object.
+    assert exposed == ["check_update", "generate_val_folder", "install_update",
+                       "open_libraries", "open_map",
                        "open_raster", "restore_recovery", "save_baked_map", "save_base_map",
                        "save_generated_export", "save_map", "save_over_source",
                        "save_recovery", "save_tiled_export"]
     assert callable(picker.open_map)
+    assert callable(picker.generate_val_folder)
     assert picker._workspace is workspace
     assert not hasattr(picker, "_window")
     assert not hasattr(picker, "__dict__")
