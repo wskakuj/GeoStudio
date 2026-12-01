@@ -1485,6 +1485,40 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.post("/api/settlement/inventory")
+    async def import_parcel_inventory(request: Request, documentToken: str,
+                                      revision: int, unit: str="m2", filename: str="Ewidencja.xlsx"):
+        from .reconciliation import MAX_INVENTORY_BYTES
+        try:
+            if len(filename)>255 or not filename.lower().endswith(".xlsx"):
+                raise ValueError("Wybierz plik ewidencji .xlsx.")
+            raw=await receive(request,MAX_INVENTORY_BYTES)
+            return await run_in_threadpool(state.import_parcel_inventory,
+                                           documentToken,revision,raw,unit,filename)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.delete("/api/settlement/inventory")
+    async def clear_parcel_inventory(documentToken: str, revision: int):
+        try:
+            return await run_in_threadpool(state.clear_parcel_inventory,documentToken,revision)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.get("/api/settlement/inventory/parcel/{fid}")
+    async def parcel_inventory_details(fid: str, documentToken: str, revision: int):
+        try:
+            return await run_in_threadpool(state.parcel_inventory_details,
+                                           fid,documentToken,revision)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.post("/api/settlement/reconcile")
     async def reconcile_inventory(request: Request, documentToken: str, revision: int,
                                   source: str, unit: str="m2", settings: str="{}"):

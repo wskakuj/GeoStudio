@@ -257,6 +257,8 @@ class PreviewWorkspace:
         self._generated_export = None
         self._settlement_cache = None
         self._reconciliation = None
+        self._parcel_inventory_entries = {}
+        self._parcel_inventory_name = ""
 
     def load_map(self, content: bytes, filename: str, *, epsg=None) -> dict:
         if not content or len(content) > MAX_MAP_BYTES:
@@ -273,6 +275,8 @@ class PreviewWorkspace:
         with self._lock:
             self.map_epsg = epsg
             self._generated_export = None
+            self._parcel_inventory_entries = {}
+            self._parcel_inventory_name = ""
             self._revision = 0
             self._document_token = token_hex(16)
             self._bulk_preview_key = ""
@@ -3232,6 +3236,42 @@ class PreviewWorkspace:
         self._settlement_cache = (key, index)
         return index
 
+    def import_parcel_inventory(self, document_token, revision, raw, unit, filename):
+        """Keep registry data only in the open document's in-memory workspace."""
+        from .reconciliation import inventory
+        with self._lock:
+            self._require_edit(document_token,revision)
+        entries=inventory(raw,unit)
+        with self._lock:
+            self._require_edit(document_token,revision)
+            self._parcel_inventory_entries=entries
+            self._parcel_inventory_name=_display_name(filename)[:140]
+            self._reconciliation=None
+            self._generated_export=None
+            return {"documentToken":document_token,"revision":revision,
+                    "count":len(entries),"name":self._parcel_inventory_name}
+
+    def clear_parcel_inventory(self, document_token, revision):
+        with self._lock:
+            self._require_edit(document_token,revision)
+            self._parcel_inventory_entries={}
+            self._parcel_inventory_name=""
+            self._reconciliation=None
+            self._generated_export=None
+            return {"documentToken":document_token,"revision":revision}
+
+    def parcel_inventory_details(self, fid, document_token, revision):
+        from .reconciliation import parcel_inventory
+        with self._lock:
+            self._require_edit(document_token,revision)
+            entry=self._lookup.get(fid)
+            if entry is None or entry.obj.code!="5216":
+                raise ValueError("Wybierz działkę 5216.")
+            details=parcel_inventory(self._doc,entry.obj,self._parcel_inventory_entries)
+            return {**details,"documentToken":document_token,"revision":revision,
+                    "id":fid,"inventoryName":self._parcel_inventory_name,
+                    "inventoryCount":len(self._parcel_inventory_entries)}
+
     def reconcile_inventory(self, document_token, revision, raw, source, unit, settings):
         from .reconciliation import inventory, reconcile
         if source not in {"Excel","A6"} or (source=="A6" and raw):
@@ -3242,11 +3282,15 @@ class PreviewWorkspace:
             self._reconciliation=None
             self._generated_export=None
             report=reconcile(self._doc,self._settlement_index(),entries,settings,source)
+            if source=="Excel":
+                self._parcel_inventory_entries=entries
+                self._parcel_inventory_name="Ewidencja z rozliczania"
             report_id=token_hex(20)
             key=(self._document_token,self._revision,tuple(self._overlay_uids()))
             self._reconciliation=(key,report_id,report)
-            # Owner information is used only for the local workbook; it does
-            # not need to be sent to the map UI or retained in browser storage.
+            # Owner information is used for the local workbook and returned
+            # only on demand for the selected 5216 object, never in the bulk
+            # reconciliation result or browser storage.
             rows=[{k:v for k,v in r.items() if k!="owner"} for r in report["rows"]]
             return {**report,"rows":rows,"reportId":report_id,
                     "documentToken":document_token,"revision":revision}

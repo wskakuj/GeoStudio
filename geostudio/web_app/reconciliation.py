@@ -68,9 +68,58 @@ def jr(value):
     return s.rsplit(".G",1)[-1] if ".G" in s else re.sub(r"^G(?=\d)","",s)
 
 
+_OWNER_START = re.compile(r"(?m)^[ \t]*(\d+[ \t]*/[ \t]*\d+)[ \t]*\[([^\]\n]+)\][ \t]*")
+MAX_OWNER_CHARS = 32767
+
+
+def ownership(value, *, address="", share="", category=""):
+    """Read cadastral owner blocks, without guessing associations.
+
+    The registry export packs a share, legal role, one or more names and
+    a semicolon-separated address into each block. Lines without a new
+    share/role belong to the previous block, e.g. spouses or wrapped
+    addresses. Keep the unparsed original if there is no reliable boundary.
+    """
+    raw = text(value)[:MAX_OWNER_CHARS]
+    if not raw:
+        return []
+    matches = list(_OWNER_START.finditer(raw))
+    if not matches or raw[:matches[0].start()].strip():
+        return [dict(name=raw,address=text(address)[:MAX_OWNER_CHARS],
+                     share=text(share)[:100],role=text(category)[:300],
+                     raw=raw)]
+    people = []
+    for i, match in enumerate(matches):
+        end = matches[i+1].start() if i+1<len(matches) else len(raw)
+        body = raw[match.end():end].strip()
+        name, sep, addr = body.partition(";")
+        people.append(dict(name=name.strip() or body,
+                           address=addr.strip() if sep else "",
+                           share=re.sub(r"\s+", "", match.group(1)),
+                           role=match.group(2).strip(),raw=raw[match.start():end].strip()))
+    return people
+
+
+def merge_people(dest, source):
+    """Deduplicate repeated ownership copies without losing co-owners."""
+    seen = {tuple(p.get(k,"") for k in ("name","share","role","address")) for p in dest}
+    for person in source:
+        key=tuple(person.get(k,"") for k in ("name","share","role","address"))
+        if key not in seen:
+            dest.append(person)
+            seen.add(key)
+
+
+def use_rows(uses):
+    totals = defaultdict(int)
+    for code, units in uses:
+        totals[code] += units
+    return [{"code":k,"areaM2":v} for k,v in totals.items()]
+
+
 def record(nr, scope, field, ls, register="", owner="", source="Excel", issue=""):
     return dict(number=nr,scope=scope,field=field,ls=ls,register=register,
-                owner=owner,source=source,issue=issue)
+                owner=owner,source=source,issue=issue,owners=[],holders=[],uses=[])
 
 
 def inventory(raw, unit):
@@ -100,6 +149,10 @@ def inventory(raw, unit):
             "ls":{"powls","ls","powierzchnials","powlsha","powlsm2","powierzchnialsha"},
             "register":{"jrej","jednostkarejestrowa","nrrej"},
             "owner":{"wlasciciel","wlasciciele"},
+            "address":{"adres","adreswlasciciela","adreswlascicieli","adreszamieszkania"},
+            "share":{"udzial","udzialy","wielkosciudzialow","wielkoscudzialu"},
+            "holders":{"wladajacy","wladajacych"},
+            "role":{"prawowlasnosci","rodzajprawa","tytulprawny"},
             "km":{"km","arkuszmapy"},
         }
         matches=[]
@@ -139,9 +192,10 @@ def inventory(raw, unit):
             elif rec["ls"]>rec["field"]:
                 rec["issue"]="Ls przekracza powierzchnię działki."
             prev=result.get(key)
+            rec["uses"]=use_rows(uses)
             if prev is None:
                 result[key]=rec
-                use_blocks[key]=list(uses) if not explicit else None
+                use_blocks[key]=list(uses)
                 return
             old_uses=use_blocks[key]
             if (prev["field"],prev["register"])!=(rec["field"],rec["register"]):
@@ -157,17 +211,28 @@ def inventory(raw, unit):
                     pass
                 elif old_classes.isdisjoint(new_classes):
                     old_uses.extend(uses)
+                    prev["uses"]=use_rows(old_uses)
                     prev["ls"]=sum(v for k,v in old_uses if LS.fullmatch(k))
                 else:
                     prev["issue"]="Powtórzone, niejednoznaczne klasoużytki."
             elif prev["ls"]!=rec["ls"]:
                 prev["issue"]="Sprzeczne powierzchnie Ls."
+            elif explicit and uses:
+                # A separate Ls total does not imply a complete use list.
+                # Preserve actual classifications; refuse inconsistent ones.
+                if not old_uses:
+                    old_uses.extend(uses)
+                    prev["uses"]=use_rows(old_uses)
+                elif sorted(old_uses)!=sorted(uses):
+                    prev["issue"]="Sprzeczne wykazy klasoużytków."
             if prev["ls"] is not None and prev["field"] is not None and prev["ls"]>prev["field"]:
                 prev["issue"]="Ls przekracza powierzchnię działki."
             if rec["issue"]:
                 prev["issue"]=rec["issue"]
+            merge_people(prev["owners"],rec["owners"])
+            merge_people(prev["holders"],rec["holders"])
             if rec["owner"] and rec["owner"]!=prev["owner"]:
-                prev["owner"]="\n".join(dict.fromkeys(filter(None,(prev["owner"],rec["owner"]))))[:16000]
+                prev["owner"]="\n".join(dict.fromkeys(filter(None,(prev["owner"],rec["owner"]))))[:MAX_OWNER_CHARS]
 
         for rowno,cells in enumerate(ws.iter_rows(min_row=header+1,
                 max_col=max(i for i in cols.values() if i is not None)+1,values_only=True),header+1):
@@ -178,7 +243,9 @@ def inventory(raw, unit):
                 return cells[i] if i is not None and i<len(cells) else None
             raw_nr,raw_id=text(val("number")),text(val("id"))
             classes,areas,forest=text(val("classes")),text(val("classarea")),text(val("ls"))
-            if not any((raw_nr,raw_id,classes,areas,forest)):
+            owner=text(val("owner"))[:MAX_OWNER_CHARS]
+            holder=text(val("holders"))[:MAX_OWNER_CHARS]
+            if not any((raw_nr,raw_id,classes,areas,forest,owner,holder)):
                 continue
             if raw_nr or raw_id:
                 finish(current)
@@ -208,10 +275,15 @@ def inventory(raw, unit):
                 if register and not re.fullmatch(r"\d+",register):
                     issue="Niejednoznaczna jednostka rejestrowa."
                 current=(record(nr,scope,field,ls,register,
-                         text(val("owner"))[:16000],issue=issue),[])
+                         owner,issue=issue),[])
             elif current is None:
                 raise ValueError(f"Wiersz {rowno}: klasoużytki bez działki.")
             rec,uses=current
+            people=ownership(owner,address=val("address"),share=val("share"),category=val("role"))
+            merge_people(rec["owners"],people)
+            merge_people(rec["holders"],ownership(holder))
+            if owner and owner!=rec["owner"]:
+                rec["owner"]="\n".join(dict.fromkeys(filter(None,(rec["owner"],owner))))[:MAX_OWNER_CHARS]
             if classes or areas:
                 ks,vs=classes.splitlines(),areas.splitlines()
                 if len(ks)!=len(vs) or not all(k.strip() for k in ks):
@@ -245,9 +317,56 @@ def map_inventory(obj,nr,scope):
         ls=sum(v for k,v in uses if LS.fullmatch(k))
         if ls>field:
             raise ValueError("Ls przekracza pole działki.")
-        return record(nr,scope,field,ls,source="A6")
+        rec=record(nr,scope,field,ls,source="A6")
+        rec["uses"]=use_rows(uses)
+        return rec
     except (ValueError,KeyError,TypeError):
         return record(nr,scope,None,None,source="A6",issue="Niepełny lub błędny zapis A6.")
+
+
+def map_key(obj):
+    scope=text(obj.fields.get("A3","")).lower()
+    return (scope if SCOPE_ID.fullmatch(scope) else "", number(obj.fields.get("A2","")))
+
+
+def inventory_match(key, entries, map_scopes, source_scopes):
+    """Match by full ID; number-only inputs are allowed for one scope.
+
+    Never match a full cadastral ID against a missing or different scope.
+    A number-only list is usable only when the opened map is unambiguous.
+    """
+    if not key[1]:
+        return None,key
+    rec=entries.get(key)
+    if rec is not None:
+        return rec,key
+    short=("",key[1])
+    if len(map_scopes)==1 and len(source_scopes)<=1 and short in entries and (
+            not source_scopes or key[0] in source_scopes):
+        return entries[short],short
+    return None,key
+
+
+def parcel_inventory(doc, obj, entries):
+    """Only this selected parcel's information, from Excel first, then A6."""
+    key=map_key(obj)
+    scopes={map_key(o)[0] for o in doc.objects if o.code=="5216"}
+    source_scopes={k[0] for k in entries if k[0]}
+    rec,used=inventory_match(key,entries,scopes,source_scopes)
+    note=""
+    if rec is not None and used!=key:
+        note="Dopasowano po numerze działki w jednym obrębie."
+    if rec is None:
+        rec=map_inventory(obj,key[1],key[0])
+        if rec is not None:
+            note="Dane A6 z mapy mogą być nieaktualne. Brak danych właścicieli z XLSX."
+    if rec is None:
+        return dict(number=key[1],scope=key[0],source=None,fieldM2=None,lsM2=None,
+                    register="",owners=[],holders=[],uses=[],note="Brak danych ewidencyjnych tej działki.")
+    return dict(number=key[1],scope=key[0],source=rec["source"],fieldM2=rec["field"],
+                lsM2=rec["ls"],register=rec["register"],owners=rec["owners"],
+                holders=rec["holders"],uses=rec["uses"],
+                note=" ".join(filter(None,(note,rec["issue"]))))
 
 
 def options(values):
@@ -343,29 +462,16 @@ def reconcile(doc,index,entries,settings,source):
     scopes=set()
     for p in index.parcels:
         obj=doc.objects[int(p.fid[1:])]
-        nr=number(obj.fields.get("A2",""))
-        scope=text(obj.fields.get("A3","")).lower()
-        if not SCOPE_ID.fullmatch(scope):
-            scope=""
+        scope,nr=map_key(obj)
         scopes.add(scope)
         groups[(scope,nr or "@"+p.fid)].append((p,obj))
     source_scopes={k[0] for k in entries if k[0]}
-    allow_short=len(scopes)==1 and len(source_scopes)<=1
     taken=set()
     rows=[]
     for key,group in groups.items():
         scope,nr=key
         nr="" if nr.startswith("@") else nr
-        rec=entries.get(key)
-        used=key
-        if rec is None and allow_short and nr:
-            short=("",nr)
-            if short in entries and (not source_scopes or scope in source_scopes):
-                rec,used=entries[short],short
-            elif not scope and len(source_scopes)==1:
-                possible=(next(iter(source_scopes)),nr)
-                if possible in entries:
-                    rec,used=entries[possible],possible
+        rec,used=inventory_match((scope,nr),entries,scopes,source_scopes)
         if rec is not None:
             taken.add(used)
         elif source=="A6" or cfg["fallback"]:
