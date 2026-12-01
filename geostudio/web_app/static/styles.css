@@ -2750,3 +2750,62 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 .inspector-parcel-row span {color:var(--ui-accent);font-variant-numeric:tabular-nums;text-align:right;flex:0 1 auto;white-space:normal;}
 .inspector-parcel-total {font-size:12px;font-weight:700;color:var(--ui-ink);margin:6px 0 0;}
 .inspector-parcel-warning {font-size:11px;color:var(--ui-muted);margin:5px 0 0;overflow-wrap:anywhere;}
+
+/* Inventory reconciliation: large, scrollable local dialog, theme-aware. */
+.reconciliation-dialog {width:min(1120px,95vw)!important;max-width:95vw!important;max-height:92vh;}
+.recon-content {display:grid;gap:10px;overflow:auto;max-height:73vh;}
+.recon-inputs,.recon-filters {display:flex;flex-wrap:wrap;gap:9px;align-items:flex-end;}
+.recon-inputs label,.recon-filters label {display:grid;gap:4px;font-size:12px;min-width:0;}
+.recon-inputs input,.recon-inputs select,.recon-filters select,.recon-filters input {max-width:100%;padding:7px;border:1px solid var(--ui-edge);border-radius:5px;color:var(--ui-ink);background:var(--ui-panel);}
+.recon-inputs input[type=file] {max-width:330px;font-size:12px;}
+.recon-inputs input[type=number] {width:112px;}
+.recon-check {display:flex!important;align-items:center;gap:6px;font-size:12px;}
+.recon-check[hidden],.recon-inputs label[hidden],#recon-results[hidden],#recon-detail[hidden]{display:none!important;}
+.recon-settings {border:1px solid var(--ui-edge);padding:8px 10px;border-radius:6px;}
+.recon-settings summary {cursor:pointer;font-weight:600;margin-bottom:7px;}
+.recon-settings p {margin:8px 0 0;}
+.recon-kpis {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px;margin-bottom:9px;}
+.recon-kpis>div {display:grid;gap:4px;border:1px solid var(--ui-edge);border-radius:7px;padding:8px;background:var(--ui-panel);}
+.recon-kpis span,.recon-legend {font-size:11px;color:var(--ui-muted);}
+.recon-kpis strong {font-size:17px;font-variant-numeric:tabular-nums;}
+.recon-legend {margin:6px 0;}
+.recon-table-scroll,.recon-parts-scroll {overflow:auto;max-height:280px;border:1px solid var(--ui-edge);border-radius:6px;}
+.recon-parts-scroll {max-height:170px;margin:6px 0;}
+.recon-table {border-collapse:collapse;width:100%;font-size:12px;}
+.recon-table th,.recon-table td {padding:7px 8px;white-space:nowrap;border-bottom:1px solid var(--ui-edge);text-align:left;}
+.recon-table th {position:sticky;top:0;background:var(--ui-panel);z-index:1;font-weight:700;}
+.recon-table tr {cursor:pointer;}
+.recon-table tr:hover,.recon-table tr.active {background:rgba(41,132,205,.14);}
+.recon-table .recon-number {text-align:right;font-variant-numeric:tabular-nums;}
+.recon-pager {display:flex;justify-content:space-between;align-items:center;margin:5px 0;font-size:12px;}
+.recon-detail {border:1px solid var(--ui-edge);border-radius:6px;padding:9px;}
+.recon-detail p {margin:5px 0;font-size:12px;color:var(--ui-muted);white-space:normal;}
+
+/* Readable, selection-aware inspector tabs; no change to document geometry. */
+.inspector-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:8px;position:sticky;top:0;z-index:3;background:var(--ui-surface);border-bottom:1px solid var(--ui-edge);}
+.inspector-tabs button {min-width:0;padding:7px 4px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ui-muted);font:inherit;font-size:12px;font-weight:650;cursor:pointer;}
+.inspector-tabs button:hover {background:var(--ui-accent-soft);color:var(--ui-ink);}
+.inspector-tabs button[aria-selected="true"] {background:var(--ui-accent-soft);border-color:var(--ui-accent);color:var(--ui-accent);}
+.inspector-tabs button:focus-visible {outline:2px solid var(--ui-accent);outline-offset:1px;}
+.inspector-tabs button[hidden],.inspector-tab-pane[hidden],#inspector-inventory-content[hidden],#inspector-inventory-holders-section[hidden],#inspector-inventory-clear[hidden]{display:none!important;}
+#inspector-pane-divisions .inspector-parcel-settlement:first-child {border-top:0;padding-top:0;}
+#inspector-pane-divisions .inspector-parcel-rows {max-height:none;overflow:visible;}
+.registry-controls {display:grid;gap:8px;}
+.registry-controls h3,.registry-summary h3 {margin-bottom:3px!important;}
+.registry-note {font-size:11px;line-height:1.5;color:var(--ui-muted);margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;}
+.registry-unit {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:5px;font-size:11px;color:var(--ui-muted);}
+.registry-unit select {max-width:100%;border:1px solid var(--ui-edge);background:var(--ui-panel);color:var(--ui-ink);padding:5px 6px;border-radius:5px;font:inherit;}
+.registry-actions {display:flex;gap:5px;flex-wrap:wrap;}
+.registry-actions .button {flex:1;min-width:0;padding:7px 5px;font-size:11px;}
+.registry-line {display:flex;align-items:flex-start;justify-content:space-between;gap:8px;font-size:12px;padding:7px 0;border-bottom:1px solid var(--ui-edge);}
+.registry-line:last-child {border-bottom:0;}
+.registry-line span {color:var(--ui-muted);min-width:0;overflow-wrap:anywhere;}
+.registry-line strong {color:var(--ui-ink);text-align:right;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere;}
+.registry-summary .registry-line strong {max-width:60%;}
+.registry-people {display:grid;gap:7px;}
+.registry-person {border:1px solid var(--ui-edge);border-radius:8px;padding:9px;background:var(--ui-surface);min-width:0;}
+.registry-person-top {display:flex;align-items:flex-start;justify-content:space-between;gap:5px;flex-wrap:wrap;}
+.registry-person-top strong {font-size:12px;color:var(--ui-ink);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;}
+.registry-share {font-size:11px;font-weight:700;color:var(--ui-accent);white-space:normal;overflow-wrap:anywhere;}
+.registry-role {font-size:11px;color:var(--ui-muted);margin:3px 0;overflow-wrap:anywhere;}
+.registry-address {font-size:11px;line-height:1.5;color:var(--ui-ink);margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;}

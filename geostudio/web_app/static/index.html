@@ -205,6 +205,10 @@
         <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-70" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#75d9a8"/><stop offset="1" stop-color="#167a52"/></linearGradient></defs><ellipse cx="20" cy="36" rx="14" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#136748"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-70)" stroke="#136748" stroke-width=".6"/><g stroke="#fff" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="9" width="20" height="18" rx="2"/><path d="M10 15h20M10 21h20M19 9v18"/></g></svg></span>
         Generowanie <small>Excel</small>
       </button>
+      <button class="tool-button" id="tool-reconciliation" type="button" disabled title="Porównaj lasy w ewidencji z wydzieleniami na aktywnej mapie">
+        <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-71" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7bcafa"/><stop offset="1" stop-color="#2469b3"/></linearGradient></defs><ellipse cx="20" cy="36" rx="14" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#1b5597"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-71)" stroke="#1b5597" stroke-width=".6"/><g stroke="#fff" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="8" width="20" height="20" rx="3"/><path d="M13 13h14M14 18h4m-2 -2v4m7 -2h4M14 24h4m5 0h4"/></g></svg></span>
+        Rozliczanie <small>powierzchni</small>
+      </button>
     </div>
   </section>
   <p class="ribbon-help">Przecięcia działek A2 i wydzieleń A1 w m². Eksport VAL, bez modyfikowania mapy.</p>
@@ -446,17 +450,65 @@
               <span id="inspector-summary-a1" class="inspector-summary-a1"></span>
               <span id="inspector-summary-ha" class="inspector-summary-ha"></span>
             </div>
+            <div class="inspector-title" hidden>
+              <strong id="inspector-layer">—</strong>
+              <span id="inspector-uid">—</span>
+            </div>
+          </div>
+          <div class="inspector-tabs" role="tablist" aria-label="Zakładki inspektora">
+            <button type="button" id="inspector-tab-object" role="tab" aria-selected="true" aria-controls="inspector-pane-object">Obiekt</button>
+            <button type="button" id="inspector-tab-geometry" role="tab" aria-selected="false" aria-controls="inspector-pane-geometry" tabindex="-1">Geometria</button>
+            <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
+            <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
+          </div>
+          <div id="inspector-pane-divisions" class="inspector-tab-pane inspector-section" role="tabpanel" aria-labelledby="inspector-tab-divisions" hidden>
             <div id="inspector-parcel-settlement" class="inspector-parcel-settlement" hidden>
               <h3 id="inspector-parcel-heading">Wydzielenia na działce</h3>
               <div id="inspector-parcel-rows" class="inspector-parcel-rows"></div>
               <p id="inspector-parcel-total" class="inspector-parcel-total"></p>
               <p id="inspector-parcel-warning" class="inspector-parcel-warning" hidden></p>
             </div>
-            <div class="inspector-title" hidden>
-              <strong id="inspector-layer">—</strong>
-              <span id="inspector-uid">—</span>
+            <div id="inspector-reconciliation" class="inspector-parcel-settlement" hidden>
+              <h3>Rozliczenie z ewidencją</h3>
+              <div id="inspector-reconciliation-rows" class="inspector-parcel-rows"></div>
+              <p id="inspector-reconciliation-note" class="inspector-parcel-warning"></p>
             </div>
           </div>
+          <div id="inspector-pane-inventory" class="inspector-tab-pane" role="tabpanel" aria-labelledby="inspector-tab-inventory" hidden>
+            <div class="inspector-section registry-controls">
+              <h3>Ewidencja gruntów</h3>
+              <p id="inspector-inventory-source" class="registry-note" role="status" aria-live="polite"></p>
+              <label class="registry-unit">Jednostka w pliku
+                <select id="inspector-inventory-unit"><option value="m2">m² (np. 4300)</option><option value="ha">ha (np. 0,4300)</option></select>
+              </label>
+              <input type="file" id="inspector-inventory-file" accept=".xlsx" hidden>
+              <div class="registry-actions">
+                <button type="button" id="inspector-inventory-load" class="button primary">Wczytaj XLSX</button>
+                <button type="button" id="inspector-inventory-clear" class="button ghost" hidden>Odłącz Excel</button>
+              </div>
+              <p id="inspector-inventory-message" class="registry-note" role="status" aria-live="polite"></p>
+            </div>
+            <div id="inspector-inventory-content" hidden>
+              <div class="inspector-section registry-summary">
+                <h3>Dane działki</h3>
+                <div id="inspector-inventory-summary" class="inspector-fields"></div>
+                <p id="inspector-inventory-note" class="registry-note"></p>
+              </div>
+              <div class="inspector-section registry-ownership">
+                <h3>Właściciele i udziały</h3>
+                <div id="inspector-inventory-owners" class="registry-people"></div>
+              </div>
+              <div id="inspector-inventory-holders-section" class="inspector-section registry-ownership" hidden>
+                <h3>Władający</h3>
+                <div id="inspector-inventory-holders" class="registry-people"></div>
+              </div>
+              <div class="inspector-section">
+                <h3>Użytki i klasoużytki</h3>
+                <div id="inspector-inventory-uses" class="registry-uses"></div>
+              </div>
+            </div>
+          </div>
+          <div id="inspector-pane-object" class="inspector-tab-pane" role="tabpanel" aria-labelledby="inspector-tab-object">
           <div class="inspector-section" id="inspector-line-style-section" hidden>
             <div class="inspector-section-heading"><h3>Rodzaj linii</h3></div>
             <label class="inspector-select-row">
@@ -497,7 +549,8 @@
               </form>
             </div>
           </div>
-          <div class="inspector-section"><h3>Geometria</h3><div id="inspector-geometry" class="inspector-fields"></div></div>
+          </div>
+          <div id="inspector-pane-geometry" class="inspector-tab-pane inspector-section" role="tabpanel" aria-labelledby="inspector-tab-geometry" hidden><h3>Geometria</h3><div id="inspector-geometry" class="inspector-fields"></div></div>
         </div>
         <div class="inspector-bottom"><div class="lock-symbol">⌁</div><span>Plik źródłowy pozostaje nienaruszony. Po edycji pobierz osobną kopię MAP.</span></div>
       </aside>
@@ -584,6 +637,72 @@
         <button type="submit" id="bulk-apply" class="button primary" disabled>Zastosuj zmiany</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="reconciliation-dialog" class="advanced-select-dialog bulk-dialog reconciliation-dialog" aria-labelledby="reconciliation-title">
+    <div class="select-head">
+      <div><div class="eyebrow">ROZLICZANIE · EWIDENCJA + MAPA</div><h2 id="reconciliation-title">Rozliczanie powierzchni</h2></div>
+      <button type="button" id="recon-close" class="select-close" aria-label="Zamknij">×</button>
+    </div>
+    <div class="select-content recon-content">
+      <p class="select-explain" id="recon-map"></p>
+      <div class="recon-inputs">
+        <label>Źródło ewidencji
+          <select id="recon-source"><option value="Excel">Excel (.xlsx)</option><option value="loaded">Wczytana ewidencja XLSX</option><option value="A6">A6 z mapy</option></select>
+        </label>
+        <label id="recon-file-label">Plik ewidencji <input id="recon-file" type="file" accept=".xlsx"></label>
+        <label id="recon-unit-label">Jednostka w Excelu
+          <select id="recon-unit"><option value="m2">m² (np. 4300)</option><option value="ha">ha (np. 0,4300)</option></select>
+        </label>
+        <button type="button" class="button primary" id="recon-calculate">Rozlicz mapę</button>
+      </div>
+      <label id="recon-fallback-label" class="recon-check"><input id="recon-fallback" type="checkbox" checked> Uzupełnij brakujące działki danymi A6 (mogą być nieaktualne)</label>
+      <details class="recon-settings">
+        <summary>Zasady rozliczenia (ha)</summary>
+        <div class="recon-inputs">
+          <label>Minimum przecięcia <input id="recon-minimum" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
+          <label>Małe wydzielenia ≤ <input id="recon-small" type="number" min="0" max="100" step="0.0001" value="0.0040"></label>
+          <label>Tolerancja porównania <input id="recon-tolerance" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
+          <label>Próg nadmiaru <input id="recon-excess" type="number" min="0" max="100" step="0.0001" value="0.1000"></label>
+        </div>
+        <label class="recon-check"><input id="recon-force" type="checkbox"> Wymuś proporcjonalne wyrównanie istniejących Ls do ewidencji</label>
+        <p class="select-explain">Surowa geometria pozostaje bez zmian. Rozliczenie dzieli powierzchnię proporcjonalnie, z dokładnością 0,0001 ha. Małe pozycje przenoszone są do największej zachowanej pozycji tej samej działki.</p>
+      </details>
+      <p id="recon-status" class="select-preview" role="status" aria-live="polite">Wybierz ewidencję i rozlicz aktywną mapę.</p>
+      <div id="recon-results" hidden>
+        <div id="recon-kpis" class="recon-kpis"></div>
+        <div class="recon-filters">
+          <label>Filtr <select id="recon-filter">
+            <option value="all">Wszystkie istotne działki</option><option value="differences">Różnice geometryczne</option>
+            <option value="plus">Na plus (+) — więcej lasu</option><option value="minus">Na minus (−) — mniej lasu</option>
+            <option value="new">Nowe lasy (Ls = 0)</option><option value="missing">Nieotaksowane</option>
+            <option value="review">Do sprawdzenia / brak danych</option><option value="outside">Poza mapą</option>
+            <option value="ok">Zgodne</option><option value="tiny">Drobne przecięcia poniżej minimum</option>
+          </select></label>
+          <label>Szukaj działki <input id="recon-search" type="search" placeholder="np. 156/7"></label>
+          <label class="recon-check"><input id="recon-overlay" type="checkbox"> Kolory kontrolne na mapie</label>
+        </div>
+        <div class="recon-legend">Zielony — więcej lasu · czerwony — mniej lasu · żółty — nieotaksowane · fioletowy — do sprawdzenia · szary — zgodne</div>
+        <div class="recon-table-scroll">
+          <table class="recon-table"><thead><tr>
+            <th>Działka</th><th>Źródło</th><th>Ls ewid. [ha]</th><th>Mapa [ha]</th><th>Różnica [ha]</th><th>Rozliczone [ha]</th><th>Status</th>
+          </tr></thead><tbody id="recon-rows"></tbody></table>
+        </div>
+        <div class="recon-pager">
+          <button type="button" id="recon-prev" class="button ghost">‹ Poprzednia</button>
+          <span id="recon-page"></span>
+          <button type="button" id="recon-next" class="button ghost">Następna ›</button>
+        </div>
+        <div id="recon-detail" class="recon-detail" hidden>
+          <strong id="recon-detail-title"></strong>
+          <p id="recon-detail-note"></p>
+          <div class="recon-parts-scroll"><table class="recon-table"><thead><tr><th>A1</th><th>Mapa [ha]</th><th>Rozliczone [ha]</th><th>Uwagi</th></tr></thead><tbody id="recon-parts"></tbody></table></div>
+          <button type="button" class="button ghost" id="recon-locate">Pokaż działkę na mapie</button>
+        </div>
+      </div>
+    </div>
+    <div class="select-actions">
+      <button type="button" id="recon-save" class="button primary" disabled>Zapisz rozliczenie Excel</button>
+    </div>
   </dialog>
   <dialog id="val-dialog" class="advanced-select-dialog bulk-dialog literowanie-dialog" aria-labelledby="val-title">
     <form id="val-form" autocomplete="off">

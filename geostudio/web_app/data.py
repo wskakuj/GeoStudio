@@ -256,6 +256,9 @@ class PreviewWorkspace:
         self._geometry_preview_key = ""
         self._generated_export = None
         self._settlement_cache = None
+        self._reconciliation = None
+        self._parcel_inventory_entries = {}
+        self._parcel_inventory_name = ""
 
     def load_map(self, content: bytes, filename: str, *, epsg=None) -> dict:
         if not content or len(content) > MAX_MAP_BYTES:
@@ -272,6 +275,8 @@ class PreviewWorkspace:
         with self._lock:
             self.map_epsg = epsg
             self._generated_export = None
+            self._parcel_inventory_entries = {}
+            self._parcel_inventory_name = ""
             self._revision = 0
             self._document_token = token_hex(16)
             self._bulk_preview_key = ""
@@ -352,6 +357,7 @@ class PreviewWorkspace:
         with self._lock:
             self._doc = doc
             self._settlement_cache = None
+            self._reconciliation = None
             self._uid_counts = Counter(obj.uid for obj in doc.objects if obj.uid)
             self._entries = tuple(entries)
             self._lookup = {entry.fid: entry for entry in entries}
@@ -3229,6 +3235,97 @@ class PreviewWorkspace:
         index = SettlementIndex(doc)
         self._settlement_cache = (key, index)
         return index
+
+    def import_parcel_inventory(self, document_token, revision, raw, unit, filename):
+        """Keep registry data only in the open document's in-memory workspace."""
+        from .reconciliation import inventory
+        with self._lock:
+            self._require_edit(document_token,revision)
+        entries=inventory(raw,unit)
+        with self._lock:
+            self._require_edit(document_token,revision)
+            self._parcel_inventory_entries=entries
+            self._parcel_inventory_name=_display_name(filename)[:140]
+            self._reconciliation=None
+            self._generated_export=None
+            return {"documentToken":document_token,"revision":revision,
+                    "count":len(entries),"name":self._parcel_inventory_name}
+
+    def clear_parcel_inventory(self, document_token, revision):
+        with self._lock:
+            self._require_edit(document_token,revision)
+            self._parcel_inventory_entries={}
+            self._parcel_inventory_name=""
+            self._reconciliation=None
+            self._generated_export=None
+            return {"documentToken":document_token,"revision":revision}
+
+    def parcel_inventory_details(self, fid, document_token, revision):
+        from .reconciliation import parcel_inventory
+        with self._lock:
+            self._require_edit(document_token,revision)
+            entry=self._lookup.get(fid)
+            if entry is None or entry.obj.code!="5216":
+                raise ValueError("Wybierz działkę 5216.")
+            details=parcel_inventory(self._doc,entry.obj,self._parcel_inventory_entries)
+            return {**details,"documentToken":document_token,"revision":revision,
+                    "id":fid,"inventoryName":self._parcel_inventory_name,
+                    "inventoryCount":len(self._parcel_inventory_entries)}
+
+    def reconcile_inventory(self, document_token, revision, raw, source, unit, settings, filename=""):
+        from .reconciliation import inventory, reconcile
+        if source not in {"Excel","A6","loaded"} or (source!="Excel" and raw):
+            raise ValueError("Nieprawidłowe źródło ewidencji.")
+        entries=inventory(raw,unit) if source=="Excel" else {}
+        with self._lock:
+            self._require_edit(document_token,revision)
+            if source=="loaded":
+                if not self._parcel_inventory_entries:
+                    raise ValueError("Najpierw wczytaj ewidencję XLSX w inspektorze lub wskaż plik.")
+                entries=self._parcel_inventory_entries
+            self._reconciliation=None
+            self._generated_export=None
+            report=reconcile(self._doc,self._settlement_index(),entries,settings,"Excel" if source=="loaded" else source)
+            if source=="Excel":
+                self._parcel_inventory_entries=entries
+                self._parcel_inventory_name=_display_name(filename)[:140] if filename else "Ewidencja z rozliczania"
+            report_id=token_hex(20)
+            key=(self._document_token,self._revision,tuple(self._overlay_uids()))
+            self._reconciliation=(key,report_id,report)
+            # Owner information is used for the local workbook and returned
+            # only on demand for the selected 5216 object, never in the bulk
+            # reconciliation result or browser storage.
+            rows=[{k:v for k,v in r.items() if k!="owner"} for r in report["rows"]]
+            return {**report,"rows":rows,"reportId":report_id,
+                    "documentToken":document_token,"revision":revision}
+
+    def prepare_reconciled(self, document_token, revision, report_id, partial):
+        from .reconciliation_excel import generate_reconciled
+        with self._lock:
+            self._require_edit(document_token,revision)
+            key=(self._document_token,self._revision,tuple(self._overlay_uids()))
+            cached=self._reconciliation
+            if (not cached or cached[0]!=key or cached[1]!=report_id):
+                raise RuntimeError("Rozliczenie nieaktualne. Przelicz mapę ponownie.")
+            if type(partial) is not bool:
+                raise ValueError("Nieprawidłowe potwierdzenie eksportu.")
+            report=cached[2]
+            summary=report["summary"]
+            # The legacy format has no full cadastral ID; never mix different
+            # districts in one apparently import-ready FORESTLY workbook.
+            scopes={r["scope"] for r in report["rows"] if r["fids"]}
+            if len(scopes)>1:
+                raise ValueError("Eksport krzyżówek wymaga mapy jednego obrębu.")
+            needs_review=any(summary[k] for k in ("review","outsideDivisions",
+                                                 "invalidDivisions","invalidParcels"))
+            if needs_review and not partial:
+                raise ValueError("Rozliczenie wymaga kontroli. Potwierdź eksport częściowy.")
+            content=generate_reconciled(report)
+            suffix="_Rozliczone_czesciowe.xlsx" if needs_review else "_Rozliczone.xlsx"
+            name=Path(_display_name(self._doc.filename)).stem[:110]+suffix
+            ticket=self.store_generated_export(document_token,revision,name,"xlsx",content)
+            return {"ticket":ticket,"filename":name,"documentToken":document_token,
+                    "revision":revision,"partial":bool(needs_review)}
 
     def prepare_excel(self, document_token: str, revision: int) -> dict:
         from .settlement_excel import generate_xlsx
