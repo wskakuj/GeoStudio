@@ -23,7 +23,6 @@ _PREFIX = "geostudio-dialog-"
 _ALLOWED = {
     "open": {"title", "initialdir", "filetypes"},
     "multiple": {"title", "initialdir", "filetypes"},
-    "directory": {"title", "initialdir"},
     "save": {"title", "initialdir", "initialfile", "filetypes",
              "defaultextension", "confirmoverwrite"},
     "yes_no": {"title", "message"},
@@ -146,8 +145,6 @@ def _show_dialog(operation, options):
             if isinstance(result, str):
                 return list(root.tk.splitlist(result)) if result else []
             return list(result or ())
-        if operation == "directory":
-            return filedialog.askdirectory(parent=root, mustexist=True, **options) or ""
         if operation == "open":
             return filedialog.askopenfilename(parent=root, **options) or ""
         if operation == "save":

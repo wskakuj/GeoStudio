@@ -3206,7 +3206,7 @@ class PreviewWorkspace:
 
 
 
-    def preview_val(self, document_token: str, revision: int, mode: str) -> dict:
+    def preview_val(self, document_token: str, revision: int) -> dict:
         from .val_export import generate_val
         with self._lock:
             self._require_edit(document_token, revision)
@@ -3216,7 +3216,7 @@ class PreviewWorkspace:
                 _, raw, _ = self.export_native_cutouts(document_token)
             else:
                 raw = self._doc.to_bytes()
-            content, report = generate_val(raw, mode)
+            content, report = generate_val(raw)
             name = Path(_display_name(self._doc.filename)).stem[:136] + ".VAL"
             ticket = self.store_generated_export(document_token, revision, name, "val", content)
             return {"documentToken": document_token, "revision": revision,
@@ -3227,7 +3227,7 @@ class PreviewWorkspace:
             self._require_edit(document_token, revision)
             name, extension, content = self.generated_export(ticket)
             if extension != "val":
-                raise ValueError("Podgląd VAL wygasł.")
+                raise ValueError("Przygotowany VAL wygasł. Zapisz VAL ponownie.")
             return name, content
 
     def store_generated_export(self, document_token: str, revision: int,
@@ -3258,7 +3258,7 @@ class PreviewWorkspace:
                     item[0]!=ticket):
                 raise LookupError("Eksport wygasł. Utwórz go ponownie.")
             if item[2] == "val" and item[4:] != (self._document_token, self._revision):
-                raise RuntimeError("Mapa zmieniła się. Oblicz podgląd VAL ponownie.")
+                raise RuntimeError("Mapa zmieniła się. Zapisz VAL ponownie.")
             if consume:
                 self._generated_export=None
             return item[1:4]

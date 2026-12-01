@@ -1476,10 +1476,10 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     async def preview_val(request: Request):
         try:
             payload = await request.json()
-            if not isinstance(payload, dict):
+            if not isinstance(payload, dict) or set(payload) != {"documentToken", "revision"}:
                 raise ValueError("Nieprawidłowe parametry VAL.")
             return await run_in_threadpool(state.preview_val, payload.get("documentToken"),
-                                          payload.get("revision"), payload.get("mode"))
+                                          payload.get("revision"))
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except (ValueError, TypeError) as exc:
