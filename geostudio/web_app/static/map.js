@@ -67,7 +67,7 @@
     geometryPreview:null,cutIds:[],lineEditId:null,
     auditReport:null, auditBusy:false, auditActiveIssue:null,
     reconciliation:null,reconByFid:new Map(),reconOverlay:false,reconBusy:false,reconPage:0,reconSelected:null,
-    inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",
+    inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:"",
     blockRectPicking:false,blockRectDrag:null
@@ -195,7 +195,7 @@
       if(state.blockRectPicking)cancelBlockRectangle();
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
-      state.inventoryName="";
+      state.inventoryName="";state.inventoryCount=0;
       state.inspectorTab="object";
       state.exportAreaBounds=null;state.exportAreaPicking=false;
       state.exportAreaDrag=null;
@@ -1738,7 +1738,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   // Revision-bound forest reconciliation. The local server retains the
   // authoritative report and owner data; the browser renders a safe view.
   const reconLabels={ok:"Zgodne",gain:"Więcej lasu",loss:"Mniej lasu",new:"Nowy las",
-    missing:"Nieotaksowane – brak 5310",unknown:"Brak danych",review:"Do sprawdzenia",outside:"Poza mapą",tiny:"Drobne przecięcie"};
+    missing:"Nieotaksowane – brak 5310",unknown:"Brak ewidencji",review:"Do sprawdzenia",outside:"Poza mapą",tiny:"Drobne przecięcie"};
   const reconColors={ok:"#8997a4",gain:"#249f55",loss:"#d94848",new:"#249f55",
     missing:"#d4a20d",unknown:"#9c5ed5",review:"#9c5ed5",outside:"#9c5ed5",tiny:"#8997a4"};
   const reconFormat=new Intl.NumberFormat("pl-PL",{minimumFractionDigits:4,maximumFractionDigits:4});
@@ -1761,9 +1761,17 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(had)requestDraw();
   }
   function reconSourceUI(){
-    const file=$("recon-file").files[0];
-    $("recon-inventory-note").textContent=file?"Wybrano: "+file.name:
-      state.inventoryName?"Wczytana ewidencja: "+state.inventoryName:"Wybierz Excel. Powierzchnie w pliku zawsze w m².";
+    const file=$("recon-file").files[0],loaded=!!state.inventoryName;
+    $("recon-inventory-card").dataset.loaded=String(loaded);
+    $("recon-inventory-icon").textContent=loaded?"✓":"▤";
+    $("recon-inventory-title").textContent=loaded?"Ewidencja wczytana":"Nie wczytano ewidencji";
+    $("recon-inventory-note").textContent=loaded?
+      state.inventoryName+" · "+display(state.inventoryCount||0)+" działek":
+      "Wybierz plik Excel (.xls lub .xlsx). Powierzchnie w pliku w m².";
+    const pending=$("recon-inventory-pending");
+    pending.hidden=!file;
+    pending.textContent=file?"Wybrano do wczytania: "+file.name+" — kliknij Rozlicz mapę.":"";
+    $("recon-file-pick").textContent=(loaded||file)?"Zmień plik Excel":"Wybierz Excel";
   }
   function openReconciliation(){
     if(state.editBusy||document.querySelector("dialog[open]"))return;
@@ -1776,7 +1784,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function reconSetBusy(value){
     state.reconBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
-    for(const id of ["recon-close","recon-file",
+    for(const id of ["recon-close","recon-file","recon-file-pick",
         "recon-force","recon-minimum","recon-small","recon-tolerance","recon-excess","recon-calculate",
         "recon-filter","recon-search","recon-overlay","recon-prev","recon-next","recon-locate","recon-missing-shortcut"])
       $(id).disabled=value;
@@ -1816,6 +1824,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         throw Error("Mapa zmieniła się podczas rozliczenia.");
       state.reconciliation=report;
       state.inventoryName=report.inventoryName||state.inventoryName;
+      state.inventoryCount=report.inventoryCount??state.inventoryCount;
       $("recon-file").value="";reconSourceUI();
       state.reconByFid.clear();
       for(const row of report.rows)for(const id of row.fids)state.reconByFid.set(id,row);
@@ -1858,7 +1867,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const negative=["loss","missing"].includes(r.status)&&r.differenceM2<0;
       if(filter==="plus")return positive;
       if(filter==="minus")return negative;
-      if(filter==="differences")return positive||negative;
       if(filter==="all")return r.status!=="tiny";
       if(filter==="review")return !r.canExport||r.status==="review";
       if(filter==="missing")return reconMissing5310(r);
@@ -1866,7 +1874,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     });
   }
   function reconColorKey(row){
-    return row.canExport?row.status:"review";
+    return row.status==="unknown"?"unknown":row.canExport?row.status:"review";
   }
   function reconLegendItems(rows){
     const keys=new Set(rows.filter(r=>r.fids?.length).map(reconColorKey));
@@ -1944,7 +1952,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const d=reconCell(tr,(r.differenceM2>0?"+":"")+reconHa(r.differenceM2),"recon-number");
       if(r.differenceM2!=null)d.style.color=r.differenceM2>0?"#269d58":r.differenceM2<0?"#d95b5b":"";
       reconCell(tr,reconHa(r.settledM2),"recon-number");
-      const status=reconCell(tr,(reconLabels[r.status]||r.status)+(r.canExport?"":" · sprawdź"));
+      const status=reconCell(tr,(reconLabels[r.status]||r.status)+(r.canExport||r.status==="unknown"?"":" · sprawdź"));
       status.style.borderLeft="3px solid "+reconColors[reconColorKey(r)];
       tr.title=r.warnings.join(" ");
       tr.addEventListener("click",()=>selectReconRow(r));
@@ -2007,14 +2015,28 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const r=detail?.code==="5216"&&reconCurrent()?state.reconByFid.get(detail.id):null;
     section.hidden=!r;if(!r)return;
     const list=$("inspector-reconciliation-rows");list.replaceChildren();
-    for(const [label,value] of [["Ls ewidencja ("+r.source+")",r.lsM2],
-        ["Pow. działki – ewidencja",r.fieldM2],["Ls na mapie",r.geoM2],
-        ["Różnica",r.differenceM2],["Rozliczone",r.settledM2]]){
-      const line=document.createElement("div"),a=document.createElement("strong"),b=document.createElement("span");
-      line.className="inspector-parcel-row";a.textContent=label;b.textContent=value==null?"—":reconHa(value)+" ha";
+    function areaLine(label,value,cls=""){
+      const line=document.createElement("div"),a=document.createElement("span"),b=document.createElement("strong");
+      line.className="inspector-recon-line"+(cls?" "+cls:"");a.textContent=label;
+      b.textContent=value==null?"—":reconHa(value)+" ha";
       line.append(a,b);list.append(line);
     }
-    $("inspector-reconciliation-note").textContent=[reconLabels[r.status],...r.warnings].filter(Boolean).join(" · ");
+    areaLine("Pow. ewidencyjna działki",r.fieldM2);
+    areaLine("Las w ewidencji",r.lsM2);
+    areaLine("Las na mapie (5310)",r.geoM2);
+    const delta=document.createElement("div"),label=document.createElement("span"),
+      value=document.createElement("strong"),status=document.createElement("span");
+    const diff=r.differenceM2;
+    delta.className="inspector-recon-delta";
+    delta.dataset.sign=diff==null?"unknown":diff>0?"plus":diff<0?"minus":"zero";
+    label.textContent="Różnica Ls (mapa − ewidencja)";
+    value.textContent=diff==null?"—":(diff>0?"+":"")+reconHa(diff)+" ha";
+    status.className="inspector-recon-status";
+    status.textContent=reconLabels[r.status]||r.status;
+    delta.append(label,value,status);list.append(delta);
+    areaLine("Powierzchnia rozliczona",r.settledM2,"inspector-recon-settled");
+    const note=$("inspector-reconciliation-note");
+    note.textContent=(r.warnings||[]).filter(Boolean).join(" · ");note.hidden=!note.textContent;
   }
   async function saveReconciliation(){
     const report=state.reconciliation;
@@ -7818,7 +7840,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const items=(report.rows||[]).filter(r=>r.areaM2>=.5);
     heading.textContent+=" ("+display(report.truncated?report.count:items.length)+")";
     if(!items.length){
-      const empty=document.createElement("p");empty.textContent="Brak przecięć powierzchniowych.";
+      const empty=document.createElement("p");empty.textContent="Nie wkreślona";
       rows.append(empty);
     }
     for(const entry of items){
@@ -7970,7 +7992,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       invalidateReconciliation("Zmieniono ewidencję. Przelicz rozliczenie ponownie.");
       // Avoid accidentally reusing a previously chosen, different workbook.
       $("recon-file").value="";
-      state.inventoryName=file?result.name:"";reconSourceUI();
+      state.inventoryName=file?result.name:"";state.inventoryCount=file?result.count:0;reconSourceUI();
       await refreshInspectorInventory();
       status=file?"Wczytano "+display(result.count)+" działek.":"Odłączono Excel.";
     }catch(error){status="Nie można zmienić ewidencji: "+error.message;}
@@ -9431,6 +9453,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   for(const id of ["move-dx","move-dy","move-detach","move-snap"])
     $(id).addEventListener("input",invalidateMovePreview);
   link("recon-close",()=>{if(!state.reconBusy)$("reconciliation-dialog").close();});
+  link("recon-file-pick",()=>{if(!state.reconBusy&&!state.editBusy)$("recon-file").click();});
   link("recon-calculate",calculateReconciliation);
   link("recon-save",saveReconciliation);
   link("recon-locate",focusReconRow);
