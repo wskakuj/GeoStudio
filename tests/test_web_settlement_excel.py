@@ -232,7 +232,7 @@ def test_inspector_rendering_clears_on_selection_and_warns():
     script=r"""
 const assert=require("node:assert/strict"),fs=require("node:fs");
 const text=fs.readFileSync(process.argv[1],"utf8");
-const part=text.slice(text.indexOf("  const settlementAreaFormat="),
+const part=text.slice(text.indexOf("  const settlementHaFormat="),
                       text.indexOf("  function updateInspector() {"));
 function element(){
  return {hidden:false,textContent:"",title:"",children:[],
@@ -251,9 +251,16 @@ assert.equal(section.hidden,false);
 assert.equal(rows.children.length,2);
 assert.equal(rows.children[0].children[0].textContent,"1a");
 assert.equal(rows.children[1].children[0].textContent,"(brak A1)");
-assert.match(rows.children[1].children[1].textContent,/0,25 m²/);
-assert.match($("inspector-parcel-total").textContent,/1,25 m²/);
+assert.equal(rows.children[0].children[1].textContent,"0,0001 ha");
+assert.equal(rows.children[1].children[1].textContent,"0,0000 ha");
+assert.equal($("inspector-parcel-total").textContent,"Suma: 0,0001 ha");
 assert.equal($("inspector-parcel-warning").hidden,false);
+render({code:"5216",parcelSettlement:{parcel:"102",count:2,totalIntersectionM2:12445.6789,
+  differenceM2:5,rows:[{a1:"2a",areaM2:12345.6789},{a1:"2b",areaM2:100}]}});
+assert.equal(rows.children[0].children[1].textContent,"1,2346 ha");
+assert.equal(rows.children[1].children[1].textContent,"0,0100 ha");
+assert.equal($("inspector-parcel-total").textContent,"Suma: 1,2446 ha");
+assert.equal($("inspector-parcel-warning").hidden,true);
 render({code:"5216",parcelSettlement:{error:"Niepoprawna geometria"}});
 assert.equal(rows.children.length,0);
 assert.equal($("inspector-parcel-warning").textContent,"Niepoprawna geometria");

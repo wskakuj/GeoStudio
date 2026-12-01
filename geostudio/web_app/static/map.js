@@ -7474,11 +7474,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }catch(error){inform("Nie zmieniono łącznika: "+error.message,true);}
     finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
   }
-  const settlementAreaFormat=new Intl.NumberFormat("pl-PL",{maximumFractionDigits:3});
-  const settlementHaFormat=new Intl.NumberFormat("pl-PL",{minimumFractionDigits:4,maximumFractionDigits:6});
+  const settlementHaFormat=new Intl.NumberFormat("pl-PL",{minimumFractionDigits:4,maximumFractionDigits:4});
   function settlementAreaText(area){
-    if(area>0&&area<.001)return "< 0,001 m²";
-    return settlementHaFormat.format(area/10000)+" ha · "+settlementAreaFormat.format(area)+" m²";
+    return settlementHaFormat.format(area/10000)+" ha";
   }
   function updateParcelSettlement(detail){
     const section=$("inspector-parcel-settlement");
