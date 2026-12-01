@@ -80,6 +80,7 @@
 <button type="button" role="tab" id="ribbon-tab-cartography" data-ribbon-tab="cartography" aria-controls="ribbon-panel-cartography" aria-selected="false" tabindex="-1" class="ribbon-tab" title="Opisy i style mapy">Kartografia</button>
 <button type="button" role="tab" id="ribbon-tab-underlay" data-ribbon-tab="underlay" aria-controls="ribbon-panel-underlay" aria-selected="false" tabindex="-1" class="ribbon-tab" title="WMS, raster i układy">Podkłady</button>
 <button type="button" role="tab" class="ribbon-tab" id="ribbon-tab-insert" data-ribbon-tab="insert" aria-controls="ribbon-panel-insert" aria-selected="false" tabindex="-1">Wstawianie</button>
+<button type="button" role="tab" id="ribbon-tab-settlement" data-ribbon-tab="settlement" aria-controls="ribbon-panel-settlement" aria-selected="false" tabindex="-1" class="ribbon-tab" title="Rozliczenie powierzchni działek i wydzieleń">Rozliczanie</button>
 <button type="button" role="tab" id="ribbon-tab-topology" data-ribbon-tab="topology" aria-controls="ribbon-panel-topology" aria-selected="false" tabindex="-1" class="ribbon-tab" title="Centrum kontroli geometrii, topologii i atrybutów">Kontrola mapy</button>
       </div>
       <div class="ribbon-panels"><div id="ribbon-panel-start" class="ribbon-panel active" data-ribbon-panel="start" role="tabpanel" aria-labelledby="ribbon-tab-start" >
@@ -191,6 +192,18 @@
     </div>
   </section>
   <p class="ribbon-help">Działki, użytki i wydzielenia (5216, 5220, 5230, 5310): geometria, topologia, A1 i ID. Analiza nie modyfikuje mapy.</p>
+</div>
+<div id="ribbon-panel-settlement" class="ribbon-panel" data-ribbon-panel="settlement" role="tabpanel" aria-labelledby="ribbon-tab-settlement" hidden>
+  <section class="ribbon-group" aria-label="Rozliczenie geodezyjne">
+    <span class="section-label">ROZLICZENIE GEODEZYJNE</span>
+    <div class="tool-row">
+      <button class="tool-button" id="tool-val-export" type="button" title="Generuj VAL z aktywnej mapy lub folderu MAP">
+        <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-69" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#75d9a8"/><stop offset="1" stop-color="#167a52"/></linearGradient></defs><ellipse cx="20" cy="36" rx="14" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#136748"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-69)" stroke="#136748" stroke-width=".6"/><g stroke="#fff" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9h12l5 5v12H12Z M24 9v5h5 M16 17h9 M16 21h9"/></g></svg></span>
+        Generowanie <small>VAL</small>
+      </button>
+    </div>
+  </section>
+  <p class="ribbon-help">Przecięcia działek A2 i wydzieleń A1 w m². Eksport VAL CP1250, bez modyfikowania mapy.</p>
 </div></div>
     </div>
 
@@ -559,6 +572,32 @@
       <div class="select-actions">
         <button type="button" id="bulk-preview" class="button ghost">Sprawdź zmiany</button>
         <button type="submit" id="bulk-apply" class="button primary" disabled>Zastosuj zmiany</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="val-dialog" class="advanced-select-dialog bulk-dialog literowanie-dialog" aria-labelledby="val-title">
+    <form id="val-form" autocomplete="off">
+      <div class="select-head">
+        <div><div class="eyebrow">ROZLICZANIE · GEO-MAP</div><h2 id="val-title">Generowanie VAL</h2></div>
+        <button type="button" id="val-close" class="select-close" aria-label="Zamknij">×</button>
+      </div>
+      <div class="select-content">
+        <p id="val-map" class="select-explain"></p>
+        <label for="val-mode">Wariant rozliczenia</label>
+        <select id="val-mode">
+          <option value="full">Pełne rozliczenie GEO-MAP — wszystkie działki</option>
+          <option value="forestly">Zgodność z FORESTLY — tylko działki z przecięciami</option>
+        </select>
+        <p class="select-explain">Działki rozpoznawane są po numerze A2, a wydzielenia po A1. Powierzchnie przecięć w m², bez uwzględniania wpływu odwzorowania. Pełny tryb zapisuje również różnicę X i obsługuje zamknięte kontury P0.</p>
+        <label class="bulk-checkbox-line"><input type="checkbox" id="val-recursive"> Uwzględnij podfoldery podczas generowania z folderu</label>
+        <p id="val-folder-help" class="select-explain">Folder: zapis obok każdej MAP pod tą samą nazwą .VAL, maksymalnie 100 map; istniejące VAL nie zostaną nadpisane.</p>
+        <p id="val-summary" class="select-preview" role="status" aria-live="polite">Oblicz podgląd aktywnej mapy lub wybierz folder.</p>
+        <div id="val-rows" class="bulk-samples" hidden></div>
+      </div>
+      <div class="select-actions">
+        <button type="button" id="val-folder" class="button ghost">Generuj z folderu…</button>
+        <button type="button" id="val-preview" class="button ghost">Oblicz podgląd</button>
+        <button type="submit" id="val-save" class="button primary" disabled>Zapisz VAL</button>
       </div>
     </form>
   </dialog>
