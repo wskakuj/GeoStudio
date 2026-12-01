@@ -2814,3 +2814,12 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 .registry-share {font-size:11px;font-weight:700;color:var(--ui-accent);white-space:normal;overflow-wrap:anywhere;}
 .registry-role {font-size:11px;color:var(--ui-muted);margin:3px 0;overflow-wrap:anywhere;}
 .registry-address {font-size:11px;line-height:1.5;color:var(--ui-ink);margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;}
+
+/* On-map legend for the current reconciliation filter. It is not part of the canvas export. */
+.recon-map-legend {position:absolute;right:14px;bottom:96px;z-index:2;max-width:min(240px,calc(100% - 84px));padding:10px 12px;border:1px solid var(--ui-edge,#d8e4eb);border-radius:8px;background:var(--ui-panel,#fff);color:var(--ui-ink,#34536a);box-shadow:0 3px 14px #0002;display:grid;gap:6px;font-size:12px;line-height:1.35;pointer-events:none;}
+.recon-map-legend[hidden] {display:none!important;}
+.recon-map-legend strong {font-size:12px;}
+.recon-map-legend-filter {font-size:11px;color:var(--ui-muted,#668395);overflow-wrap:anywhere;}
+#recon-map-legend-items {display:grid;gap:5px;}
+.recon-map-legend-row {display:flex;align-items:center;gap:7px;}
+.recon-map-legend-swatch {width:12px;height:12px;border-radius:3px;flex:0 0 12px;}

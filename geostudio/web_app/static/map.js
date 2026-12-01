@@ -1753,6 +1753,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const el=$("recon-results");
     if(el)el.hidden=true;
     if($("recon-overlay"))$("recon-overlay").checked=false;
+    if($("recon-map-legend"))$("recon-map-legend").hidden=true;
     if($("recon-save"))$("recon-save").disabled=true;
     if($("recon-detail"))$("recon-detail").hidden=true;
     if($("inspector-reconciliation"))$("inspector-reconciliation").hidden=true;
@@ -1864,6 +1865,44 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       return r.status===filter;
     });
   }
+  function reconColorKey(row){
+    return row.canExport?row.status:"review";
+  }
+  function reconLegendItems(rows){
+    const keys=new Set(rows.filter(r=>r.fids?.length).map(reconColorKey));
+    const groups=new Map();
+    for(const key of ["gain","new","loss","missing","review","unknown","ok","tiny"]){
+      if(!keys.has(key))continue;
+      const color=reconColors[key];
+      if(!groups.has(color))groups.set(color,[]);
+      groups.get(color).push(reconLabels[key]);
+    }
+    return [...groups].map(([color,labels])=>({color,label:labels.join(" / ")}));
+  }
+  function renderReconMapLegend(rows){
+    const panel=$("recon-map-legend");
+    if(!panel)return;
+    panel.hidden=!state.reconOverlay||!reconCurrent();
+    if(panel.hidden)return;
+    const select=$("recon-filter");
+    $("recon-map-legend-filter").textContent=select.selectedOptions?.[0]?.textContent||"";
+    const list=$("recon-map-legend-items");
+    list.replaceChildren();
+    const items=reconLegendItems(rows||reconFiltered());
+    if(!items.length){
+      const empty=document.createElement("span");
+      empty.className="recon-map-legend-filter";
+      empty.textContent="Brak działek pasujących do filtra na mapie.";
+      list.append(empty);
+      return;
+    }
+    for(const item of items){
+      const line=document.createElement("div"),swatch=document.createElement("span"),label=document.createElement("span");
+      line.className="recon-map-legend-row";
+      swatch.className="recon-map-legend-swatch";swatch.style.backgroundColor=item.color;
+      label.textContent=item.label;line.append(swatch,label);list.append(line);
+    }
+  }
   function reconCell(tr,value,cls){
     const cell=document.createElement("td");cell.textContent=value;
     if(cls)cell.className=cls;tr.append(cell);return cell;
@@ -1891,8 +1930,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     shortcut.textContent="Las bez wkreślonego 5310: "+display(missing.count)+" działek · "+
       reconHa(missing.areaM2)+" ha Ls"+(missing.review?" · do kontroli: "+display(missing.review):"")+" — pokaż wykaz";
     shortcut.disabled=state.reconBusy;
-    if(state.reconOverlay)requestDraw();
     const shown=reconFiltered(),size=80,pages=Math.max(1,Math.ceil(shown.length/size));
+    renderReconMapLegend(shown);
+    if(state.reconOverlay)requestDraw();
     state.reconPage=Math.min(state.reconPage,pages-1);
     const tbody=$("recon-rows");tbody.replaceChildren();
     for(const r of shown.slice(state.reconPage*size,(state.reconPage+1)*size)){
@@ -1905,7 +1945,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(r.differenceM2!=null)d.style.color=r.differenceM2>0?"#269d58":r.differenceM2<0?"#d95b5b":"";
       reconCell(tr,reconHa(r.settledM2),"recon-number");
       const status=reconCell(tr,(reconLabels[r.status]||r.status)+(r.canExport?"":" · sprawdź"));
-      status.style.borderLeft="3px solid "+reconColors[r.canExport?r.status:"review"];
+      status.style.borderLeft="3px solid "+reconColors[reconColorKey(r)];
       tr.title=r.warnings.join(" ");
       tr.addEventListener("click",()=>selectReconRow(r));
       tr.addEventListener("dblclick",()=>{selectReconRow(r);focusReconRow();});
@@ -1955,7 +1995,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const visible=new Set(reconFiltered());
     for(const f of features){
       const r=state.reconByFid.get(f.id);if(!r||!f.closed||!visible.has(r))continue;
-      const color=reconColors[r.canExport?r.status:"review"];
+      const color=reconColors[reconColorKey(r)];
       addPath(f.geometry);ctx.globalAlpha=.23;ctx.fillStyle=color;ctx.fill("evenodd");
       ctx.globalAlpha=.92;ctx.strokeStyle=color;ctx.stroke();
     }
@@ -9404,7 +9444,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     $(id).addEventListener("change",()=>{reconSourceUI();invalidateReconciliation("Zmieniono ewidencję lub zasady. Przelicz mapę ponownie.");});
   for(const id of ["recon-filter","recon-search"])
     $(id).addEventListener("input",()=>{state.reconPage=0;state.reconSelected=null;$("recon-detail").hidden=true;renderReconciliation();});
-  $("recon-overlay").addEventListener("change",()=>{state.reconOverlay=$("recon-overlay").checked&&reconCurrent();requestDraw();});
+  $("recon-overlay").addEventListener("change",()=>{state.reconOverlay=$("recon-overlay").checked&&reconCurrent();renderReconMapLegend();requestDraw();});
   link("val-close",()=>{if(!valBusy)$("val-dialog").close();});
   $("val-form").addEventListener("submit",saveVal);
   $("val-dialog").addEventListener("cancel",ev=>{if(valBusy)ev.preventDefault();});
