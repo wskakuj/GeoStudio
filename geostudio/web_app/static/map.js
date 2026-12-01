@@ -236,6 +236,9 @@
       undoLabel:status.undoLabel||"",
       redoLabel:status.redoLabel||""
     };
+    const lineCodeApply=$("inspector-line-code-apply");
+    if(lineCodeApply)lineCodeApply.disabled=state.editBusy||!state.detail?.lineCodeEditable||
+      selectedObjectIds().length!==1;
     $("tool-undo").disabled=state.editBusy||!state.edit.canUndo;
     $("tool-redo").disabled=state.editBusy||!state.edit.canRedo;
     $("tool-move-offset").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
@@ -8763,6 +8766,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       $("inspector-link-length").value=String(Math.round(dimensions.length*1000)/1000);
       $("inspector-link-width").value=String(Math.round(dimensions.width*1000)/1000);
     }
+    const lineCodeSection=$("inspector-line-code-section");
+    if(lineCodeSection){
+      lineCodeSection.hidden=!detail?.lineCodeEditable;
+      if(detail?.lineCodeEditable){
+        $("inspector-line-code").value=detail.code;
+        $("inspector-line-code-apply").disabled=state.editBusy||selectedObjectIds().length!==1;
+      }
+    }
     if(!detail)return;
     $("inspector-edit-toggle").disabled=!(detail.editableFields||[]).length;
     $("inspector-code").textContent=detail.code;
@@ -8798,6 +8809,43 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       select.title=select.disabled?"Własny wzór całego kodu jest aktywny. Zmień go w Styl obrysu.":"Rodzaj linii pojedynczego obiektu";
     }
   }
+  async function saveInspectorLineCode(event){
+    event.preventDefault();
+    const detail=state.detail;
+    if(state.editBusy||!state.edit||!detail?.lineCodeEditable)return;
+    const ids=selectedObjectIds();
+    if(ids.length!==1||ids[0]!==detail.id||state.active!==detail.id){
+      inform("Zaznacz dokładnie jedną linię.",true);return;
+    }
+    const code=$("inspector-line-code").value.trim();
+    if(!/^[0-9]{4}$/.test(code)){
+      inform("Kod GEO-MAP musi składać się z dokładnie 4 cyfr.",true);return;
+    }
+    if(code===detail.code){inform("Kod linii nie został zmieniony.");return;}
+    const request=editRequestBody();
+    if(detail.documentToken!==request.documentToken||detail.revision!==request.revision){
+      inform("Zaznaczenie jest nieaktualne. Wybierz linię ponownie.",true);return;
+    }
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    try{
+      const result=await api("/api/object/"+encodeURIComponent(detail.id)+"/code",{
+        method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...request,code})
+      });
+      if(state.edit?.documentToken!==request.documentToken)return;
+      updateEditState(result);
+      await refreshEditedDocument(state.active,{
+        documentToken:result.documentToken,revision:result.revision});
+      if(state.edit?.documentToken!==request.documentToken)return;
+      inform(result.changed?"Zmieniono kod linii z "+detail.code+" na "+code+". Ctrl+Z cofa.":
+        "Kod linii nie został zmieniony.");
+    }catch(error){
+      if(state.edit?.documentToken===request.documentToken)
+        inform("Nie można zmienić kodu linii: "+error.message,true);
+    }finally{
+      state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);
+    }
+  }
   async function setInspectorLineStyle(){
     if(!state.active||!state.edit||state.editBusy||state.detail?.style?.dashCodeOverride)return;
     const raw=$("inspector-line-style").value;
@@ -8821,6 +8869,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function updateSelectionCount(){
     const n=state.pinned.size+(state.active&&!state.pinned.has(state.active)?1:0);
     $("selection-count").textContent="Zaznaczonych: "+n;
+    const lineCodeApply=$("inspector-line-code-apply");
+    if(lineCodeApply)lineCodeApply.disabled=state.editBusy||!state.detail?.lineCodeEditable||n!==1;
     updateBulkButton();
     $("tool-move-offset").disabled=!state.meta||state.editBusy||n===0;
     $("tool-copy").disabled=!state.meta||state.editBusy||n===0;
@@ -10206,6 +10256,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   }catch(_){/* brak zapisu */}
   applyPanelState();
   $("inspector-line-style").addEventListener("change",setInspectorLineStyle);
+  $("inspector-line-code-form").addEventListener("submit",saveInspectorLineCode);
   link("inspector-link-resize",resizeSelectedConnector);
   link("line-close",()=>closeDrawingAttributes("line"));
   link("line-back",()=>closeDrawingAttributes("line"));

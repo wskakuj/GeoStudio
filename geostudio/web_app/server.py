@@ -1045,6 +1045,21 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError,TypeError,KeyError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.patch("/api/object/{fid}/code")
+    async def update_line_code(fid: str, request: Request):
+        payload = await edit_payload(request)
+        try:
+            return state.change_line_code(
+                fid, payload.get("code"),
+                document_token=payload.get("documentToken"),
+                revision=payload.get("revision"))
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.patch("/api/object/{fid}/fields")
     async def update_object_fields(fid: str, request: Request):
         payload = await edit_payload(request)

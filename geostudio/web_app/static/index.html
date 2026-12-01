@@ -592,6 +592,19 @@
             </div>
           </div>
           <div id="inspector-pane-object" class="inspector-tab-pane" role="tabpanel" aria-labelledby="inspector-tab-object">
+          <div class="inspector-section" id="inspector-line-code-section" hidden>
+            <div class="inspector-section-heading"><h3>Kod linii</h3></div>
+            <form id="inspector-line-code-form">
+              <label class="inspector-select-row" for="inspector-line-code">Nowy kod
+                <input id="inspector-line-code" type="text" list="line-code-list"
+                       inputmode="numeric" pattern="[0-9]{4}" maxlength="4"
+                       autocomplete="off" required title="Czterocyfrowy kod GEO-MAP">
+              </label>
+              <button type="submit" class="button primary" id="inspector-line-code-apply"
+                      title="Zmień kod bez zmiany węzłów i atrybutów">Zmień kod linii</button>
+            </form>
+            <p class="registry-note">Węzły i atrybuty pozostaną bez zmian. Ctrl+Z cofa.</p>
+          </div>
           <div class="inspector-section" id="inspector-line-style-section" hidden>
             <div class="inspector-section-heading"><h3>Rodzaj linii</h3></div>
             <label class="inspector-select-row">
