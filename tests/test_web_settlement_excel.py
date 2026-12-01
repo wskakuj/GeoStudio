@@ -248,6 +248,7 @@ render({code:"5216",parcelSettlement:{parcel:"101",count:2,totalIntersectionM2:1
   differenceM2:98.75,rows:[{a1:"1a",areaM2:1,id:"f1",uid:"UID1"},
                           {a1:"",areaM2:.25,id:"f2",warnings:"Brak A1"}]}});
 assert.equal(section.hidden,false);
+assert.equal($("inspector-parcel-heading").textContent,"Wydzielenia na działce 101 (2)");
 assert.equal(rows.children.length,2);
 assert.equal(rows.children[0].children[0].textContent,"1a");
 assert.equal(rows.children[1].children[0].textContent,"(brak A1)");

@@ -7487,7 +7487,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const report=detail?.code==="5216"?detail.parcelSettlement:null;
     section.hidden=!report;
     if(!report)return;
-    heading.textContent="Wydzielenia 5310 na działce"+(report.parcel?" "+report.parcel:"");
+    heading.textContent="Wydzielenia na działce"+(report.parcel?" "+report.parcel:"");
     if(report.error){
       warning.textContent=report.error;warning.hidden=false;return;
     }
