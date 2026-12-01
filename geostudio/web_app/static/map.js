@@ -1817,9 +1817,20 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function reconFiltered(){
     if(!reconCurrent())return [];
     const filter=$("recon-filter").value,q=$("recon-search").value.trim().toLowerCase();
-    return state.reconciliation.rows.filter(r=>(!q||(r.number+" "+r.scope).toLowerCase().includes(q))&&(
-      filter==="all"&&r.status!=="tiny"||filter==="review"&&!r.canExport||
-      filter==="differences"&&["gain","loss","new","missing"].includes(r.status)||r.status===filter));
+    return state.reconciliation.rows.filter(r=>{
+      if(q&&!(r.number+" "+r.scope).toLowerCase().includes(q))return false;
+      // Split the existing significant geometric differences by sign.
+      // Keep new forests and unassessed registered forests in their
+      // respective groups, but never treat unknown inventory as zero.
+      const positive=["gain","new"].includes(r.status)&&r.differenceM2>0;
+      const negative=["loss","missing"].includes(r.status)&&r.differenceM2<0;
+      if(filter==="plus")return positive;
+      if(filter==="minus")return negative;
+      if(filter==="differences")return positive||negative;
+      if(filter==="all")return r.status!=="tiny";
+      if(filter==="review")return !r.canExport||r.status==="review";
+      return r.status===filter;
+    });
   }
   function reconCell(tr,value,cls){
     const cell=document.createElement("td");cell.textContent=value;

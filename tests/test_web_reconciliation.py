@@ -257,17 +257,36 @@ const nodes=new Map();
 const $=id=>{if(!nodes.has(id))nodes.set(id,{value:"",hidden:false,checked:false});return nodes.get(id);};
 const state={edit:{documentToken:"doc",revision:4},
   reconciliation:{documentToken:"doc",revision:4,rows:[
-    {number:"1",scope:"S",status:"gain",canExport:true},
-    {number:"2",scope:"S",status:"unknown",canExport:false},
-    {number:"3",scope:"S",status:"tiny",canExport:true}]},
+    {number:"1",scope:"S",status:"gain",differenceM2:150,canExport:true},
+    {number:"2",scope:"S",status:"unknown",differenceM2:null,canExport:false},
+    {number:"3",scope:"S",status:"tiny",differenceM2:2,canExport:true},
+    {number:"4",scope:"S",status:"loss",differenceM2:-120,canExport:true},
+    {number:"5",scope:"S",status:"new",differenceM2:600,canExport:true},
+    {number:"6",scope:"S",status:"missing",differenceM2:-400,canExport:true},
+    {number:"7",scope:"S",status:"ok",differenceM2:3,canExport:true},
+    {number:"8",scope:"S",status:"outside",differenceM2:null,canExport:false},
+    {number:"9",scope:"S",status:"review",differenceM2:200,canExport:false}]},
   reconByFid:new Map([["f1",{}]]),reconOverlay:true,reconPage:1};
 const ui=new Function("$","state","requestDraw",part+";return {reconCurrent,reconFiltered,invalidateReconciliation,reconHa};")($,state,()=>{});
 $("recon-filter").value="all";
-assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","2"]);
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","2","4","5","6","7","8","9"]);
+$("recon-filter").value="differences";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","4","5","6"]);
+$("recon-filter").value="plus";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","5"]);
+$("recon-search").value="5";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["5"]);
+$("recon-search").value="";
+$("recon-filter").value="minus";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["4","6"]);
+$("recon-filter").value="new";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["5"]);
+$("recon-filter").value="missing";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["6"]);
 $("recon-filter").value="tiny";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["3"]);
 $("recon-filter").value="review";
-assert.deepEqual(ui.reconFiltered().map(r=>r.number),["2"]);
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["2","8","9"]);
 assert.equal(ui.reconHa(12345),"1,2345");
 state.edit.revision=5;
 assert.equal(ui.reconCurrent(),false);
