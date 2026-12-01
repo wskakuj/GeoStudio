@@ -180,6 +180,26 @@ def _selftest(workspace) -> int:
                 return 1
         finally:
             checked.close()
+        # Exercise the reconciliation workbook/import in the frozen build.
+        from openpyxl import Workbook
+        from .reconciliation import inventory, reconcile
+        from .reconciliation_excel import generate_reconciled
+        registry=Workbook()
+        registry.active.append(["Numer działki","Pow. działki","pow ls","J. rej."])
+        registry.active.append(["1",100,25,"1"])
+        source=BytesIO()
+        registry.save(source)
+        registry.close()
+        report=reconcile(sample_map,SettlementIndex(sample_map),inventory(source.getvalue(),"m2"),
+                         {"small":0},"Excel")
+        if report["summary"]["settledM2"]!=25 or report["summary"]["review"]:
+            return 1
+        checked=load_workbook(BytesIO(generate_reconciled(report)))
+        try:
+            if checked["Tabela_Glowna"]["F2"].value!=0.0025:
+                return 1
+        finally:
+            checked.close()
         # Verify the bundled ONNX DLLs, both local models and real OCR, using
         # a generated number/circle fixture. No user raster or network is used.
         from .raster_a1 import selftest_raster_a1

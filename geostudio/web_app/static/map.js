@@ -1731,9 +1731,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   // Revision-bound forest reconciliation. The local server retains the
   // authoritative report and owner data; the browser renders a safe view.
   const reconLabels={ok:"Zgodne",gain:"Więcej lasu",loss:"Mniej lasu",new:"Nowy las",
-    missing:"Nieotaksowane",unknown:"Brak danych",review:"Do sprawdzenia",outside:"Poza mapą"};
+    missing:"Nieotaksowane",unknown:"Brak danych",review:"Do sprawdzenia",outside:"Poza mapą",tiny:"Drobne przecięcie"};
   const reconColors={ok:"#8997a4",gain:"#249f55",loss:"#d94848",new:"#249f55",
-    missing:"#d4a20d",unknown:"#9c5ed5",review:"#9c5ed5",outside:"#9c5ed5"};
+    missing:"#d4a20d",unknown:"#9c5ed5",review:"#9c5ed5",outside:"#9c5ed5",tiny:"#8997a4"};
   const reconFormat=new Intl.NumberFormat("pl-PL",{minimumFractionDigits:4,maximumFractionDigits:4});
   const reconHa=n=>n==null?"—":reconFormat.format(n/10000);
   function reconCurrent(report=state.reconciliation){
@@ -1741,7 +1741,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function invalidateReconciliation(message){
     const had=!!state.reconciliation;
-    state.reconciliation=null;state.reconByFid.clear();state.reconSelected=null;
+    state.reconciliation=null;state.reconByFid?.clear();state.reconSelected=null;
     state.reconPage=0;state.reconOverlay=false;
     const el=$("recon-results");
     if(el)el.hidden=true;
@@ -1818,7 +1818,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!reconCurrent())return [];
     const filter=$("recon-filter").value,q=$("recon-search").value.trim().toLowerCase();
     return state.reconciliation.rows.filter(r=>(!q||(r.number+" "+r.scope).toLowerCase().includes(q))&&(
-      filter==="all"||filter==="review"&&!r.canExport||
+      filter==="all"&&r.status!=="tiny"||filter==="review"&&!r.canExport||
       filter==="differences"&&["gain","loss","new","missing"].includes(r.status)||r.status===filter));
   }
   function reconCell(tr,value,cls){
@@ -1831,9 +1831,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("recon-results").hidden=false;
     const notes=[];
     if(s.review)notes.push(display(s.review)+" działek do sprawdzenia (nie trafią do krzyżówek).");
+    if(s.tiny)notes.push(display(s.tiny)+" działek tylko z drobnym przecięciem — osobny filtr.");
+    if(s.tinyOutsideAreaM2)notes.push("Drobne fragmenty poza działkami: "+reconHa(s.tinyOutsideAreaM2)+" ha (poniżej minimum).");
     if(s.outsideDivisions)notes.push(display(s.outsideDivisions)+" wydzieleń poza działkami: "+reconHa(s.outsideAreaM2)+" ha.");
     if(s.invalidDivisions||s.invalidParcels)notes.push("Nieprawidłowa geometria: "+display(s.invalidParcels)+" działek i "+display(s.invalidDivisions)+" wydzieleń.");
-    $("recon-status").textContent="Rozliczono podgląd "+display(s.parcels)+" istotnych działek z "+display(s.mapParcels)+" na mapie. "+
+    $("recon-status").textContent="Rozliczono podgląd "+display(s.parcels-(s.tiny||0))+" istotnych działek. Na mapie: "+display(s.mapParcels)+". "+
       (notes.length?notes.join(" "):"Brak pozycji wymagających dodatkowej kontroli.");
     const kpis=$("recon-kpis");kpis.replaceChildren();
     for(const [label,value] of [["Ls na mapowanych działkach",reconHa(s.inventoryM2)+" ha"],
@@ -1902,7 +1904,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.exporting||!state.reconOverlay||!reconCurrent())return;
     ctx.save();ctx.lineWidth=2;ctx.lineJoin="round";
     for(const f of features){
-      const r=state.reconByFid.get(f.id);if(!r||!f.closed)continue;
+      const r=state.reconByFid.get(f.id);if(!r||!f.closed||r.status==="tiny")continue;
       const color=reconColors[r.canExport?r.status:"review"];
       addPath(f.geometry);ctx.globalAlpha=.23;ctx.fillStyle=color;ctx.fill("evenodd");
       ctx.globalAlpha=.92;ctx.strokeStyle=color;ctx.stroke();
