@@ -26,6 +26,12 @@ def xlsx(rows,headers=HEAD):
     ws.append(headers)
     for row in rows:
         ws.append(row)
+        # Input inventory contains literal cadastral attributes. In particular
+        # an owner starting with '=' must be stored as text, not an Excel
+        # formula without a cached value (data_only=True would read None).
+        for cell in ws[ws.max_row]:
+            if isinstance(cell.value,str):
+                cell.data_type="s"
     out=BytesIO()
     wb.save(out)
     wb.close()
@@ -174,6 +180,20 @@ def test_workbook_forestly_layout_and_partial_exclusions():
     with ZipFile(BytesIO(raw)) as z:
         assert z.testzip() is None
         assert not any(n.startswith("xl/tables/") for n in z.namelist())
+
+
+def test_uncached_owner_formula_is_not_executed():
+    wb=Workbook()
+    ws=wb.active
+    ws.append(HEAD)
+    ws.append(["1",SCOPE+".1","1",10000,"LsIV",1000,"=1+1"])
+    assert ws["G2"].data_type=="f"
+    out=BytesIO()
+    wb.save(out)
+    wb.close()
+    entries=inventory(out.getvalue(),"m2")
+    assert entries[(SCOPE,"1")]["owner"]==""
+    assert entries[(SCOPE,"1")]["ls"]==1000
 
 
 def test_api_auth_partial_export_and_revision(tmp_path,monkeypatch):

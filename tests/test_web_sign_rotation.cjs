@@ -54,6 +54,8 @@ function environment(){
   const canvas=$('canvas');canvas.tagName='CANVAS';
   const state={meta:{name:'test',layers:[]},tool:'select',scale:1,editBusy:false,viewportFeatureCache:new Map(),
     visibleLayers:new Set(),inspectorCache:new Map(),
+    reconciliation:{documentToken:'doc-one',revision:1},reconByFid:new Map([['native-one',{}]]),
+    reconOverlay:true,reconSelected:{number:'1'},reconPage:1,
     edit:{documentToken:'doc-one',revision:1,sheetItems:[{...base,angle:0}],sheetGroups:{one:['native-one']}}};
   const window={addEventListener(type,fn,capture=false){const a=listeners.get(type)||[];a.push({fn,capture:!!capture});listeners.set(type,a);}};
   const document={querySelector:()=>blocked?{}:null,querySelectorAll:()=>[],activeElement:null,addEventListener(){}};
@@ -86,7 +88,12 @@ function environment(){
   assert.ok(cancelBlock.includes('releasePointerCapture'));
   const autoCleanup=js.slice(js.indexOf('  function clearAutoCalibration(){'),js.indexOf('  async function startAutoCalibration(){'));
   assert.ok(autoCleanup.includes('gcpView.autoRun?.controller.abort()'));
-  vm.runInNewContext(update+refresh+autoCleanup+cancelBlock+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
+  // Use the real revision-invalidation function, not a no-op stub.
+  const reconStart=js.indexOf('  function invalidateReconciliation(message){');
+  const reconEnd=js.indexOf('  function reconSourceUI(){',reconStart);
+  assert.ok(reconStart>=0&&reconEnd>reconStart);
+  const invalidateRecon=js.slice(reconStart,reconEnd);
+  vm.runInNewContext(update+invalidateRecon+refresh+autoCleanup+cancelBlock+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
     select:id=>{selectedSheet=id;},draft:()=>sheetAngleDraft,rotating:()=>sheetRotate};`,context);
   context.test.select('one');
   function dispatch(type,extra={}){
@@ -112,6 +119,10 @@ function environment(){
     assert.equal(e.requests[0].body.items[0].angle,90);
     assert.equal(e.state.edit.sheetItems[0].angle,90);
     assert.deepEqual(e.state.edit.sheetGroups,{one:['native-one']},'Actual edit state keeps native sign IDs');
+    assert.equal(e.state.reconciliation,null,'A saved rotation invalidates the old reconciliation');
+    assert.equal(e.state.reconByFid.size,0);
+    assert.equal(e.state.reconOverlay,false);
+    assert.equal(e.$('recon-save').disabled,true,'Stale reconciliation cannot be exported');
   }
   {
     const e=environment(),box=Sheet.frame(e.state.edit.sheetItems[0],identity,1);
