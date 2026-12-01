@@ -1472,6 +1472,31 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             headers={"Content-Disposition":("attachment; filename=GeoStudio2_arkusz.pdf; "+
                 "filename*=UTF-8''"+quote(filename,safe=""))})
 
+    @app.post("/api/val/preview")
+    async def preview_val(request: Request):
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Nieprawidłowe parametry VAL.")
+            return await run_in_threadpool(state.preview_val, payload.get("documentToken"),
+                                          payload.get("revision"), payload.get("mode"))
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/val/download")
+    async def download_val(documentToken: str, revision: int, ticket: str):
+        try:
+            name, content = await run_in_threadpool(state.download_val, documentToken, revision, ticket)
+        except (RuntimeError, LookupError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return Response(content, media_type="application/octet-stream", headers={
+            "Content-Disposition": "attachment; filename=GeoStudio.VAL; filename*=UTF-8''" + quote(name, safe=""),
+        })
+
     @app.get("/api/export/shp")
     async def download_shp(documentToken: str, revision: int, bounds: str | None = None,
                            epsg: int | None = None):

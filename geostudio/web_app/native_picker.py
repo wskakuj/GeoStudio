@@ -569,6 +569,19 @@ class NativeMapPicker:
         self._tile_exports.discard(ticket)
         return {"cancelled": False, "path": str(chosen), "bytes": size}
 
+    def generate_val_folder(self, mode: str, recursive: bool) -> dict:
+        """User-selected directory only, no JS paths or automatic overwrite."""
+        from .val_export import generate_folder
+        if mode not in ("full", "forestly") or type(recursive) is not bool:
+            raise ValueError("Nieprawidłowe ustawienia VAL.")
+        directory = (self._source_path.parent if self._source_path else
+                     Path(read_last_map_directory(self._settings) or str(Path.home())))
+        selected = run_dialog("directory", initialdir=str(directory),
+                              title="GeoStudio — wybierz folder map do generowania VAL")
+        if not selected:
+            return {"cancelled": True}
+        return generate_folder(selected, recursive, mode)
+
     def save_generated_export(self, ticket: str) -> dict:
         """Windows Save As for PNG/JPG/TIFF/DXF produced in the browser.
 
@@ -577,7 +590,7 @@ class NativeMapPicker:
         original MAP. The dialog process returns only the selected path.
         """
         suggested,extension,data=self._workspace.generated_export(ticket)
-        known={"png":"PNG","jpg":"JPG","tif":"TIFF","dxf":"DXF","pdf":"PDF","zip":"SHP (ZIP)","csv":"Raport CSV"}
+        known={"png":"PNG","jpg":"JPG","tif":"TIFF","dxf":"DXF","pdf":"PDF","zip":"SHP (ZIP)","csv":"Raport CSV","val":"Rozliczenie VAL"}
         if extension not in known:
             raise ValueError("Niedozwolony typ eksportu.")
         directory=(self._source_path.parent if self._source_path
