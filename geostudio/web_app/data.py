@@ -253,6 +253,7 @@ class PreviewWorkspace:
         self._document_token = ""
         self._bulk_preview_key = ""
         self._literation_preview = None
+        self._compartment_a1_preview = None
         self._replace_preview_key = ""
         self._move_preview_key = ""
         self._objects_preview_key = ""
@@ -285,6 +286,7 @@ class PreviewWorkspace:
             self._document_token = token_hex(16)
             self._bulk_preview_key = ""
             self._literation_preview = None
+            self._compartment_a1_preview = None
             self._move_preview_key = ""
             self._objects_preview_key = ""
             self._trace_batch_preview = None
@@ -1051,6 +1053,51 @@ class PreviewWorkspace:
             from .compartment_boundary import area_report
             return {**area_report(self._doc),"documentToken":self._document_token,
                     "revision":self._revision}
+
+    def preview_compartment_a1(self,area_id,number,preserve_letters,*,document_token,revision):
+        from .compartment_a1 import plan_assignment
+        with self._lock:
+            self._require_edit(document_token,revision)
+            self._compartment_a1_preview=None
+            plan=plan_assignment(self._doc,area_id,number,preserve_letters)
+            key=token_hex(24)
+            self._compartment_a1_preview=(document_token,revision,key,plan)
+            public={k:v for k,v in plan.items() if k!="rows"}
+            return {**public,"documentToken":document_token,"revision":revision,
+                    "previewKey":key,"samples":[{"before":r["before"],"after":r["after"]}
+                                               for r in plan["rows"][:8]]}
+
+    def apply_compartment_a1(self,preview_key,*,document_token,revision):
+        from .compartment_a1 import apply_assignment
+        with self._lock:
+            self._require_edit(document_token,revision)
+            saved=self._compartment_a1_preview
+            if (not saved or not isinstance(preview_key,str) or
+                    saved[:3]!=(document_token,revision,preview_key)):
+                raise RuntimeError("Podgląd przypisania A1 wygasł. Oblicz ponownie.")
+            self._compartment_a1_preview=None
+            plan=saved[3]
+            if not plan["canApply"]:
+                return {**self._editing_status(),"changed":False,"changedObjects":0}
+            targets={r["uid"] for r in plan["rows"]}
+            def untouched_digest():
+                digest=sha256()
+                for obj in self._doc.objects:
+                    if obj.uid not in targets:
+                        for raw in self._doc.lines[obj.start:obj.end]:
+                            digest.update(raw)
+                return digest.digest()
+            before=untouched_digest()
+            with self._history.begin("Numer oddziału "+plan["number"]+" w A1 ("+
+                                     str(plan["changedObjects"])+")"):
+                added=apply_assignment(self._doc,plan)
+                if untouched_digest()!=before:
+                    raise ValueError("Wykryto zmianę poza wybranym obszarem. Cofnięto operację.")
+            self._reindex(self._doc,self._doc.filename)
+            self._revision+=1
+            return {**self._editing_status(),"changed":True,
+                    "changedObjects":plan["changedObjects"],"number":plan["number"],
+                    "nativeLabelsAdded":added,"crossingSkipped":plan["crossingSkipped"]}
 
     def add_compartment_number(self, area_id, text, *, document_token, revision):
         with self._lock:

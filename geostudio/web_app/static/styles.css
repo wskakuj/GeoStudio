@@ -2894,3 +2894,14 @@ body[data-theme="dark"] .recon-side-row-balance[data-sign="minus"] {color:#ff858
 #compartment-chip {cursor:pointer;font:inherit;}
 #compartment-chip[hidden]{display:none!important;}
 #compartment-pick[aria-pressed="true"] {border-color:var(--ui-accent);background:var(--ui-accent-soft);}
+
+/* Native A1 preparation in the 5214 inspector. */
+.compartment-a1-form,.compartment-a1-result {display:grid;gap:8px;min-width:0;}
+.compartment-a1-form {border-top:1px solid var(--ui-edge);padding-top:12px;}
+.compartment-a1-form h3 {color:var(--ui-ink);font-size:12px;line-height:1.45;letter-spacing:0;text-transform:none;}
+.compartment-a1-result {border:1px solid var(--ui-edge);border-radius:8px;padding:8px;background:var(--ui-panel);}
+.compartment-a1-result[hidden]{display:none!important;}
+.compartment-a1-samples {display:grid;gap:4px;}
+.compartment-a1-sample {display:flex;justify-content:space-between;gap:8px;font-size:12px;overflow-wrap:anywhere;align-items:baseline;}
+.compartment-a1-sample span {color:var(--ui-muted);min-width:0;}
+.compartment-a1-sample strong {color:var(--ui-accent);min-width:0;}
