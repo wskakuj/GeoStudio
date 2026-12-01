@@ -166,7 +166,7 @@
   // Zabezpieczenie: jeśli jakakolwiek operacja nie zwolni blokady edycji,
   // program po chwili wraca do życia zamiast wisieć do restartu.
   setInterval(()=>{
-    if(!state.editBusy)return;
+    if(!state.editBusy||$("val-dialog")?.open)return;
     const since=state.editBusySince||0;
     if(!since){state.editBusySince=Date.now();return;}
     if(Date.now()-since>20000){
@@ -1744,7 +1744,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("val-mode").value="full";
     $("val-recursive").checked=false;
     resetValPreview();
-    $("val-dialog").showModal();
+    $("val-dialog").showModal();notifyHost();
   }
   function valBusyState(value){
     valBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
@@ -8031,7 +8031,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     await setLeaderAnchor(selected,{north:-world.y,east:world.x});
   },true);
   window.addEventListener("keydown",ev=>{
-    if($("literowanie-dialog")?.open)return;
+    if($("literowanie-dialog")?.open||$("val-dialog")?.open)return;
     if(ev.key==="Escape"&&state.leaderMode){
       resetTransientDrags();
       leaveLeaderMode();
@@ -8336,7 +8336,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     requestDraw();
   },true);
   document.addEventListener("keydown",ev=>{
-    if(drawingAttributesOpen()||$("literowanie-dialog")?.open)return;
+    if(drawingAttributesOpen()||$("literowanie-dialog")?.open||$("val-dialog")?.open)return;
     if(ev.key==="Escape"&&pendingSheet){pendingSheet=null;sheetCursor=null;inform("Wstawianie zakończone.");requestDraw();return;}
     if((ev.key==="Delete"||ev.key==="Backspace")&&sheetInteractionAllowed()&&selectedSheet&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||"")){
       ev.preventDefault();cancelSheetAngle();saveSheet(sheetItems().filter(i=>i.id!==selectedSheet));selectedSheet=null;requestDraw();
@@ -8605,7 +8605,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
 
   document.addEventListener("keydown",ev=>{
-    if($("literowanie-dialog")?.open)return;
+    if($("literowanie-dialog")?.open||$("val-dialog")?.open)return;
     const attributeDialog=drawingAttributesOpen();
     if(attributeDialog){
       if(document.querySelector("dialog[open]:not(.drawing-attributes-dialog):not(.raster-visual-dialog)"))return;
@@ -8923,7 +8923,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("val-form").addEventListener("submit",saveVal);
   $("val-mode").addEventListener("change",()=>resetValPreview());
   $("val-dialog").addEventListener("cancel",ev=>{if(valBusy)ev.preventDefault();});
-  $("val-dialog").addEventListener("close",()=>{valPreview=null;});
+  $("val-dialog").addEventListener("close",()=>{valPreview=null;notifyHost();});
   link("literowanie-close",()=>{if(!literowanieBusy)$("literowanie-dialog").close();});
   link("literowanie-preview",previewLiterowanie);
   link("literowanie-csv",saveLiterowanieCsv);
@@ -9224,7 +9224,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
   });
   window.addEventListener("keydown",ev=>{
-    if($("literowanie-dialog")?.open)return;
+    if($("literowanie-dialog")?.open||$("val-dialog")?.open)return;
     if(ev.target instanceof HTMLInputElement||ev.target instanceof HTMLTextAreaElement)return;
     if(ev.ctrlKey||ev.metaKey||ev.altKey)return;
     if(ev.key.toLowerCase()!=="s"||!state.edit)return;
