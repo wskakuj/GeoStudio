@@ -1,4 +1,4 @@
-"""Synthetic fixtures only: VAL layout, original FORESTLY, geometry and safe I/O."""
+"""Synthetic fixtures only: full GEO-MAP VAL, geometry and safe one-click export."""
 from pathlib import Path
 
 import pytest
@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from conftest import MapBuilder
 from geostudio.web_app.data import PreviewWorkspace
 from geostudio.web_app.server import create_app
-from geostudio.web_app.val_export import generate_val, generate_folder, HEADER, SEPARATOR
+from geostudio.web_app.val_export import generate_val, HEADER, SEPARATOR
 
 
 def square(x, y, side=10):
@@ -53,19 +53,6 @@ def test_full_reference_layout_includes_empty_parcels_and_residual():
     assert report["negativeRemainders"] == 0
 
 
-def test_forestly_legacy_exact_layout_and_source_order():
-    data, report = generate_val(fixture(),"forestly")
-    # Golden rows from FORESTLY's generuj_val for this synthetic geometry.
-    expected = HEADER + [
-        "^" + "1a".rjust(27) + "%13d%8d%13d" % (25,0,0),
-        "^" + "1b".rjust(27) + "%13d%8d%13d" % (25,0,0),
-        "^" + "X"*26 + "%13d%8d%13d" % (100,0,0),
-        SEPARATOR, "*" + "%26s%13d%21d%13d" % ("24/2",100,0,100),
-        SEPARATOR, ";", SEPARATOR, ";"]
-    assert data == encode(expected)
-    assert report["writtenParcels"] == 1 and report["parcels"] == 2
-
-
 def test_full_mode_holes_and_disconnected_components():
     b=MapBuilder().object("5216","PARCEL",{"A2":"1"},square(0,0,20))
     b.raw("*5310 255 24 0").field("ID","DIV").field("A1","1a")
@@ -100,12 +87,9 @@ def test_no_intersections_and_missing_inputs():
          .object("5310","S",{"A1":"1a"},square(100,100)).build())
     full,report=generate_val(raw)
     assert report["writtenParcels"]==1 and report["positions"]==0
-    legacy,report=generate_val(raw,"forestly")
-    assert report["writtenParcels"]==0 and legacy==encode(HEADER+[";"])
     with pytest.raises(ValueError,match="Brak działek"):
         generate_val(MapBuilder().object("5310","S",{"A1":"1a"}).build())
-    with pytest.raises(ValueError,match="wariant"):
-        generate_val(raw,"bad")
+    assert b"^XXXXXXXXXXXXXXXXXXXXXXXXXX" in full
 
 
 def test_active_revision_preview_download_does_not_change_map():
@@ -114,7 +98,9 @@ def test_active_revision_preview_download_does_not_change_map():
     app=create_app(w)
     auth={"X-GeoStudio-Token":app.state.api_token}
     with TestClient(app) as c:
-        req={"documentToken":meta["documentToken"],"revision":0,"mode":"full"}
+        req={"documentToken":meta["documentToken"],"revision":0}
+        assert c.post("/api/val/preview",headers=auth,
+                      json={**req,"mode":"forestly"}).status_code==400
         assert c.post("/api/val/preview",json=req).status_code==403
         p=c.post("/api/val/preview",headers=auth,json=req)
         assert p.status_code==200,p.text
@@ -137,36 +123,29 @@ def test_active_revision_preview_download_does_not_change_map():
         assert b"1c" in c.get("/api/val/download",headers=auth,params=params).content
 
 
-def test_folder_batch_skip_existing_and_recursive(tmp_path):
-    root=tmp_path
-    sub=root/"sub";sub.mkdir()
-    (root/"A.MAP").write_bytes(fixture())
-    (root/"B.map").write_bytes(fixture())
-    (root/"B.VAL").write_bytes(b"preserve")
-    (sub/"C.MAP").write_bytes(fixture())
-    (root/"bad.MAP").write_bytes(b"not a map")
-    first=generate_folder(root,False,"full")
-    assert first["found"]==3 and first["saved"]==1
-    assert (root/"A.VAL").read_bytes()==generate_val(fixture())[0]
-    assert (root/"B.VAL").read_bytes()==b"preserve"
-    assert not (sub/"C.VAL").exists() and not (root/"bad.VAL").exists()
-    second=generate_folder(root,True,"forestly")
-    assert second["found"]==4 and second["saved"]==1
-    assert (sub/"C.VAL").read_bytes()==generate_val(fixture(),"forestly")[0]
-    assert (root/"A.MAP").read_bytes()==fixture()
-
-
-def test_native_picker_folder_selection_and_cancel(monkeypatch,tmp_path):
+def test_native_save_val_cancel_then_save(tmp_path, monkeypatch):
     from geostudio.web_app import native_picker as p
-    (tmp_path/"A.MAP").write_bytes(fixture())
-    picker=p.NativeMapPicker(PreviewWorkspace())
-    monkeypatch.setattr(p,"run_dialog",lambda op,**kw: "" if op=="directory" else None)
-    assert picker.generate_val_folder("full",False)=={"cancelled":True}
-    monkeypatch.setattr(p,"run_dialog",lambda op,**kw: str(tmp_path) if op=="directory" else None)
-    assert picker.generate_val_folder("full",False)["saved"]==1
-    assert (tmp_path/"A.VAL").exists()
-    with pytest.raises(ValueError):
-        picker.generate_val_folder("full","true")
+    w=PreviewWorkspace()
+    meta=w.load_map(fixture(),"Próba.MAP")
+    picker=p.NativeMapPicker(w,settings=tmp_path/"prefs.json")
+    report=w.preview_val(meta["documentToken"],meta["revision"])
+    dest=tmp_path/"Próba.VAL"
+    calls=[]
+    def choose(operation,**options):
+        calls.append((operation,options))
+        return "" if len(calls)==1 else str(dest)
+    monkeypatch.setattr(p,"run_dialog",choose)
+    assert picker.save_generated_export(report["ticket"])=={"cancelled":True}
+    assert not dest.exists()
+    saved=picker.save_generated_export(report["ticket"])
+    assert not saved["cancelled"]
+    assert dest.read_bytes()==generate_val(fixture())[0]
+    assert all(op=="save" and kw["initialfile"]=="Próba.VAL" and kw["confirmoverwrite"]
+               for op,kw in calls)
+    assert w.export_copy(meta["documentToken"])[1]==fixture()
+    assert not w.editing_status()["dirty"]
+    with pytest.raises(LookupError):
+        w.generated_export(report["ticket"])
 
 
 def test_ui_and_native_bridge_wiring():
@@ -174,11 +153,89 @@ def test_ui_and_native_bridge_wiring():
     html=(static/"index.html").read_text("utf-8")
     js=(static/"map.js").read_text("utf-8")
     from geostudio.web_app.documents import DocumentNativeBridge
-    assert "generate_val_folder" in DocumentNativeBridge._ALLOWED
+    assert "generate_val_folder" not in DocumentNativeBridge._ALLOWED
     for element in ("ribbon-tab-settlement","ribbon-panel-settlement","tool-val-export",
-                    "val-dialog","val-mode","val-preview","val-folder","val-save"):
+                    "val-dialog","val-save"):
         assert f'id="{element}"' in html
+    for removed in ("val-mode","val-preview","val-folder","val-recursive"):
+        assert f'id="{removed}"' not in html and f'$("{removed}")' not in js
+    assert "generate_val_folder" not in js
+    assert "Eksport VAL CP1250, bez modyfikowania mapy." not in html
+    assert "Eksport VAL, bez modyfikowania mapy." in html
     assert 'id="val-save" class="button primary" disabled' in html
     assert 'link("tool-val-export",openValDialog)' in js
     assert "/api/val/preview" in js and "/api/val/download" in js
-    assert "if(valBusy||state.editBusy||!valCurrent())return;" in js
+    assert "if(valBusy||state.editBusy||!state.meta||!state.edit)return;" in js
+
+
+def test_save_val_single_click_flow_and_warning_cancel():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    js=Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  // One click prepares and saves"),
+                      text.indexOf("  function invalidateBulkPreview() {"));
+const nodes=new Map();
+const $=id=>{
+  if(!nodes.has(id))nodes.set(id,{open:false,disabled:false,textContent:"",
+    showModal(){this.open=true;}});
+  return nodes.get(id);
+};
+const state={meta:{name:"Test.MAP"},edit:{documentToken:"doc",revision:4},editBusy:false};
+const calls=[];
+let response={documentToken:"doc",revision:4,filename:"Test.VAL",ticket:"test",
+    parcels:2,divisions:1,writtenParcels:2,matchedParcels:1,positions:1,
+    parcelAreaM2:200,intersectionAreaM2:25,remainderM2:175};
+let confirmResult=false,saveResult={cancelled:false};
+const window={confirm(message){calls.push(["confirm",message]);return confirmResult;}};
+const nativeAPI=()=>({async save_generated_export(ticket){
+  assert.equal(state.editBusy,true);
+  calls.push(["save",ticket]);return saveResult;
+}});
+const api=async(path,options)=>{
+  assert.equal(state.editBusy,true);
+  assert.equal($("val-save").disabled,true);
+  calls.push(["prepare",path,JSON.parse(options.body)]);
+  return response;
+};
+const ui=new Function("$","state","document","window","nativeAPI","api",
+  "editRequestBody","display","inform","updateEditState","notifyHost",
+  part+";return {openValDialog,saveVal};")(
+  $,state,{querySelector(){return null;}},window,nativeAPI,api,
+  ()=>({...state.edit}),String,()=>{},()=>{},()=>{});
+const event={preventDefault(){}};
+(async()=>{
+  ui.openValDialog();
+  assert.equal($("val-save").disabled,false);
+  await ui.saveVal(event);
+  assert.deepEqual(calls,[
+    ["prepare","/api/val/preview",{documentToken:"doc",revision:4}],
+    ["save","test"]]);
+  assert.match($("val-summary").textContent,/Zapisano Test.VAL/);
+  assert.equal(state.editBusy,false);
+  assert.equal($("val-save").disabled,false);
+  calls.length=0;
+  response={...response,negativeRemainders:1};
+  await ui.saveVal(event);
+  assert.deepEqual(calls.map(c=>c[0]),["prepare","confirm"]);
+  assert.match(calls[1][1],/Ujemna różnica/);
+  assert.match($("val-summary").textContent,/Anulowano zapis/);
+  assert.equal($("val-save").disabled,false);
+  calls.length=0;confirmResult=true;saveResult={cancelled:true};
+  await ui.saveVal(event);
+  assert.deepEqual(calls.map(c=>c[0]),["prepare","confirm","save"]);
+  assert.match($("val-summary").textContent,/Anulowano zapis/);
+  calls.length=0;response={...response,revision:3};
+  await ui.saveVal(event);
+  assert.deepEqual(calls.map(c=>c[0]),["prepare"]);
+  assert.match($("val-summary").textContent,/Mapa zmieniła się/);
+  assert.equal(state.editBusy,false);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+    result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr

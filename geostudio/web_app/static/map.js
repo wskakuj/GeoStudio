@@ -19,7 +19,7 @@
   // Never use an unscoped desktop bridge from a document frame. The
   // top-level bridge validates the document ID and the operation allowlist.
   const scopedMethods=["open_map","open_raster","open_libraries","save_recovery","restore_recovery","restore_saved_session",
-    "save_map","save_over_source","save_base_map","save_baked_map","save_tiled_export","save_generated_export","generate_val_folder"];
+    "save_map","save_over_source","save_base_map","save_baked_map","save_tiled_export","save_generated_export"];
   const nativeAPI=()=>{
     if(!documentId)return window.pywebview?.api;
     const bridge=window.parent.pywebview?.api;
@@ -32,8 +32,7 @@
           // zamykanie zakładki („Poczekaj na zakończenie operacji”).
           const call=bridge.document_call(documentId,name,args);
           const guard=new Promise((_,reject)=>setTimeout(
-            ()=>reject(new Error("Mostek natywny nie odpowiedział.")),
-            name==="generate_val_folder"?300000:120000));
+            ()=>reject(new Error("Mostek natywny nie odpowiedział w 120 s.")),120000));
           return await Promise.race([call,guard]);
         }finally{nativePending--;}
       }
@@ -1529,6 +1528,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       state.editBusy||selectedObjectIds().length===0;
     const lettering=$("tool-literowanie");
     if(lettering)lettering.disabled=!state.meta||!state.edit||state.editBusy;
+    const val=$("tool-val-export");
+    if(val)val.disabled=!state.meta||!state.edit||state.editBusy;
   }
   // FORESTLY lettering is computed for the entire active MAP, not the
   // current viewport or selection. The server owns the immutable plan.
@@ -1714,88 +1715,75 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }catch(error){inform("Nie zapisano raportu literowania: "+error.message,true);}
     finally{literowanieBusyState(false);}
   }
-  // VAL is a read-only export of a particular MAP revision.
-  let valPreview=null,valBusy=false;
-  function valCurrent(){
-    const p=valPreview;
-    return !!p&&p.documentToken===state.edit?.documentToken&&
-      p.revision===state.edit?.revision&&p.mode===$("val-mode").value;
+  // One click prepares and saves a full GEO-MAP VAL for the active revision.
+  let valBusy=false;
+  function valCurrent(report){
+    return !!report&&report.documentToken===state.edit?.documentToken&&
+      report.revision===state.edit?.revision;
   }
   function updateValControls(){
-    const busy=valBusy||state.editBusy,active=!!state.meta&&!!state.edit;
+    const busy=valBusy||state.editBusy;
     $("val-close").disabled=busy;
-    $("val-mode").disabled=busy;
-    $("val-recursive").disabled=busy;
-    $("val-folder").disabled=busy||!nativeAPI()?.generate_val_folder;
-    $("val-preview").disabled=busy||!active;
-    $("val-save").disabled=busy||!valCurrent();
-  }
-  function resetValPreview(message="Oblicz podgląd aktywnej mapy lub wybierz folder."){
-    valPreview=null;
-    $("val-summary").textContent=message;
-    $("val-rows").replaceChildren();$("val-rows").hidden=true;
-    updateValControls();
+    $("val-save").disabled=busy||!state.meta||!state.edit;
+    $("val-save").textContent=busy?"Przygotowywanie VAL…":"Zapisz VAL";
   }
   function openValDialog(){
     if(state.editBusy||document.querySelector("dialog[open]"))return;
-    $("val-map").textContent=state.meta?
-      "Aktywna mapa: "+state.meta.name+" (łącznie z niezapisanymi zmianami).":
-      "Nie otwarto mapy. Możesz wybrać folder w wersji Windows.";
-    $("val-mode").value="full";
-    $("val-recursive").checked=false;
-    resetValPreview();
+    if(!state.meta||!state.edit){inform("Najpierw otwórz mapę GEO-MAP.",true);return;}
+    $("val-map").textContent="Aktywna mapa: "+state.meta.name+" (łącznie z niezapisanymi zmianami).";
+    $("val-summary").textContent="Kliknij „Zapisz VAL”, aby obliczyć rozliczenie i wybrać miejsce zapisu.";
+    updateValControls();
     $("val-dialog").showModal();notifyHost();
   }
   function valBusyState(value){
     valBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
     updateEditState(state.edit);notifyHost();updateValControls();
   }
-  async function previewVal(){
+  function valWarnings(report){
+    const warnings=[];
+    if(report.negativeRemainders)warnings.push("Ujemna różnica powierzchni w "+
+      display(report.negativeRemainders)+" działkach. Sprawdź nakładanie wydzieleń i zaokrąglenia.");
+    if(report.repairedGeometries)warnings.push("Geometrie naprawione podczas obliczeń: "+
+      display(report.repairedGeometries)+".");
+    if(report.legacyMultipart)warnings.push("Starsze zapisy P0: "+display(report.legacyMultipart)+".");
+    if(report.skippedGeometries)warnings.push("Pominięte geometrie: "+display(report.skippedGeometries)+
+      " (wiersze: "+report.skippedExamples.map(x=>x.line).join(", ")+"). Sprawdź mapę.");
+    return warnings;
+  }
+  function valSummary(report,warnings){
+    return "Działki A2: "+display(report.parcels)+" · wydzielenia A1: "+display(report.divisions)+
+      "\nDziałki w VAL: "+display(report.writtenParcels)+" · z przecięciami: "+
+      display(report.matchedParcels)+" · pozycje: "+display(report.positions)+
+      "\nPowierzchnia działek w VAL: "+display(report.parcelAreaM2)+" m²"+
+      " · suma przecięć: "+display(report.intersectionAreaM2)+" m²"+
+      "\nRóżnica powierzchni: "+display(report.remainderM2)+" m²"+
+      (warnings.length?"\nUWAGA:\n"+warnings.join("\n"):"");
+  }
+  async function saveVal(event){
+    event.preventDefault();
     if(valBusy||state.editBusy||!state.meta||!state.edit)return;
-    const request={...editRequestBody(),mode:$("val-mode").value};
-    resetValPreview();
+    const request=editRequestBody();
     valBusyState(true);
     $("val-summary").textContent="Obliczanie przecięć działek i wydzieleń…";
     try{
       const report=await api("/api/val/preview",{method:"POST",
         headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
-      if(!$("val-dialog").open||report.documentToken!==state.edit?.documentToken||
-        report.revision!==state.edit?.revision||report.documentToken!==request.documentToken||
-        report.revision!==request.revision||report.mode!==request.mode)
-        throw Error("Mapa lub ustawienia zmieniły się podczas obliczeń.");
-      valPreview=report;
-      $("val-summary").textContent=
-        "Działki A2: "+display(report.parcels)+" · wydzielenia A1: "+display(report.divisions)+
-        "\nDziałki w VAL: "+display(report.writtenParcels)+
-        " · z przecięciami: "+display(report.matchedParcels)+
-        " · pozycje: "+display(report.positions)+
-        "\nPowierzchnia działek w VAL: "+display(report.parcelAreaM2)+" m²"+
-        " · suma przecięć: "+display(report.intersectionAreaM2)+" m²"+
-        "\nRóżnica powierzchni: "+display(report.remainderM2)+" m²"+
-        (report.negativeRemainders?"\nUWAGA: ujemna różnica w "+display(report.negativeRemainders)+
-          " działkach. Sprawdź nakładanie wydzieleń i zaokrąglenia.":"")+
-        (report.repairedGeometries||report.legacyMultipart?
-          "\nGeometrie naprawione podczas obliczeń: "+display(report.repairedGeometries)+
-          " · starsze zapisy P0: "+display(report.legacyMultipart)+". MAP pozostaje bez zmian.":"")+
-        (report.skippedGeometries?"\nUWAGA: pominięte geometrie: "+display(report.skippedGeometries)+
-          " (wiersze: "+report.skippedExamples.map(x=>x.line).join(", ")+"). Sprawdź mapę.":"")+
-        "\nPlik: "+report.filename;
-      literowanieTable("val-rows",["Działka","Pole m²","Przecięcia m²","Różnica m²","Pozycje"],
-        report.samples.map(r=>[r.parcel,display(r.area),display(r.intersection),display(r.remainder),r.positions]));
-    }catch(error){resetValPreview("Nie można przygotować VAL: "+error.message);}
-    finally{valBusyState(false);}
-  }
-  async function saveVal(event){
-    event.preventDefault();
-    if(valBusy||state.editBusy||!valCurrent())return;
-    const report=valPreview;
-    if((report.negativeRemainders||report.repairedGeometries||report.legacyMultipart||report.skippedGeometries)&&
-      !window.confirm("Podgląd zawiera ostrzeżenia dotyczące geometrii lub powierzchni. Zapisać VAL bez zmiany mapy?"))return;
-    valBusyState(true);
-    try{
+      if(!$("val-dialog").open||!valCurrent(report)||
+        report.documentToken!==request.documentToken||report.revision!==request.revision)
+        throw Error("Mapa zmieniła się podczas obliczeń. Ponów zapis.");
+      const warnings=valWarnings(report),summary=valSummary(report,warnings);
+      $("val-summary").textContent=summary;
+      if(warnings.length&&!window.confirm(warnings.join("\n")+
+        "\n\nZapisać VAL mimo ostrzeżeń? Mapa pozostanie bez zmian.")){
+        $("val-summary").textContent=summary+"\nAnulowano zapis.";
+        return;
+      }
+      if(!valCurrent(report))throw Error("Mapa zmieniła się. Ponów zapis.");
+      $("val-summary").textContent=summary+"\nWybierz miejsce zapisu pliku "+report.filename+".";
       let saved=false;
-      if(nativeAPI()?.save_generated_export){
-        const result=await nativeAPI().save_generated_export(report.ticket);
+      const native=nativeAPI();
+      if(native?.save_generated_export){
+        const result=await native.save_generated_export(report.ticket);
         saved=!!result&&!result.cancelled;
       }else{
         const params=new URLSearchParams({documentToken:report.documentToken,
@@ -1808,31 +1796,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         }
         saved=await downloadLayoutFile(await response.blob(),report.filename);
       }
-      if(saved){
-        resetValPreview("Zapisano "+report.filename+". Mapa nie została zmieniona.");
-        inform("Zapisano rozliczenie VAL: "+report.filename);
-      }
-    }catch(error){resetValPreview("Nie można zapisać VAL: "+error.message);}
-    finally{valBusyState(false);}
-  }
-  async function generateValFolder(){
-    if(valBusy||state.editBusy||!nativeAPI()?.generate_val_folder)return;
-    resetValPreview();valBusyState(true);
-    $("val-summary").textContent="Wybór folderu i generowanie VAL. Istniejące pliki VAL nie zostaną nadpisane.";
-    try{
-      const result=await nativeAPI().generate_val_folder($("val-mode").value,$("val-recursive").checked);
-      if(!result||result.cancelled){resetValPreview();return;}
-      $("val-summary").textContent="Znaleziono map: "+display(result.found)+
-        "\nZapisano VAL: "+display(result.saved)+
-        " · pominięto / błędy: "+display(result.found-result.saved)+
-        "\nPliki znajdują się obok źródłowych MAP. Aktywna mapa nie została zmieniona.";
-      if(result.results.length)literowanieTable("val-rows",["Mapa","Wynik","Informacja"],
-        result.results.map(r=>[r.name,r.status==="saved"?"Zapisano":r.status==="skipped"?"Pominięto":"Błąd",
-          r.message||("Działki: "+display(r.writtenParcels)+" · pozycje: "+display(r.positions)+
-            (r.negativeRemainders?" · ujemne różnice: "+display(r.negativeRemainders):"")+
-            (r.repairedGeometries?" · naprawione geometrie: "+display(r.repairedGeometries):"")+
-            (r.legacyMultipart?" · starsze P0: "+display(r.legacyMultipart):""))]));
-    }catch(error){resetValPreview("Nie można wygenerować VAL: "+error.message);}
+      $("val-summary").textContent=summary+(saved?
+        "\nZapisano "+report.filename+". Mapa nie została zmieniona.":"\nAnulowano zapis.");
+      if(saved)inform("Zapisano rozliczenie VAL: "+report.filename);
+    }catch(error){$("val-summary").textContent="Nie można zapisać VAL: "+error.message;}
     finally{valBusyState(false);}
   }
 
@@ -8918,12 +8885,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   for(const id of ["move-dx","move-dy","move-detach","move-snap"])
     $(id).addEventListener("input",invalidateMovePreview);
   link("val-close",()=>{if(!valBusy)$("val-dialog").close();});
-  link("val-preview",previewVal);
-  link("val-folder",generateValFolder);
   $("val-form").addEventListener("submit",saveVal);
-  $("val-mode").addEventListener("change",()=>resetValPreview());
   $("val-dialog").addEventListener("cancel",ev=>{if(valBusy)ev.preventDefault();});
-  $("val-dialog").addEventListener("close",()=>{valPreview=null;notifyHost();});
+  $("val-dialog").addEventListener("close",notifyHost);
   link("literowanie-close",()=>{if(!literowanieBusy)$("literowanie-dialog").close();});
   link("literowanie-preview",previewLiterowanie);
   link("literowanie-csv",saveLiterowanieCsv);
