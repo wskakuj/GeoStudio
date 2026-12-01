@@ -242,6 +242,10 @@ KIEG_PARCELS = "dzialki,numery_dzialek"
 PARCEL_LAYERS = (KIEG_PARCELS, "dzialki", "numery_dzialek")
 MAX_WMS_BYTES = 15_000_000
 REQUEST_TIMEOUT_SECONDS = 35.0
+# Same nominal ground sample distance as 1:576 at 96 CSS dpi.
+WMTS_DETAIL_RESOLUTION = 576 / 3779.527559
+WMTS_DETAIL_MAX_TILES = 128
+WMTS_DETAIL_MAX_MOSAIC_PIXELS = 32_000_000
 MAX_REDIRECTS = 3
 
 
@@ -1004,7 +1008,7 @@ def _tile_cache_clear() -> None:
 
 @_bounded_request
 def _wmts_image(preset: str, layer: str, epsg: int, bounds,
-                width: int, height: int) -> bytes:
+                width: int, height: int, *, detail=False) -> bytes:
     """Składa obraz z kafelków WMTS i przycina do żądanego rozmiaru."""
     from ..wmts_service import (gettile_url, pick_matrix, tile_selection,
                                top_left_east_north)
@@ -1056,7 +1060,7 @@ def _wmts_image(preset: str, layer: str, epsg: int, bounds,
             pixel_size = max(steps)
     if matrix_set is None:
         raise ValueError("Serwer WMTS nie obsługuje wybranego układu EPSG.")
-    matrix = pick_matrix(matrix_set, pixel_size)
+    matrix = pick_matrix(matrix_set,min(pixel_size,WMTS_DETAIL_RESOLUTION) if detail else pixel_size)
     # Use a coarser WMTS level when necessary instead of abandoning the tile
     # cache for a slow WMS render. Width is easting; height is northing.
     candidates = [matrix] + sorted(
@@ -1068,7 +1072,9 @@ def _wmts_image(preset: str, layer: str, epsg: int, bounds,
             candidate, source_bounds.min_x, source_bounds.min_y,
             source_bounds.max_x, source_bounds.max_y,
             crs=matrix_set.crs)
-        if (col1 - col0 + 1) * (row1 - row0 + 1) <= 36:
+        count=(col1-col0+1)*(row1-row0+1)
+        if count <= (WMTS_DETAIL_MAX_TILES if detail else 36) and (
+                not detail or count*candidate.tile_width*candidate.tile_height<=WMTS_DETAIL_MAX_MOSAIC_PIXELS):
             matrix = candidate
             break
     else:
@@ -1135,8 +1141,12 @@ def _wmts_image(preset: str, layer: str, epsg: int, bounds,
                   (mosaic_north-bounds.max_x)/res,
                   (bounds.max_y-mosaic_east)/res,
                   (mosaic_north-bounds.min_x)/res)
-        out = mosaic.transform((width, height), Image.Transform.EXTENT, extent,
-                               Image.Resampling.BICUBIC)
+        if detail and 0<=extent[0]<extent[2]<=mosaic.width and 0<=extent[1]<extent[3]<=mosaic.height:
+            # Proper low-pass filtering when downsampling a finer mosaic.
+            out=mosaic.resize((width,height),Image.Resampling.LANCZOS,box=extent)
+        else:
+            out = mosaic.transform((width, height), Image.Transform.EXTENT, extent,
+                                   Image.Resampling.BICUBIC)
     else:
         # Sample native tiles directly into the map CRS. Reprojecting an
         # already resized JPEG would blur imagery and misalign its edges.
@@ -1157,7 +1167,7 @@ def _wmts_image(preset: str, layer: str, epsg: int, bounds,
         out = mosaic.transform((width, height), Image.Transform.MESH, mesh,
                                Image.Resampling.BICUBIC)
     buffer = BytesIO()
-    out.save(buffer, format="JPEG", quality=88, optimize=True)
+    out.save(buffer, format="JPEG", quality=94 if detail else 88, optimize=True)
     data = buffer.getvalue()
     if _looks_blank(out):
         raise ValueError("Serwer WMTS zwrócił puste (czarne) kafelki.")
@@ -1407,10 +1417,10 @@ def _fetch_orto_tiles(base, layer, crs, bounds, width, height,
 def map_image(preset: str, layer: str, epsg: int,
               xmin: float, ymin: float, xmax: float, ymax: float,
               width: int, height: int, url: str | None = None,
-              time: str | None = None) -> tuple[bytes, str]:
+              time: str | None = None, *, detail=False) -> tuple[bytes, str]:
     """Obraz podkładu wraz z typem MIME (JPEG dla ortofoto, PNG dla GUGiK)."""
-    data = map_png(preset, layer, epsg, xmin, ymin, xmax, ymax, width, height,
-                   url, time)
+    args=(preset,layer,epsg,xmin,ymin,xmax,ymax,width,height,url,time)
+    data = map_png(*args,detail=True) if detail else map_png(*args)
     # Typ MIME wynika z faktycznej zawartości, nie z założenia.
     if data.startswith(b"\xff\xd8"):
         media = "image/jpeg"
@@ -1425,8 +1435,10 @@ def map_image(preset: str, layer: str, epsg: int,
 def map_png(preset: str, layer: str, epsg: int,
             xmin: float, ymin: float, xmax: float, ymax: float,
             width: int, height: int, url: str | None = None,
-            time: str | None = None) -> bytes:
+            time: str | None = None, *, detail=False) -> bytes:
     base = _preset(preset, url)
+    if detail and preset!="standard_wmts":
+        raise ValueError("Dokładniejszy podgląd jest dostępny dla standardowej ortofotomapy WMTS.")
     if epsg not in SUPPORTED_EPSG:
         raise ValueError("Wybierz poprawny układ EPSG mapy (2180 lub 2176–2179).")
     if (type(width) is not int or type(height) is not int or
@@ -1439,7 +1451,8 @@ def map_png(preset: str, layer: str, epsg: int,
         raise ValueError("Dla GUGiK dostępna jest tylko warstwa granic i numerów działek.")
     # Canvas world (horizontal=easting, vertical=-northing) -> GEO-MAP X/Y.
     bounds = WMSBounds(min_x=-ymax, min_y=xmin, max_x=-ymin, max_y=xmax)
-    key = _cache_key(preset + "|" + (url or "") + "|" + (time or ""), layer,
+    key = _cache_key(preset + "|" + (url or "") + "|" + (time or "") +
+                     ("|detail-576-v1" if detail else ""), layer,
                      epsg, xmin, ymin, xmax, ymax, width, height)
     cached = _cache_get(key)
     if cached is not None:
@@ -1456,8 +1469,13 @@ def map_png(preset: str, layer: str, epsg: int,
         parcel = preset == "kieg" and layer in PARCEL_LAYERS
         if choice is None or (not parcel and f"EPSG:{epsg}" not in choice.crs):
             raise ValueError("Wybrana warstwa nie obsługuje tego EPSG.")
-        content = _render_map(preset, base, layer, epsg, bounds, width, height,
-                              parcel=parcel, time=time)
+        # Refinement must never fall back to another service or overwrite
+        # the known-good normal frame with lower-detail data.
+        if detail:
+            content=_wmts_image(preset,layer,epsg,bounds,width,height,detail=True)
+        else:
+            content = _render_map(preset, base, layer, epsg, bounds, width, height,
+                                  parcel=parcel, time=time)
         _cache_put(key, content)
         return content
 

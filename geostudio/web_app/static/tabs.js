@@ -5,9 +5,13 @@
   const token=document.querySelector('meta[name="api-token"]').content;
   const tabs=new Map();
   let active=null, limit=10, creating=false, errorTimer=null, ready=false, accessActive=true;
-  let startupUsed=false,compareBusy=false;
-  const markStartupUsed=()=>{startupUsed=true;};
-  for(const name of ["pointerdown","keydown","wheel"])window.addEventListener(name,markStartupUsed,{once:true,capture:true});
+  let startupUsed=false,compareBusy=false,startupRecoveryPrompt=false;
+  const markStartupUsed=()=>{
+    // Dismissing the startup recovery offer is not editing a map.
+    if(startupRecoveryPrompt&&$("recovery-dialog")?.open)return;
+    startupUsed=true;
+  };
+  for(const name of ["pointerdown","keydown","wheel"])window.addEventListener(name,markStartupUsed,{capture:true});
   async function request(path,options={}) {
     const response=await fetch(path,{...options,headers:{
       "X-GeoStudio-Token":token,...(options.headers||{})},cache:"no-store"});
@@ -98,7 +102,7 @@
       // Suppress a delayed startup offer if the user has begun working.
       try{
         for(const name of ["pointerdown","keydown","wheel"])
-          frame.contentDocument.addEventListener(name,markStartupUsed,{once:true,capture:true});
+          frame.contentDocument.addEventListener(name,markStartupUsed,{capture:true});
       }catch(_){}
       resolve();
     },{once:true}));
@@ -677,8 +681,12 @@
       if(!startupUsed){
         const available=await refreshRecovery(true).catch(e=>{error("Kopie awaryjne: "+e.message);return false;});
         if(available&&!startupUsed){
-          recoveryDialog.showModal();
-          await new Promise(resolve=>recoveryDialog.addEventListener("close",resolve,{once:true}));
+          startupRecoveryPrompt=true;
+          try{
+            const closed=new Promise(resolve=>recoveryDialog.addEventListener("close",resolve,{once:true}));
+            recoveryDialog.showModal();
+            await closed;
+          }finally{startupRecoveryPrompt=false;}
         }
       }else refreshRecovery().catch(()=>{});
       initVersionBadge();
