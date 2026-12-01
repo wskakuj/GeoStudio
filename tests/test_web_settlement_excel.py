@@ -158,3 +158,48 @@ def test_settlement_ui_markup_and_safe_rendering():
     assert "updateParcelSettlement(detail);" in js
     assert 'label.textContent=entry.a1||"(brak A1)"' in js
     assert "/api/settlement/excel/prepare" in js and "/api/settlement/excel/download" in js
+
+
+def test_inspector_rendering_clears_on_selection_and_warns():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    js=Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  const settlementAreaFormat="),
+                      text.indexOf("  function updateInspector() {"));
+function element(){
+ return {hidden:false,textContent:"",title:"",children:[],
+   append(...items){this.children.push(...items);},
+   replaceChildren(){this.children=[];}};
+}
+const nodes=new Map();
+const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+const render=new Function("$","document","display",part+";return updateParcelSettlement;")(
+  $,{createElement:()=>element()},String);
+const section=$("inspector-parcel-settlement"),rows=$("inspector-parcel-rows");
+render({code:"5216",parcelSettlement:{parcel:"101",count:2,totalIntersectionM2:1.25,
+  differenceM2:98.75,rows:[{a1:"1a",areaM2:1,id:"f1",uid:"UID1"},
+                          {a1:"",areaM2:.25,id:"f2",warnings:"Brak A1"}]}});
+assert.equal(section.hidden,false);
+assert.equal(rows.children.length,2);
+assert.equal(rows.children[0].children[0].textContent,"1a");
+assert.equal(rows.children[1].children[0].textContent,"(brak A1)");
+assert.match(rows.children[1].children[1].textContent,/0,25 m²/);
+assert.match($("inspector-parcel-total").textContent,/1,25 m²/);
+assert.equal($("inspector-parcel-warning").hidden,false);
+render({code:"5216",parcelSettlement:{error:"Niepoprawna geometria"}});
+assert.equal(rows.children.length,0);
+assert.equal($("inspector-parcel-warning").textContent,"Niepoprawna geometria");
+render({code:"5310"});
+assert.equal(section.hidden,true);
+assert.equal(rows.children.length,0);
+render(null);
+assert.equal(section.hidden,true);
+"""
+    result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr

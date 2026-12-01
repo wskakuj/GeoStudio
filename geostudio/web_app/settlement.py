@@ -99,7 +99,7 @@ class SettlementIndex:
         return "; ".join(result)
 
     @staticmethod
-    def _pairs(obj, tree, records, budget):
+    def _pairs(obj, tree, records, budget, *, parcel_first):
         if obj.shape is None:
             return []
         indexes = sorted(tree.query(obj.shape))
@@ -110,7 +110,10 @@ class SettlementIndex:
         for idx in indexes:
             other = records[int(idx)]
             try:
-                area = float(intersection_area(obj.shape, other.shape))
+                parcel, division = ((obj, other) if parcel_first else (other, obj))
+                # Same operand order in both reports and in VAL, including
+                # floating-point behaviour for nearly coincident boundaries.
+                area = float(intersection_area(parcel.shape, division.shape))
             except (ValueError, GEOSException, OverflowError) as exc:
                 raise ValueError(f"Nie można obliczyć przecięcia {obj.fid} / {other.fid}.") from exc
             if not isfinite(area):
@@ -123,7 +126,8 @@ class SettlementIndex:
         obj = self.parcel_by_id.get(fid)
         if obj is None or obj.shape is None:
             raise ValueError("Działka nie ma geometrii umożliwiającej rozliczenie.")
-        pairs = self._pairs(obj, self.division_tree, self.valid_divisions, [0])
+        pairs = self._pairs(obj, self.division_tree, self.valid_divisions, [0],
+                            parcel_first=True)
         total = fsum(a for _, a in pairs)
         return {
             "parcel": obj.label, "areaM2": obj.area,
@@ -141,7 +145,8 @@ class SettlementIndex:
         budget = [0]
         rows = 0
         for division in self.divisions:
-            pairs = self._pairs(division, self.parcel_tree, self.valid_parcels, budget)
+            pairs = self._pairs(division, self.parcel_tree, self.valid_parcels, budget,
+                                parcel_first=False)
             rows += max(1, len(pairs))
             if rows > MAX_XLSX_ROWS:
                 raise ValueError("Za wiele wierszy przecięć do jednego pliku Excel (maks. 100 000).")

@@ -1744,7 +1744,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const label=format==="xlsx"?"Excel":"VAL";
     $("val-title").textContent="Generowanie "+label;
     $("val-explain").textContent=format==="xlsx"?
-      "Dwa arkusze: wszystkie wydzielenia 5310 oraz ich przecięcia z działkami 5216. Powierzchnie w ha i m². Eksport Excel, bez modyfikowania mapy.":
+      "Arkusze Wydzielenia i Przecięcia: wszystkie 5310 oraz ich powierzchnie na działkach 5216, w ha i m². Dodatkowy arkusz z informacjami. Eksport Excel, bez modyfikowania mapy.":
       "Działki (A2) i wydzielenia (A1). Powierzchnie przecięć w m². Eksport VAL, bez modyfikowania mapy.";
     $("val-map").textContent="Aktywna mapa: "+state.meta.name+" (łącznie z niezapisanymi zmianami).";
     $("val-summary").textContent="Kliknij „Zapisz "+label+"”, aby obliczyć rozliczenie i wybrać miejsce zapisu.";
