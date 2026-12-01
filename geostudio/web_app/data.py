@@ -75,6 +75,11 @@ CODES = {
     "7900": "Oprawa / tekst",
 }
 LABEL_FIELDS = ("A1", "A2", "A3", "A4", "A5", "A6", "TX", "MP", "KR")
+# Known area/point codes must not be used to relabel an existing line.
+NON_LINE_CODES = frozenset({"5216", "5220", "5230", "5310", "5332", "1246",
+                            "1431", "1432", "1461"})
+# A closed contour is ambiguous unless its code explicitly denotes a line.
+CLOSED_LINE_CODES = frozenset({"5214", "2364", "4588", "5741", "2613", "6000", "6301"})
 
 
 
@@ -1559,6 +1564,56 @@ class PreviewWorkspace:
                 repeated_a1=repeated_a1, uid_counts=self._uid_counts)
             return {**report, "scope": code or "all"}
 
+
+    def _line_code_editable(self, obj) -> bool:
+        """Only native, uniquely identified lines, never managed sheet primitives."""
+        if (not obj.uid or self._uid_counts.get(obj.uid) != 1 or
+                self._doc.by_id.get(obj.uid) is not obj or
+                obj.code in NON_LINE_CODES or
+                (obj.is_closed and obj.code not in CLOSED_LINE_CODES) or
+                (obj.code in {"6900", "7900"} and obj.fields.get("TX", "").strip())):
+            return False
+        groups = self._styles.get("cartography:sheet", {}).get("groups", {})
+        if any(obj.uid in ids for ids in groups.values()):
+            return False
+        return any(len(part) >= 2 and any(
+            (p.x, p.y) != (part[0].x, part[0].y) for p in part[1:])
+            for part in obj.display_parts)
+
+    def change_line_code(self, fid: str, code: str, *,
+                         document_token: str, revision: int) -> dict:
+        """Change only the four ASCII code digits of a native MAP header."""
+        with self._lock:
+            self._require_edit(document_token, revision)
+            entry = self._lookup.get(fid)
+            if entry is None:
+                raise LookupError("Nie znaleziono obiektu na mapie.")
+            obj = entry.obj
+            if not self._line_code_editable(obj):
+                raise ValueError("Wybrany obiekt nie jest bezpiecznie edytowalną linią.")
+            if not isinstance(code, str) or not re.fullmatch(r"[0-9]{4}", code):
+                raise ValueError("Kod GEO-MAP musi składać się z dokładnie 4 cyfr.")
+            if (code in NON_LINE_CODES or
+                    (obj.is_closed and code not in CLOSED_LINE_CODES) or
+                    (code in {"6900", "7900"} and obj.fields.get("TX", "").strip())):
+                raise ValueError("Ten kod nie jest odpowiedni dla wybranej linii.")
+            if code == obj.code:
+                return {**self._editing_status(), "changed": False,
+                        "object": self.details(fid)}
+            old_code, uid = obj.code, obj.uid
+            header = self._doc.lines[obj.start]
+            if not header.startswith(b"*" + old_code.encode("ascii")):
+                raise ValueError("Nie rozpoznano nagłówka linii GEO-MAP.")
+            with self._history.begin("Kod linii " + old_code + " → " + code,
+                                     selection_before=(uid,)):
+                # Preserve ID, P/P0 records, attributes, labels, style and EOL.
+                # In particular, changing to 5214 must not append a 6900 label.
+                self._doc.lines[obj.start] = header[:1] + code.encode("ascii") + header[5:]
+                self._doc._parse()
+            self._reindex(self._doc, self._doc.filename)
+            self._revision += 1
+            return {**self._editing_status(), "changed": True, "oldCode": old_code,
+                    "object": self.details(fid)}
 
     def edit_fields(self, fid: str, changes: dict, *,
                     document_token: str, revision: int) -> dict:
@@ -4516,6 +4571,7 @@ class PreviewWorkspace:
                 "geometryTruncated": len(obj.points) > point_limit,
                 "vertexParts":[ring[:-1] for ring in obj.ring_indices] if len(obj.points)<=500 else [],
                 **(line_info or {}),
+                "lineCodeEditable": self._line_code_editable(obj),
                 "editableFields": [key for key in LABEL_FIELDS if key in fields]
                                   if obj.uid else [],
                 "revision": self._revision,
