@@ -49,11 +49,12 @@ def test_soft3d_tool_coverage_and_unique_gradient_ids():
     # nagłówka (35 -> 33), „Łącznik” w Tworzeniu (33 -> 34),
     # „Wypełnienie” w Kartografii (34 -> 35), usunięcie Pole + (35 -> 34).
     # „Literowanie” w Edycji (34 -> 35).
-    assert len(ribbon) == 38
+    assert len(ribbon) == 39  # + podział 5214
     assert "tool-literowanie" in ribbon
     assert "tool-val-export" in ribbon
     assert "tool-excel-export" in ribbon
     assert "tool-reconciliation" in ribbon
+    assert "tool-compartments" in ribbon
     assert "tool-winding" not in ribbon
     assert all(value["icons"] == 1 for value in ribbon.values())
     floating = {key: value for key, value in parser.buttons.items()
@@ -67,11 +68,12 @@ def test_soft3d_tool_coverage_and_unique_gradient_ids():
     # „Zapisz na oryginale mapy” usunięty (jego ikona trafiła do „Zapisz kopię
     # mapy”), a razem z zakładką Eksport zniknęły 4 ikony narzędzi.
     # 56 + dwa gradienty „Łącznika” (wstążka + przybornik) + „Skupienie”.
-    assert len(parser.gradients) == 63   # + centrum rozliczania
+    assert len(parser.gradients) == 64   # + podział 5214
     assert "gs-soft3d-68" in parser.gradients
     assert "gs-soft3d-69" in parser.gradients
     assert "gs-soft3d-70" in parser.gradients
     assert "gs-soft3d-71" in parser.gradients
+    assert "gs-soft3d-72" in parser.gradients
     assert sorted(parser.gradients) == sorted(parser.fills)
 
 
