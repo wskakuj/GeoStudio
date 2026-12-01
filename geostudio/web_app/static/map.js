@@ -70,6 +70,7 @@
     reconAutoConfig:null,reconAutoTimer:null,reconAutoRunning:null,reconAutoError:null,reconSidePage:0,
     reconPainted:[],reconStalePaint:[],reconViewportRevision:null,reconViewportToken:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
+    compartmentReport:null,compartmentSelected:null,compartmentRequest:0,compartmentLoading:false,compartmentTimer:null,compartmentFailed:null,compartmentCustomDash:null,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:"",
     blockRectPicking:false,blockRectDrag:null
@@ -187,6 +188,7 @@
        state.edit.documentToken!==status.documentToken)){
       state.viewportFeatureCache.clear();
       state.inspectorCache?.clear();
+      if(typeof invalidateCompartmentAreas==="function")invalidateCompartmentAreas();
       const parcelSummary=$("inspector-parcel-settlement");
       if(parcelSummary)parcelSummary.hidden=true;
       // Do not display registry details for a previous revision or reused fID.
@@ -255,6 +257,7 @@
     scheduleRecovery();
     if(state.reconAutoConfig&&!reconCurrent())scheduleReconAuto();
     if(state.inspectorTab==="reconciliation")renderReconSidebar();
+    if(state.inspectorTab==="compartments")scheduleCompartmentAreas();
   }
   function scheduleRecovery() {
     clearTimeout(recoveryTimer);
@@ -887,6 +890,17 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("cartography-catalog-dialog").showModal();
     loadCartographyCatalog();
   }
+  function outlineDashValue(){
+    const name=$("outline-style-dash").value;
+    return name==="default"?null:name==="custom"?state.compartmentCustomDash:LINE_STYLES[name]||[];
+  }
+  function refreshOutlineDashPreview(){
+    const line=$("outline-style-preview");
+    const pattern=outlineDashValue();
+    line.setAttribute("stroke",$("outline-style-color").value);
+    line.setAttribute("stroke-width",String(Number($("outline-style-width").value)||1));
+    line.setAttribute("stroke-dasharray",(pattern||($("outline-style-code").value==="5214"?[8,4]:[])).join(" "));
+  }
   async function refreshOutlineStyleEditor(){
     const code=$("outline-style-code").value;
     if(!code)return;
@@ -896,6 +910,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if($("outline-style-code").value!==code)return;
       $("outline-style-color").value=setting.stroke;
       $("outline-style-width").value=String(setting.strokeWidth);
+      const dash=setting.dash;
+      state.compartmentCustomDash=Array.isArray(dash)?dash:null;
+      const name=Array.isArray(dash)?Object.keys(LINE_STYLES).find(k=>JSON.stringify(LINE_STYLES[k])===JSON.stringify(dash)):null;
+      $("outline-style-dash").value=Array.isArray(dash)?(name||"custom"):"default";
+      refreshOutlineDashPreview();
       $("outline-style-summary").textContent=
         (setting.custom?"Własny styl kodu ":"Styl domyślny kodu ")+code+
         " · "+setting.stroke+" · "+setting.strokeWidth+" px.";
@@ -933,7 +952,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     try{
       const result=await api("/api/cartography/outline",{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({...editRequestBody(),code,stroke,strokeWidth,reset})
+        body:JSON.stringify({...editRequestBody(),code,stroke,strokeWidth,dash:outlineDashValue(),reset})
       });
       updateEditState(result);
       if(result.changed)await refreshViewport();
@@ -941,7 +960,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       $("outline-style-summary").textContent=reset
         ?"Przywrócono obrys wynikający z MAP / LAY / CDF."
         :"Zapisano obrys kodu "+code+": "+stroke+", "+strokeWidth+
-          " px. Dotyczy także nowych poligonów.";
+          " px. Rodzaj linii dotyczy także nowych obiektów.";
       requestDraw();
     }catch(error){
       $("outline-style-summary").textContent="Nie zapisano: "+error.message;
@@ -6429,6 +6448,144 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     try { renderLabels(features); }
     finally { ctx=previousContext; }
   }
+  // 5214 network areas are derived previews, never native geometry.
+  const compartmentPalette=["#147d80","#bb831b","#7359b3","#3278c1","#b65e35","#52853f"];
+  function compartmentCurrent(report=state.compartmentReport){
+    return !!(report&&state.edit&&report.documentToken===state.edit.documentToken&&report.revision===state.edit.revision);
+  }
+  function invalidateCompartmentAreas(){
+    if(state.compartmentTimer!=null)clearTimeout(state.compartmentTimer);
+    state.compartmentTimer=null;state.compartmentRequest=(state.compartmentRequest||0)+1;
+    state.compartmentReport=null;state.compartmentSelected=null;state.compartmentLoading=false;
+    state.compartmentFailed=null;
+    if(state.inspectorTab==="compartments")renderCompartmentAreas();
+    requestDraw();
+  }
+  function scheduleCompartmentAreas(){
+    if(state.inspectorTab!=="compartments"||!state.meta||!state.edit||state.editBusy||
+       state.compartmentLoading||state.compartmentTimer!=null||compartmentCurrent()||
+       state.compartmentFailed===state.edit.revision)return;
+    state.compartmentTimer=setTimeout(()=>{
+      state.compartmentTimer=null;
+      refreshCompartmentAreas();
+    },200);
+  }
+  async function refreshCompartmentAreas(force=false){
+    if(!state.edit||!state.meta||state.editBusy||state.compartmentLoading)return;
+    if(!force&&compartmentCurrent())return;
+    if(state.compartmentTimer!=null)clearTimeout(state.compartmentTimer);
+    state.compartmentTimer=null;
+    const token=state.edit.documentToken,revision=state.edit.revision;
+    const ticket=++state.compartmentRequest;
+    state.compartmentFailed=null;state.compartmentLoading=true;
+    renderCompartmentAreas();
+    try{
+      const report=await api("/api/compartments?"+new URLSearchParams({documentToken:token,revision}));
+      if(ticket!==state.compartmentRequest||!compartmentCurrent(report))return;
+      state.compartmentReport=report;
+      if(!report.areas.some(a=>a.id===state.compartmentSelected))state.compartmentSelected=null;
+    }catch(error){
+      if(ticket!==state.compartmentRequest||state.edit?.documentToken!==token||state.edit?.revision!==revision)return;
+      state.compartmentFailed=revision;
+      $("compartment-status").textContent="Nie udało się rozpoznać obszarów: "+error.message;
+    }finally{
+      if(ticket===state.compartmentRequest){
+        state.compartmentLoading=false;renderCompartmentAreas();requestDraw();
+      }
+    }
+  }
+  function compartmentArea(){
+    return compartmentCurrent()?state.compartmentReport.areas.find(a=>a.id===state.compartmentSelected)||null:null;
+  }
+  function compartmentName(area,index){
+    return area.numbers.length?"Oddział "+area.numbers.join(" / "):"Obszar "+(index+1);
+  }
+  function renderCompartmentAreas(){
+    if(state.inspectorTab!=="compartments"||!$("compartment-results"))return;
+    const report=compartmentCurrent()?state.compartmentReport:null,busy=state.editBusy||state.compartmentLoading;
+    $("compartment-refresh").disabled=!!busy;
+    $("compartment-results").hidden=!report;
+    if(!report){
+      if(state.compartmentFailed!==state.edit?.revision)
+        $("compartment-status").textContent=state.compartmentLoading?"Rozpoznawanie zamkniętych obszarów…":"Obszary zostaną odświeżone po zakończeniu edycji.";
+      $("compartment-rows").replaceChildren();$("compartment-detail").hidden=true;
+      return;
+    }
+    $("compartment-status").textContent=report.areas.length?
+      display(report.areas.length)+" zamkniętych obszarów · tolerancja połączeń 5 mm."+(report.invalidDivisions?" Nieprawidłowe wydzielenia: "+display(report.invalidDivisions)+".":""):
+      "Nie ma zamkniętych obszarów. Sprawdź połączenia linii 5214.";
+    const list=$("compartment-rows");list.replaceChildren();
+    report.areas.forEach((area,i)=>{
+      const button=document.createElement("button"),name=document.createElement("strong"),info=document.createElement("span");
+      button.type="button";button.className="recon-side-row compartment-row";
+      button.style.borderLeftColor=compartmentPalette[i%compartmentPalette.length];
+      button.setAttribute("aria-pressed",String(area.id===state.compartmentSelected));
+      button.disabled=!!busy;name.textContent=compartmentName(area,i);
+      info.className="recon-side-row-detail";
+      info.textContent=reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydz."+
+        (area.crossingIds.length?" · przecina: "+display(area.crossingIds.length):"");
+      button.append(name,info);button.addEventListener("click",()=>focusCompartmentArea(area));
+      list.append(button);
+    });
+    const area=compartmentArea();
+    $("compartment-detail").hidden=!area;
+    if(!area)return;
+    $("compartment-title").textContent=compartmentName(area,report.areas.indexOf(area));
+    $("compartment-description").textContent=reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydzieleń w całości.";
+    $("compartment-select-divisions").disabled=!!busy||!area.divisionIds.length;
+    $("compartment-crossing").textContent=area.crossingIds.length?
+      display(area.crossingIds.length)+" wydzieleń przecina granicę. Nie zostały przecięte ani włączone do zaznaczenia.":"";
+    $("compartment-number-form").hidden=area.numberCount>0;
+    $("compartment-number").disabled=!!busy;
+    $("compartment-add-number").disabled=!!busy;
+  }
+  function focusCompartmentArea(area){
+    if(!compartmentCurrent()||state.editBusy||!state.compartmentReport.areas.includes(area))return;
+    state.compartmentSelected=area.id;
+    $("compartment-number").value=area.suggestions.length===1?area.suggestions[0]:"";
+    const b=area.bounds,w=Math.max(.2,b[2]-b[0]),h=Math.max(.2,b[3]-b[1]);
+    state.center={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
+    state.scale=Math.max(.000001,Math.min(3500,Math.min(Math.max(100,state.width-120)/w,
+      Math.max(100,state.height-120)/h)*.82));
+    state.previewActive=false;state.previewCamera=null;
+    renderCompartmentAreas();requestDraw();scheduleViewport();
+  }
+  async function selectCompartmentDivisions(){
+    const area=compartmentArea();
+    if(!area||!area.divisionIds.length||state.editBusy)return;
+    setTool("select",true);state.pinned=new Set(area.divisionIds);state.lastPick=null;
+    state.active=area.divisionIds[0];updateSelectionCount();
+    await selectFeature(state.active);requestDraw();
+    inform("Zaznaczono "+display(area.divisionIds.length)+" wydzieleń 5310 w obszarze.");
+  }
+  async function addNumberInCompartment(){
+    const area=compartmentArea(),text=$("compartment-number").value.trim();
+    if(!area||area.numberCount||state.editBusy||!text)return;
+    const request={...editRequestBody(),areaId:area.id,text};
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    try{
+      const result=await api("/api/compartments/number",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(result.documentToken!==state.edit?.documentToken||request.revision!==state.edit?.revision)return;
+      updateEditState(result);
+      await refreshEditedDocument(state.active,{documentToken:result.documentToken,revision:result.revision});
+      inform(result.compartmentNotice||"Dodano numer oddziału 6900.");
+    }catch(error){inform("Nie dodano numeru: "+error.message,true);}
+    finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
+  }
+  function drawCompartmentAreas(){
+    if(state.exporting||state.inspectorTab!=="compartments"||
+       !$("compartment-overlay")?.checked||!compartmentCurrent())return;
+    const box=boundsFromViewport(.05);
+    ctx.save();ctx.lineJoin="round";
+    state.compartmentReport.areas.forEach((area,i)=>{
+      if(!isInView(area.bounds,box))return;
+      const selected=area.id===state.compartmentSelected,color=compartmentPalette[i%compartmentPalette.length];
+      addPath(area.geometry);ctx.globalAlpha=selected?.23:.12;ctx.fillStyle=color;ctx.fill("evenodd");
+      ctx.globalAlpha=selected?.94:.60;ctx.strokeStyle=color;ctx.lineWidth=selected?3:1.6;ctx.stroke();
+    });
+    ctx.restore();
+  }
   function draw() {
     state.scheduled=false;
     if(activeTrace&&!state.exporting){
@@ -6464,6 +6621,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const priorities={"5216":0,"5220":1,"5230":2,"5310":3,"1246":4};
     features.sort((a,b)=>(priorities[a.code]??3)-(priorities[b.code]??3));
     for(const feature of features) renderFill(feature);
+    drawCompartmentAreas();
     for(const feature of features) renderStroke(feature);
     drawReconciliation(features);
     renderHighlights(features);drawTopologyHighlight(features);
@@ -8076,7 +8234,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     warning.textContent=messages.join(" ");warning.hidden=!messages.length;
   }
   // Inspector tabs share the same selection and never change MAP attributes.
-  const inspectorTabNames=["object","divisions","inventory","reconciliation"];
+  const inspectorTabNames=["object","divisions","inventory","reconciliation","compartments"];
   function clearInventoryView(){
     state.inventoryRequest++;
     const content=$("inspector-inventory-content");
@@ -8097,7 +8255,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // Reconciliation is a map-level tab, independent of selection.
     const preferred=tab;
     if(!parcel&&["inventory","divisions"].includes(tab))tab="object";
-    if(!mapAvailable&&tab==="reconciliation")tab="object";
+    if(!mapAvailable&&["reconciliation","compartments"].includes(tab))tab="object";
     const previous=state.inspectorTab;
     if(previous==="inventory"&&tab!=="inventory")clearInventoryView();
     if(previous==="object"&&tab!=="object"&&!$("inspector-edit").hidden){
@@ -8105,11 +8263,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       $("inspector-edit-toggle").textContent="✎ Edytuj";notifyHost();
     }
     state.inspectorTab=preferred;
-    const showRecon=mapAvailable&&tab==="reconciliation";
+    const showRecon=mapAvailable&&tab==="reconciliation",showAreas=mapAvailable&&tab==="compartments";
+    const mapTab=showRecon||showAreas;
     $("inspector-tabs").hidden=!mapAvailable;
-    $("inspector-empty").hidden=!!state.detail||showRecon;
-    $("inspector-data").hidden=!state.detail||showRecon;
-    document.body?.classList?.toggle("has-inspector",!!state.detail||showRecon);
+    $("inspector-empty").hidden=!!state.detail||mapTab;
+    $("inspector-data").hidden=!state.detail||mapTab;
+    document.body?.classList?.toggle("has-inspector",!!state.detail||mapTab);
     for(const name of inspectorTabNames){
       const button=$("inspector-tab-"+name),pane=$("inspector-pane-"+name);
       const available=mapAvailable&&(parcel||!["divisions","inventory"].includes(name));
@@ -8121,6 +8280,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(tab==="inventory"&&parcel&&refresh)refreshInspectorInventory();
     if(showRecon&&typeof renderReconSidebar==="function")renderReconSidebar();
+    if(showAreas&&typeof scheduleCompartmentAreas==="function"){renderCompartmentAreas();scheduleCompartmentAreas();}
+    if((previous==="compartments"||showAreas)&&typeof requestDraw==="function")requestDraw();
   }
   const registryHa=value=>value==null?"—":settlementAreaText(value);
   function registryLine(container,key,value){
@@ -8269,15 +8430,17 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     for(const [key,value] of list)addField(fields,key,value||"—");
     // Rodzaj linii: tylko dla obiektów otwartych (linie, łączniki).
     const styleSection=$("inspector-line-style-section");
-    styleSection.hidden=detail.closed!==false;
+    styleSection.hidden=detail.closed!==false&&detail.code!=="5214";
     if(!styleSection.hidden){
       const select=$("inspector-line-style");
       const dash=detail.style?.dash;
       select.value=Array.isArray(dash)&&dash.length?dash.join(","):"";
+      select.disabled=!!detail.style?.dashCodeOverride;
+      select.title=select.disabled?"Własny wzór całego kodu jest aktywny. Zmień go w Styl obrysu.":"Rodzaj linii pojedynczego obiektu";
     }
   }
   async function setInspectorLineStyle(){
-    if(!state.active||!state.edit||state.editBusy)return;
+    if(!state.active||!state.edit||state.editBusy||state.detail?.style?.dashCodeOverride)return;
     const raw=$("inspector-line-style").value;
     const dash=raw?raw.split(",").map(Number):[];
     state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
@@ -9927,6 +10090,12 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("outline-style-close",()=>$("outline-style-dialog").close());
   link("outline-style-reset",ev=>saveOutlineStyle(ev,true));
   $("outline-style-code").addEventListener("change",refreshOutlineStyleEditor);
+  for(const id of ["outline-style-color","outline-style-width","outline-style-dash"])
+    $(id).addEventListener("input",refreshOutlineDashPreview);
+  link("compartment-refresh",()=>refreshCompartmentAreas(true));
+  link("compartment-select-divisions",selectCompartmentDivisions);
+  link("compartment-add-number",addNumberInCompartment);
+  $("compartment-overlay").addEventListener("change",requestDraw);
   $("outline-style-form").addEventListener("submit",ev=>saveOutlineStyle(ev,false));
   link("carto-catalog-refresh",loadCartographyCatalog);
   link("carto-catalog-close",()=>$("cartography-catalog-dialog").close());

@@ -1041,6 +1041,30 @@ class PreviewWorkspace:
         placement,notice=number_placement(self._doc,boundary_uid)
         if placement is None:
             return None,notice
+        return self._append_compartment_number(placement)
+
+    def compartment_areas(self, document_token, revision):
+        with self._lock:
+            self._require_edit(document_token,revision)
+            from .compartment_boundary import area_report
+            return {**area_report(self._doc),"documentToken":self._document_token,
+                    "revision":self._revision}
+
+    def add_compartment_number(self, area_id, text, *, document_token, revision):
+        with self._lock:
+            self._require_edit(document_token,revision)
+            from .compartment_boundary import placement_in_area
+            placement=placement_in_area(self._doc,area_id,text)
+            with self._history.begin("Numer oddziału 6900 w obszarze 5214"):
+                uid,notice=self._append_compartment_number(placement)
+                if uid is None:
+                    raise ValueError(notice)
+            self._reindex(self._doc,self._doc.filename)
+            self._revision+=1
+            return {**self._editing_status(),"changed":True,
+                    "compartmentNumberUid":uid,"compartmentNotice":notice}
+
+    def _append_compartment_number(self, placement):
         text,north,east=placement
         record=self._styles.get("cartography:sheet",{})
         items=list(record.get("items",[]))
@@ -3967,6 +3991,14 @@ class PreviewWorkspace:
         # pierwszeństwo nad wzorcem z kodu.
         if isinstance(item_style.get("dash"),list):
             dash=[float(x) for x in item_style["dash"]][:8]
+        # A code-wide explicit line pattern applies to ALL objects of that
+        # code; reset exposes their previous per-object patterns again.
+        try:
+            code_dash=self._validated_outline_dash(code_style.get("dash"))
+        except ValueError:
+            code_dash=None
+        if code_dash is not None:
+            dash=code_dash
         symbols=self._carto_sym.get(obj.code,[]) if len(obj.points)==1 else []
         segments=simple_point_segments(symbols)[:64]
         circles=simple_point_circles(symbols)[:32]
@@ -4009,6 +4041,16 @@ class PreviewWorkspace:
             ],
         }
 
+    @staticmethod
+    def _validated_outline_dash(dash):
+        if dash is None:
+            return None
+        if (not isinstance(dash,list) or len(dash)==1 or len(dash)>8 or
+                any(type(v) not in (int,float) or not isfinite(v) or not .1<=v<=60
+                    for v in dash)):
+            raise ValueError("Nieprawidłowy wzór linii: 0 lub 2–8 wartości 0,1–60.")
+        return [round(float(v),2) for v in dash]
+
     def outline_settings(self, code: str) -> dict:
         """One global stroke preset for all current/future objects of a code."""
         if not re.fullmatch(r"[0-9]{4}", str(code)):
@@ -4021,17 +4063,21 @@ class PreviewWorkspace:
                 raise ValueError("Kod nie występuje w otwartej mapie.")
             saved=self._styles.get("code:"+code,{})
             style=self._style(entry) if entry else {
-                "stroke":saved.get("stroke","#FF0000" if code=="5310" else "#4A5056"),
-                "strokeWidth":saved.get("stroke_width",3. if code=="5310" else 1.)
+                "stroke":saved.get("stroke","#FF0000" if code=="5310" else "#0000FF" if code=="5214" else "#4A5056"),
+                "strokeWidth":saved.get("stroke_width",3. if code=="5310" else 2. if code=="5214" else 1.)
             }
+            try:
+                dash=self._validated_outline_dash(saved.get("dash"))
+            except ValueError:
+                dash=None
             return {
                 "code":code,"stroke":style["stroke"],
-                "strokeWidth":style["strokeWidth"],
-                "custom":("stroke" in saved or "stroke_width" in saved)
+                "strokeWidth":style["strokeWidth"],"dash":dash,
+                "custom":any(k in saved for k in ("stroke","stroke_width","dash"))
             }
 
     def set_outline_settings(self, code: str, stroke: str,
-                             width: float, *, reset: bool=False,
+                             width: float, *, reset: bool=False,dash=None,
                              document_token: str, revision: int) -> dict:
         """Undoable visual-only code style; never change original MAP."""
         with self._lock:
@@ -4053,9 +4099,13 @@ class PreviewWorkspace:
             if reset:
                 new.pop("stroke",None)
                 new.pop("stroke_width",None)
+                new.pop("dash",None)
             else:
                 new["stroke"]=stroke.upper()
                 new["stroke_width"]=round(float(width),2)
+                pattern=self._validated_outline_dash(dash)
+                if pattern is None:new.pop("dash",None)
+                else:new["dash"]=pattern
             if new==old:
                 return {**self._editing_status(),"changed":False}
             with self._history.begin("Obrys kodu "+code):
@@ -4354,7 +4404,8 @@ class PreviewWorkspace:
                 "areaM2": obj.area_m2,
                 "closed": obj.is_closed,
                 "style": {"dash": self._style(entry).get("dash") or [],
-                          "stroke": self._style(entry).get("stroke")},
+                          "stroke": self._style(entry).get("stroke"),
+                          "dashCodeOverride":isinstance(self._styles.get("code:"+obj.code,{}).get("dash"),list)},
                 "geometryTruncated": len(obj.points) > 500,
                 "vertexParts":[ring[:-1] for ring in obj.ring_indices] if len(obj.points)<=500 else [],
                 "editableFields": [key for key in LABEL_FIELDS if key in fields]

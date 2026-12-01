@@ -217,3 +217,40 @@ assert.equal(raster.boundEPSG,'2177');
 assert.equal(geotiff.boundEPSG,'2177');
 assert.equal(drawCount,2);
 """)
+
+
+def test_outline_dash_for_whole_code_solid_reset_undo_and_sidecar():
+    ws=PreviewWorkspace()
+    original=(MapBuilder().object("5214","A",{},[(0,0),(0,20)],closed=False)
+        .object("5214","B",{},[(20,0),(20,20)],closed=False)
+        .object("5310","FOREST",{"A1":"a"},[(0,0),(10,0),(10,10),(0,10)]).build())
+    ws.load_map(original,"style.MAP")
+    def patterns():
+        return {f["sourceUid"]:f["style"]["dash"] for f in ws.viewport((-100,-100,100,100))["features"]}
+    ws.set_line_dash("A",[2,3],**auth(ws))
+    assert patterns()["A"]==[2,3]
+    assert patterns()["B"]==[8,4]
+    ws.set_outline_settings("5214","#2255AA",2,dash=[],**auth(ws))
+    assert ws.outline_settings("5214")["dash"]==[]
+    assert patterns()["A"]==patterns()["B"]==[]
+    assert ws.details("f0")["style"]["dashCodeOverride"] is True
+    assert ws.export_copy(auth(ws)["document_token"])[1]==original
+    saved=ws.export_visual_sidecar(original)
+    assert validated_styles(json.loads(saved)["objects"])["code:5214"]["dash"]==[]
+    restored=PreviewWorkspace()
+    restored.load_map(original,"style.MAP")
+    restored.set_visual_sidecar(saved)
+    assert restored.outline_settings("5214")["dash"]==[]
+    assert all(f["style"]["dash"]==[] for f in restored.viewport((-100,-100,100,100))["features"] if f["code"]=="5214")
+    ws.step_history("undo",**auth(ws))
+    assert patterns()["A"]==[2,3] and patterns()["B"]==[8,4]
+    ws.step_history("redo",**auth(ws))
+    assert patterns()["A"]==patterns()["B"]==[]
+    ws.set_outline_settings("5214","#2255AA",2,dash=[10,3,2,3],**auth(ws))
+    assert patterns()["A"]==patterns()["B"]==[10,3,2,3]
+    ws.set_outline_settings("5214","",0,reset=True,**auth(ws))
+    assert ws.outline_settings("5214")["dash"] is None
+    assert patterns()["A"]==[2,3] and patterns()["B"]==[8,4]
+    for bad in ([1],[-1,2],[True,2],[1,100],["8",4],"bad"):
+        with pytest.raises(ValueError):
+            ws.set_outline_settings("5214","#2255AA",2,dash=bad,**auth(ws))

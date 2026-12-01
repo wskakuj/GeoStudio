@@ -100,3 +100,94 @@ def test_native_existing_number_in_face_blocks_duplicates():
     assert not result["compartmentNumberUid"]
     assert [o.uid for o in numbers(ws)]==["OLD"]
     assert not ws.editing_status()["sheetItems"]
+
+
+def test_dividing_line_creates_two_separate_areas_without_cutting_source():
+    builder=(MapBuilder().object("5214","OUTSIDE",{"A2":"MARIANOW"},
+              [(0,0),(100,0),(100,100),(0,100)])
+        .object("5310","LEFT",{"A1":"1a"},[(10,10),(20,10),(20,20),(10,20)])
+        .object("5310","RIGHT",{"A1":"2a"},[(70,10),(80,10),(80,20),(70,20)])
+        .object("5310","CROSS",{"A1":"c"},[(45,30),(55,30),(55,40),(45,40)]))
+    ws=setup(builder)
+    initial=ws.export_copy(auth(ws)["document_token"])[1]
+    initial_report=ws.compartment_areas(**auth(ws))
+    assert len(initial_report["areas"])==1
+    line(ws,[(50,0),(50,100)])
+    changed=ws.export_copy(auth(ws)["document_token"])[1]
+    report=ws.compartment_areas(**auth(ws))
+    assert len(report["areas"])==2
+    assert sorted(row["areaM2"] for row in report["areas"])==[5000,5000]
+    assert [row["divisionIds"] for row in report["areas"]]==[["f1"],["f2"]]
+    assert all(row["crossingIds"]==["f3"] for row in report["areas"])
+    assert report["areas"][0]["bounds"]==[0,-50,100,0]
+    assert report["areas"][1]["bounds"]==[0,-100,100,-50]
+    before,after=GeoMap(initial),GeoMap(changed)
+    for uid in ("OUTSIDE","LEFT","RIGHT","CROSS"):
+        a,b=before.by_id[uid],after.by_id[uid]
+        assert before.lines[a.start:a.end]==after.lines[b.start:b.end]
+    assert not numbers(ws)
+
+
+def test_t_junctions_partition_near_coincident_endpoints_but_do_not_bridge_real_gap():
+    builder=MapBuilder().object("5214","OUTSIDE",{"A2":"Marianow"},
+                         [(0,0),(100,0),(100,100),(0,100)])
+    ws=setup(builder)
+    # Representative millimetre discrepancy from a rounded imported MAP.
+    line(ws,[(50,.003),(50,100)])
+    report=ws.compartment_areas(**auth(ws))
+    assert len(report["areas"])==2
+    assert report["toleranceM"]==.005
+    line(ws,[(50,50),(100,50)])
+    report=ws.compartment_areas(**auth(ws))
+    assert len(report["areas"])==3
+    assert sorted(round(row["areaM2"]) for row in report["areas"])==[2500,2500,5000]
+    assert ws._doc.objects[1].points[0].y==.003
+    ws=setup(builder)
+    line(ws,[(50,.01),(50,100)])
+    assert len(ws.compartment_areas(**auth(ws))["areas"])==1
+
+
+def test_select_each_area_for_editable_number_even_when_a2_is_ambiguous():
+    import pytest
+    ws=setup(MapBuilder().object("5214","OUTSIDE",{"A2":"Marianow"},
+                         [(0,0),(100,0),(100,100),(0,100)]))
+    result=line(ws,[(50,0),(50,100)],"70")
+    assert result["compartmentNumberUid"] is None
+    report=ws.compartment_areas(**auth(ws))
+    assert len(report["areas"])==2
+    assert all(row["suggestions"]==["70"] for row in report["areas"])
+    old=auth(ws)
+    first,second=[row["id"] for row in report["areas"]]
+    ws.add_compartment_number(first,"70",**auth(ws))
+    with pytest.raises(RuntimeError):
+        ws.add_compartment_number(second,"71",**old)
+    with pytest.raises(ValueError,match="już numer"):
+        ws.add_compartment_number(first,"72",**auth(ws))
+    ws.add_compartment_number(second,"71",**auth(ws))
+    assert [row["numbers"] for row in ws.compartment_areas(**auth(ws))["areas"]]==[["70"],["71"]]
+    assert len(ws.editing_status()["sheetItems"])==2
+    assert {obj.fields["TX"] for obj in numbers(ws)}=={"70","71"}
+    ws.step_history("undo",**auth(ws))
+    assert [row["numbers"] for row in ws.compartment_areas(**auth(ws))["areas"]]==[["70"],[]]
+
+
+def test_area_api_validates_revision_and_does_not_modify_source_on_read():
+    from fastapi.testclient import TestClient
+    from geostudio.web_app.server import create_app
+    ws=setup(MapBuilder().object("5214","OUTSIDE",{},
+                         [(0,0),(100,0),(100,100),(0,100)]))
+    before=ws.export_copy(auth(ws)["document_token"])[1]
+    app=create_app(ws)
+    headers={"X-GeoStudio-Token":app.state.api_token}
+    q={"documentToken":auth(ws)["document_token"],"revision":auth(ws)["revision"]}
+    with TestClient(app) as c:
+        assert c.get("/api/compartments",params=q).status_code==403
+        response=c.get("/api/compartments",params=q,headers=headers)
+        assert response.status_code==200,response.text
+        assert response.json()["areas"][0]["areaM2"]==10000
+        assert ws.export_copy(auth(ws)["document_token"])[1]==before
+        bad={**q,"areaId":"area-999","text":"70"}
+        assert c.post("/api/compartments/number",headers=headers,json=bad).status_code==400
+        valid={**q,"areaId":"area-1","text":"70"}
+        assert c.post("/api/compartments/number",headers=headers,json=valid).status_code==200
+        assert c.get("/api/compartments",params=q,headers=headers).status_code==409

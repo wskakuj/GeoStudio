@@ -1114,6 +1114,27 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError, KeyError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.get("/api/compartments")
+    async def get_compartment_areas(documentToken: str, revision: int):
+        try:
+            return await run_in_threadpool(state.compartment_areas,documentToken,revision)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/compartments/number")
+    async def add_compartment_number(request: Request):
+        data=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.add_compartment_number,
+                data.get("areaId"),data.get("text"),document_token=data.get("documentToken"),
+                revision=data.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.get("/api/cartography/outline")
     async def get_outline_settings(code: str):
         try:
@@ -1127,7 +1148,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         try:
             return state.set_outline_settings(
                 data.get("code"),data.get("stroke"),
-                data.get("strokeWidth"),reset=data.get("reset",False),
+                data.get("strokeWidth"),reset=data.get("reset",False),dash=data.get("dash"),
                 document_token=data.get("documentToken"),
                 revision=data.get("revision"))
         except RuntimeError as exc:

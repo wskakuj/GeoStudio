@@ -2881,3 +2881,12 @@ body[data-theme="dark"] .inspector-recon-delta[data-sign="minus"]>strong {color:
 .recon-side-row-balance[data-sign="minus"] {color:#b72b35;}
 body[data-theme="dark"] .recon-side-row-balance[data-sign="plus"] {color:#64d78a;}
 body[data-theme="dark"] .recon-side-row-balance[data-sign="minus"] {color:#ff8589;}
+
+/* Code-wide dash preview and independent 5214 areas. */
+.outline-dash-preview {display:block;border:1px solid var(--ui-edge);border-radius:7px;background:var(--ui-panel);margin:7px 0;}
+#inspector-tab-compartments {grid-column:1 / -1;}
+.compartment-row[aria-pressed="true"] {outline:1px solid var(--ui-accent);background:var(--ui-accent-soft);}
+.compartment-detail,.compartment-number-form {display:grid;gap:8px;min-width:0;}
+.compartment-detail {border-top:1px solid var(--ui-edge);padding-top:10px;}
+.compartment-detail[hidden],.compartment-number-form[hidden] {display:none!important;}
+.compartment-detail h3 {margin:0;}
