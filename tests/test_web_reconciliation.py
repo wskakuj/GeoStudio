@@ -244,12 +244,16 @@ def test_ui_revision_filter_and_safe_markup():
     js=(static/"map.js").read_text("utf-8")
     for elem in ("tool-reconciliation","reconciliation-dialog","recon-file","recon-rows",
                  "recon-overlay","recon-save","inspector-reconciliation","recon-missing-shortcut",
-                 "recon-map-legend","recon-map-legend-filter","recon-map-legend-items"):
+                 "recon-map-legend","recon-map-legend-filter","recon-map-legend-items",
+                 "recon-inventory-card","recon-inventory-title","recon-inventory-pending","recon-file-pick"):
         assert f'id="{elem}"' in html
     assert 'link("tool-reconciliation",openReconciliation)' in js
     assert 'link("recon-missing-shortcut",showReconMissing5310)' in js
     assert "drawReconciliation(features);" in js
     assert "updateReconciliationInspector(detail);" in js
+    assert 'value="differences"' not in html
+    assert 'link("recon-file-pick"' in js
+    assert 'Nie wkreślona' in js
     node=shutil.which("node")
     if not node:
         pytest.skip("Node.js is required")
@@ -275,8 +279,6 @@ const state={edit:{documentToken:"doc",revision:4},
 const ui=new Function("$","state","requestDraw",part+";return {reconCurrent,reconFiltered,invalidateReconciliation,reconHa,reconMissingStats};")($,state,()=>{});
 $("recon-filter").value="all";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","2","4","5","6","7","8","9"]);
-$("recon-filter").value="differences";
-assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","4","5","6"]);
 $("recon-filter").value="plus";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","5"]);
 $("recon-search").value="5";
@@ -382,6 +384,62 @@ state.reconOverlay=true;ui.renderReconMapLegend();assert.equal(panel.hidden,fals
 state.edit.revision=2;ui.renderReconMapLegend();assert.equal(panel.hidden,true);
 state.edit.revision=1;ui.renderReconMapLegend();ui.invalidateReconciliation("Zmieniono mapę.");
 assert.equal(panel.hidden,true);
+"""
+    result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_reconciliation_inventory_state_and_inspector_delta():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    js=Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  // Revision-bound forest reconciliation."),
+                      text.indexOf("  // One click prepares and saves"));
+const nodes=new Map();
+const element=()=>({hidden:false,value:"",textContent:"",dataset:{},files:[],style:{},children:[],
+ append(...a){this.children.push(...a);},replaceChildren(){this.children=[];}});
+const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+const row={source:"Excel",fieldM2:980,lsM2:700,geoM2:800,differenceM2:100,
+ settledM2:700,status:"gain",warnings:[],canExport:true,fids:["f0"]};
+const state={edit:{documentToken:"doc",revision:1},reconciliation:{documentToken:"doc",revision:1},
+ reconByFid:new Map([["f0",row]]),inventoryName:"",inventoryCount:0};
+const ui=new Function("$","state","document","display",
+ part+";return {reconSourceUI,updateReconciliationInspector,reconLegendItems};")(
+ $,state,{createElement:element},String);
+ui.reconSourceUI();
+assert.equal($("recon-inventory-title").textContent,"Nie wczytano ewidencji");
+assert.equal($("recon-inventory-pending").hidden,true);
+$("recon-file").files=[{name:"Nowy.xls"}];ui.reconSourceUI();
+assert.equal($("recon-inventory-card").dataset.loaded,"false");
+assert.match($("recon-inventory-pending").textContent,/Nowy.xls/);
+state.inventoryName="Marianow.xlsx";state.inventoryCount=1025;
+$("recon-file").files=[];ui.reconSourceUI();
+assert.equal($("recon-inventory-title").textContent,"Ewidencja wczytana");
+assert.match($("recon-inventory-note").textContent,/Marianow.xlsx.*1025/);
+assert.equal($("recon-inventory-pending").hidden,true);
+$("recon-file").files=[{name:"Nowy.xls"}];ui.reconSourceUI();
+assert.match($("recon-inventory-note").textContent,/Marianow.xlsx/);
+assert.equal($("recon-inventory-pending").hidden,false);
+const select={code:"5216",id:"f0"},list=$("inspector-reconciliation-rows");
+ui.updateReconciliationInspector(select);
+assert.equal(list.children[0].children[1].textContent,"0,0980 ha");
+assert.equal(list.children[3].dataset.sign,"plus");
+assert.equal(list.children[3].children[1].textContent,"+0,0100 ha");
+row.differenceM2=-100;ui.updateReconciliationInspector(select);
+assert.equal(list.children[3].dataset.sign,"minus");
+assert.equal(list.children[3].children[1].textContent,"-0,0100 ha");
+row.differenceM2=null;row.status="unknown";row.canExport=false;ui.updateReconciliationInspector(select);
+assert.equal(list.children[3].dataset.sign,"unknown");
+assert.equal(list.children[3].children[1].textContent,"—");
+assert.equal(list.children[3].children[2].textContent,"Brak ewidencji");
+assert.deepEqual(ui.reconLegendItems([row]),[{color:"#9c5ed5",label:"Brak ewidencji"}]);
+ui.updateReconciliationInspector(null);assert.equal($("inspector-reconciliation").hidden,true);
 """
     result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr

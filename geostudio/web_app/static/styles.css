@@ -2823,3 +2823,28 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 #recon-map-legend-items {display:grid;gap:5px;}
 .recon-map-legend-row {display:flex;align-items:center;gap:7px;}
 .recon-map-legend-swatch {width:12px;height:12px;border-radius:3px;flex:0 0 12px;}
+
+/* Clear Excel import state and inspector area comparison. */
+.recon-inventory-card {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--ui-edge);border-radius:9px;padding:12px;background:var(--ui-panel);min-width:0;}
+.recon-inventory-card[data-loaded="true"] {border-left:4px solid #249f55;}
+.recon-inventory-info {flex:1 1 270px;min-width:0;display:grid;gap:4px;font-size:12px;color:var(--ui-muted);overflow-wrap:anywhere;}
+.recon-inventory-heading {display:flex;gap:8px;align-items:center;color:var(--ui-ink);font-size:14px;}
+.recon-inventory-icon {display:grid;place-items:center;flex:0 0 24px;height:24px;border:1px solid var(--ui-edge);border-radius:6px;font-size:15px;}
+.recon-inventory-card[data-loaded="true"] .recon-inventory-icon {background:#249f55;color:white;border-color:#249f55;}
+.recon-inventory-pending {color:var(--ui-ink);font-size:11px;}
+.recon-inventory-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.recon-inventory-actions .button {white-space:nowrap;}
+.inspector-recon-line {display:flex;justify-content:space-between;align-items:baseline;gap:7px;padding:7px 2px;border-bottom:1px solid var(--ui-edge);font-size:12px;min-width:0;}
+.inspector-recon-line span {color:var(--ui-muted);min-width:0;overflow-wrap:anywhere;}
+.inspector-recon-line strong {color:var(--ui-ink);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.inspector-recon-delta {display:grid;gap:4px;border:1px solid var(--ui-edge);border-left:4px solid #8997a4;background:var(--ui-panel);border-radius:7px;padding:10px;margin:6px 0;}
+.inspector-recon-delta>span {font-size:11px;color:var(--ui-muted);}
+.inspector-recon-delta>strong {font-size:21px;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--ui-ink);}
+.inspector-recon-delta[data-sign="plus"] {border-left-color:#249f55;}
+.inspector-recon-delta[data-sign="minus"] {border-left-color:#d94848;}
+.inspector-recon-delta[data-sign="plus"]>strong {color:#17723d;}
+.inspector-recon-delta[data-sign="minus"]>strong {color:#b72b35;}
+body[data-theme="dark"] .inspector-recon-delta[data-sign="plus"]>strong {color:#64d78a;}
+body[data-theme="dark"] .inspector-recon-delta[data-sign="minus"]>strong {color:#ff8589;}
+.inspector-recon-delta .inspector-recon-status {font-weight:650;color:var(--ui-ink);}
+.inspector-recon-settled {border-bottom:0;}
