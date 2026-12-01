@@ -12,7 +12,8 @@ def test_area_panel_markup_and_js():
     html=(STATIC/"index.html").read_text(encoding="utf-8")
     for name in ("inspector-tab-compartments","inspector-pane-compartments",
                  "compartment-overlay","compartment-rows","compartment-select-divisions",
-                 "compartment-add-number","outline-style-dash","outline-style-preview"):
+                 "compartment-add-number","outline-style-dash","outline-style-preview",
+                 "compartment-pick","compartment-isolate","tool-compartments","compartment-chip"):
         assert f'id="{name}"' in html
     node=shutil.which("node")
     if not node:
@@ -39,10 +40,11 @@ const pending=[],paint=[];
 const api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));
 const ctx={save(){},restore(){},fill(){},stroke(){}};
 const ui=new Function("$","state","document","display","reconHa","api","requestDraw","scheduleViewport",
- "setTool","updateSelectionCount","selectFeature","inform","ctx","addPath","boundsFromViewport","isInView",
- part+";return {compartmentCurrent,invalidateCompartmentAreas,refreshCompartmentAreas,focusCompartmentArea,selectCompartmentDivisions,renderCompartmentAreas,drawCompartmentAreas};")(
+ "setTool","updateSelectionCount","selectFeature","inform","ctx","addPath","boundsFromViewport","isInView","containsPoint",
+ part+";return {compartmentCurrent,invalidateCompartmentAreas,refreshCompartmentAreas,focusCompartmentArea,selectCompartmentDivisions,renderCompartmentAreas,drawCompartmentAreas,pickCompartmentArea,setCompartmentIsolation};")(
  $,state,{createElement:element},String,n=>(n/10000).toFixed(4),api,()=>{},()=>{},
- ()=>{},()=>{},async id=>{state.active=id;},()=>{},ctx,g=>paint.push(g),()=>[-100,-100,100,100],()=>true);
+ ()=>{},()=>{},async id=>{state.active=id;},()=>{},ctx,g=>paint.push(g),()=>[-100,-100,100,100],()=>true,
+ (ring,x,y)=>x>Math.min(...ring.map(p=>p[0]))&&x<Math.max(...ring.map(p=>p[0]))&&y>Math.min(...ring.map(p=>p[1]))&&y<Math.max(...ring.map(p=>p[1])));
 (async()=>{
  const old=ui.refreshCompartmentAreas();
  state.edit.revision=2;ui.invalidateCompartmentAreas();
@@ -63,8 +65,19 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  state.exporting=true;ui.drawCompartmentAreas();assert.equal(paint.length,2);
  state.exporting=false;ui.focusCompartmentArea(second);
  assert.equal($("compartment-number-form").hidden,true);
+ ui.setCompartmentIsolation(true);
+ assert.deepEqual([...state.compartmentIsolation],["f2","f3"]);
+ assert.equal(state.active,null);
+ assert.equal(state.pinned.size,0);
+ state.compartmentPicking=true;assert.equal(ui.pickCompartmentArea({x:20,y:-20}),true);
+ assert.equal(state.compartmentSelected,"area-1");
+ assert.deepEqual([...state.compartmentIsolation],["f1","f3"]);
+ state.inspectorTab="object";
+ ui.drawCompartmentAreas();assert.equal(paint.length,4);
+ state.inspectorTab="compartments";
  state.edit.revision=3;ui.invalidateCompartmentAreas();
- ui.drawCompartmentAreas();assert.equal(paint.length,2);
+ assert.equal(state.compartmentIsolation,null);
+ ui.drawCompartmentAreas();assert.equal(paint.length,4);
  assert.equal($("compartment-results").hidden,true);
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """

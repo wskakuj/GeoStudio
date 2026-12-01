@@ -5791,7 +5791,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function isVisible(feature) {
     return state.visibleLayers.has(feature.layer) &&
-           !(feature.code==="5310"&&state.compartmentIsolation&&!state.compartmentIsolation.has(feature.id)) &&
+           !(!state.exporting&&feature.code==="5310"&&state.compartmentIsolation&&!state.compartmentIsolation.has(feature.id)) &&
            !(feature.grade && state.hiddenGrades.has(feature.grade)) &&
            !(feature.layer==="Użytki" &&
              state.hiddenLandUses.has(feature.landUse||""));
@@ -6021,11 +6021,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       // The neighbor that moves together with a dragged corner cannot be
       // the snap target of its own OLD, stationary boundary.
       if(state.vertexDrag&&linkedNodeFeature(feature)){
+        const junctionTolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.002;
         const activePoint=editableVertices()[state.vertexDrag.index];
         if(activePoint){
           const original=nativeWorldPoint(activePoint), bb=feature.bbox;
-          if(original.x>=bb[0]-.002&&original.x<=bb[2]+.002&&
-             original.y>=bb[1]-.002&&original.y<=bb[3]+.002&&
+          if(original.x>=bb[0]-junctionTolerance&&original.x<=bb[2]+junctionTolerance&&
+             original.y>=bb[1]-junctionTolerance&&original.y<=bb[3]+junctionTolerance&&
              sameCodeNeighborPreview(feature,original,original))
             continue;
         }
@@ -6058,8 +6059,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const active=editableVertices()[state.vertexDrag?.index];
       if(active){
         const original=nativeWorldPoint(active);
+        const junctionTolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.002;
         if(Math.hypot(original.x-match.point.x,
-                      original.y-match.point.y)<=.002)
+                      original.y-match.point.y)<=junctionTolerance)
           return {point:world,kind:null,code:null};
       }
     }
@@ -6098,12 +6100,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // A neighbor may not have a vertex at the shared T-junction yet; the
     // backend inserts it at the original point before the move.
     let touched=false;
+    const tolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.0015;
     const parts=feature.geometry.map(part=>{
       let changed=false;
       const changedPart=[];
       for(let i=0;i<part.length;i++){
         const node=part[i];
-        const near=Math.hypot(node[0]-source.x,node[1]-source.y)<=.0015;
+        const near=Math.hypot(node[0]-source.x,node[1]-source.y)<=tolerance;
         if(near){
           changedPart.push([destination.x,destination.y]);
           changed=true;
@@ -6116,7 +6119,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
               const px=prev[0]+Math.max(0,Math.min(1,t))*dx;
               const py=prev[1]+Math.max(0,Math.min(1,t))*dy;
               if(t>0&&t<1&&
-                 Math.hypot(px-source.x,py-source.y)<=.0015&&
+                 Math.hypot(px-source.x,py-source.y)<=tolerance&&
                  Math.hypot(px-prev[0],py-prev[1])>.005&&
                  Math.hypot(px-node[0],py-node[1])>.005){
                 changedPart.push([destination.x,destination.y]);
@@ -6158,11 +6161,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const drag=state.vertexDrag;
     if(drag){
       const source=nativeWorldPoint(points[drag.index]);
+      const junctionTolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.002;
       for(const feature of state.features){
         if(feature.id===drag.fid||!linkedNodeFeature(feature)||!isVisible(feature))
           continue;
-        if(source.x<feature.bbox[0]-.002||source.x>feature.bbox[2]+.002||
-           source.y<feature.bbox[1]-.002||source.y>feature.bbox[3]+.002)
+        if(source.x<feature.bbox[0]-junctionTolerance||source.x>feature.bbox[2]+junctionTolerance||
+           source.y<feature.bbox[1]-junctionTolerance||source.y>feature.bbox[3]+junctionTolerance)
           continue;
         const preview=sameCodeNeighborPreview(feature,source,drag.preview);
         if(preview){
@@ -6682,7 +6686,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function focusCompartmentArea(area,zoom=true){
     if(!compartmentCurrent()||state.editBusy||!state.compartmentReport.areas.includes(area))return;
     state.compartmentSelected=area.id;state.compartmentPicking=false;
-    if(state.compartmentIsolation)state.compartmentIsolation=new Set([...area.divisionIds,...area.crossingIds]);
+    if(state.compartmentIsolation)replaceCompartmentIsolation(area);
     $("compartment-number").value=area.suggestions.length===1?area.suggestions[0]:"";
     if(zoom){
       const b=area.bounds,w=Math.max(.2,b[2]-b[0]),h=Math.max(.2,b[3]-b[1]);
@@ -6719,9 +6723,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     renderCompartmentAreas();
     if(next)inform("Kliknij wnętrze obszaru na mapie.");
   }
+  function replaceCompartmentIsolation(area){
+    state.compartmentIsolation=area?new Set([...area.divisionIds,...area.crossingIds]):null;
+    // Do not leave an invisible selection that a later bulk edit could use.
+    if(area&&(state.active||state.pinned?.size)){
+      state.pinned.clear();state.lastPick=null;selectFeature(null);
+    }
+  }
   function setCompartmentIsolation(enabled){
-    const area=compartmentArea();
-    state.compartmentIsolation=enabled&&area?new Set([...area.divisionIds,...area.crossingIds]):null;
+    replaceCompartmentIsolation(enabled?compartmentArea():null);
     renderCompartmentAreas();requestDraw();
   }
   async function selectCompartmentDivisions(){

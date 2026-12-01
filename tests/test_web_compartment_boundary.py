@@ -191,3 +191,35 @@ def test_area_api_validates_revision_and_does_not_modify_source_on_read():
         valid={**q,"areaId":"area-1","text":"70"}
         assert c.post("/api/compartments/number",headers=headers,json=valid).status_code==200
         assert c.get("/api/compartments",params=q,headers=headers).status_code==409
+
+
+def test_moved_line_closes_partition_and_report_updates():
+    ws=setup(MapBuilder().object("5214","OUTSIDE",{},
+                     [(0,0),(100,0),(100,100),(0,100)]))
+    result=line(ws,[(50,1),(50,100)])
+    fid=result["createdIds"][0]
+    old=ws.compartment_areas(**auth(ws))
+    assert len(old["areas"])==1
+    assert old["diagnostics"]["danglingSegments"]>0
+    moved=ws.move_vertex(fid,0,50,0,shared=False,**auth(ws))
+    assert moved["sourceCode"]=="5214"
+    report=ws.compartment_areas(**auth(ws))
+    assert len(report["areas"])==2
+    assert report["diagnostics"]["boundaries"]==2
+    assert report["diagnostics"]["danglingSegments"]==0
+    assert sum(a["areaM2"] for a in report["areas"])==10000
+    ws.step_history("undo",**auth(ws))
+    assert len(ws.compartment_areas(**auth(ws))["areas"])==1
+
+
+def test_tiny_rounding_sliver_belongs_to_single_area_not_crossing():
+    ws=setup(MapBuilder().object("5214","OUTSIDE",{},
+                      [(0,0),(100,0),(100,100),(0,100)])
+        .object("5214","DIVIDER",{},[(50,0),(50,100)],closed=False)
+        .object("5310","ALMOST",{"A1":"a"},[(40,20),(50.003,20),(50.003,40),(40,40)])
+        .object("5310","CROSS",{"A1":"b"},[(49,60),(51,60),(51,80),(49,80)]))
+    report=ws.compartment_areas(**auth(ws))
+    assert len(report["areas"])==2
+    assert report["areas"][0]["divisionIds"]==["f2"]
+    assert report["areas"][1]["divisionIds"]==[]
+    assert all(row["crossingIds"]==["f3"] for row in report["areas"])
