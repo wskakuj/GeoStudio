@@ -14,7 +14,7 @@ def test_apply_underlay_cannot_die_silently():
 def test_dialog_stays_open_to_show_status():
     """Zamykanie okna ukrywało status i błąd Geoportalu."""
     assert 'const dialog=$("underlay-dialog");\n    if(dialog?.open)dialog.close();' not in JS
-    assert "Krycie i widoczność ustawisz w panelu Rastry." in JS
+    assert "Krycie i widoczność ustawisz w panelu Rastry i WMS’y." in JS
 
 
 def test_opacity_updates_every_wms_entry():

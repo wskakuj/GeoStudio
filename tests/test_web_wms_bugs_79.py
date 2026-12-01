@@ -36,7 +36,7 @@ def test_dialog_informs_where_to_change_opacity():
     """Okno zostaje otwarte (widać status i błędy), ale mówi, gdzie zmienić krycie."""
     start = JS.index("function applyUnderlayUnsafe(){")
     block = JS[start:start + 2600]
-    assert "Krycie i widoczność ustawisz w panelu Rastry." in block
+    assert "Krycie i widoczność ustawisz w panelu Rastry i WMS’y." in block
 
 
 def test_tiles_keep_the_archive_date(monkeypatch):

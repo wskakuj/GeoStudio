@@ -71,6 +71,7 @@
     reconPainted:[],reconStalePaint:[],reconViewportRevision:null,reconViewportToken:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
     compartmentReport:null,compartmentSelected:null,compartmentRequest:0,compartmentLoading:false,compartmentTimer:null,compartmentFailed:null,compartmentCustomDash:null,
+    compartmentEnabled:false,compartmentIsolation:null,compartmentPicking:false,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:"",
     blockRectPicking:false,blockRectDrag:null
@@ -93,10 +94,11 @@
   const underlays = [];
   let underlaySerial = 0;
   function underlayTitle(item){
+    if(item.quickTitle)return item.quickTitle;
     return "WMS: "+item.title+(item.layer&&item.title.indexOf(item.layer)<0?" ("+item.layer+")":"");
   }
   function activeUnderlay(){
-    return underlays.find(item=>item.id===underlay.activeId)||underlays[underlays.length-1]||null;
+    return underlays.find(item=>item.id===underlay.activeId&&item.visible)||underlays.filter(item=>item.visible).at(-1)||null;
   }
   const raster = {
     image:null,affine:null,epsg:null,boundEPSG:null,opacity:.72,name:"",
@@ -203,7 +205,10 @@
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
       state.inventoryName="";state.inventoryCount=0;
-      state.inspectorTab="object";
+      state.inspectorTab="object";state.compartmentEnabled=false;
+      state.compartmentIsolation=null;state.compartmentPicking=false;
+      if($("compartment-overlay"))$("compartment-overlay").checked=true;
+      if($("compartment-chip"))$("compartment-chip").hidden=true;
       state.exportAreaBounds=null;state.exportAreaPicking=false;
       state.exportAreaDrag=null;
     }
@@ -257,7 +262,7 @@
     scheduleRecovery();
     if(state.reconAutoConfig&&!reconCurrent())scheduleReconAuto();
     if(state.inspectorTab==="reconciliation")renderReconSidebar();
-    if(state.inspectorTab==="compartments")scheduleCompartmentAreas();
+    if(state.inspectorTab==="compartments"||state.compartmentEnabled)scheduleCompartmentAreas();
   }
   function scheduleRecovery() {
     clearTimeout(recoveryTimer);
@@ -726,7 +731,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     quality.hidden = !!meta.checksumValid;
     quality.textContent = meta.checksumValid ? "✓ CHK poprawna" : "⚠ CHK niezgodna";
     quality.classList.toggle("warning", !meta.checksumValid);
-    renderLayers(); updateInspector(); fitToMap(); updateSelectionCount();
+    renderLayers(); renderRasterLayers(); updateInspector(); fitToMap(); updateSelectionCount();
     restoreCalibrations();
     cartographyMessage({libraries:meta.cartographicLibraries});
     inform("Wczytano " + display(meta.objectCount) +
@@ -3605,7 +3610,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const rasterReady=[...raster.layers,...(raster.image?[rasterEntry()]:[])]
       .some(item=>rasterCanShow(item));
     const active=[];
-    if(underlay.enabled)active.push("WMS · EPSG:"+underlay.epsg);
+    if(underlays.some(item=>item.visible))active.push("WMS/WMTS · EPSG:"+underlay.epsg);
     if(rasterReady)active.push("Raster lokalny");
     $("underlay-chip").textContent=active.join(" + ")||"Bez podkładu";
   }
@@ -3618,7 +3623,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(id){
       const index=underlays.findIndex(item=>item.id===id);
       if(index>=0)underlays.splice(index,1);
-      if(underlay.activeId===id)underlay.activeId=underlays[underlays.length-1]?.id||null;
+      if(underlay.activeId===id)underlay.activeId=underlays.filter(item=>item.visible).at(-1)?.id||null;
     }else{
       underlays.length=0;underlay.activeId=null;
     }
@@ -3626,7 +3631,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(underlay.abort)underlay.abort.abort();
     underlay.abort=null;underlay.loading=false;
     underlay.image=null;underlay.bounds=null;
-    underlay.enabled=underlays.length>0;
+    underlay.enabled=underlays.some(item=>item.visible);
     if(!underlay.enabled){underlay.layer="";underlay.epsg=null;}
     if($("underlay-summary"))
       updateUnderlayStatus(targets.length>1?"Usunięto podkłady WMS.":
@@ -3817,7 +3822,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(!item.epsg||Number(chosen)===item.epsg)
         item.boundEPSG=chosen;
     }
-    if(underlay.enabled)removeUnderlay();
+    if(underlay.enabled||underlays.some(item=>item.layer||item.activating))removeUnderlay();
     if(raster.image||raster.layers.length)
       rasterInfo("Zaktualizowano EPSG bieżącej mapy. Rastry z wizualną "+
         "kalibracją XY pozostają widoczne; GeoTIFF wymaga zgodnego EPSG.");
@@ -3998,7 +4003,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         const failed=visible.filter(item=>item.error).length;
         const elapsed=Math.round(performance.now()-started);
         updateUnderlayStatus(!visible.length?"Podkłady ukryte.":failed
-          ?"Podkład: "+failed+" błąd(y) pobierania — szczegóły w panelu Rastry."
+          ?"Podkład: "+failed+" błąd(y) pobierania — szczegóły w panelu Rastry i WMS’y."
           :ready===visible.length
             ?"Podkład gotowy · EPSG:"+underlay.epsg+" · "+elapsed+" ms"
             :"Pobieranie obrazu dla EPSG:"+underlay.epsg+"…");
@@ -4032,7 +4037,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function cancelUnderlayRequest(item){
     item.ticket++;
     if(item.abort)item.abort.abort();
-    item.abort=null;item.request=null;item.loading=false;
+    item.abort=null;item.request=null;item.loading=false;item.activating=false;
   }
   async function refreshUnderlayItem(item,bounds,size,documentToken,visibleBounds){
     const density=underlayDensity(bounds,size);
@@ -4155,6 +4160,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // NOWĄ warstwę na stos (poprzednie zostają).
     let item=underlays.find(entry=>entry.preset===preset&&entry.layer===layer&&
                                    entry.epsg===epsg);
+    // The pinned service starts as an empty slot. A manual addition of
+    // that service fills it instead of creating a duplicate row.
+    if(!item)item=underlays.find(entry=>entry.quickPreset===preset&&!entry.layer);
     if(!item){
       item={kind:"wms",id:"wms"+(++underlaySerial),preset,layer,epsg,title,
             url:chosenUrl,time:chosenTime,
@@ -4165,6 +4173,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       underlays.push(item);
     }else{
       item.kind="wms";
+      item.layer=layer;item.epsg=epsg;
       item.url=chosenUrl;
       item.time=chosenTime;
       item.title=title;
@@ -4179,7 +4188,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     renderRasterLayers();
     scheduleUnderlayRefresh(true);
     // Okna NIE zamykamy — widać w nim status i ewentualny błąd Geoportalu.
-    inform("Podkład dodany. Krycie i widoczność ustawisz w panelu Rastry.");
+    inform("Podkład dodany. Krycie i widoczność ustawisz w panelu Rastry i WMS’y.");
   }
   function paintUnderlay(){
     if(!underlay.enabled)return;
@@ -4445,11 +4454,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const list=$("raster-layers-list");
     if(!list)return;
     list.replaceChildren();
+    ensureQuickUnderlays();
     const items=[];
     for(const item of underlays)
       items.push({kind:"wms",id:item.id,title:underlayTitle(item),
-        visible:item.visible,opacity:item.opacity,
+        quick:!!item.quickPreset,visible:item.visible||!!item.activating,opacity:item.opacity,
         status:item.error?("Błąd: "+item.error):
+          item.activating?"Pobieranie listy warstw…":
+          !item.visible?"Wyłączony":
           item.loading?"Odświeżanie obrazu…":
           item.image?"Połączono":"Ładowanie…"});
     for(const item of [...raster.layers,...(raster.image?[rasterEntry()]:[])])
@@ -4467,17 +4479,22 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const head=document.createElement("div");head.className="raster-layer-head";
       const checkbox=document.createElement("input");checkbox.type="checkbox";
       checkbox.checked=item.visible;checkbox.setAttribute("aria-label","Widoczność "+item.title);
+      if(item.quick&&!state.meta)checkbox.disabled=true;
       checkbox.addEventListener("change",()=>{
         if(item.kind==="wms"){
           const target=underlays.find(entry=>entry.id===item.id);
           if(target){
+            if(target.quickPreset){setQuickUnderlayVisible(target,checkbox.checked);return;}
             target.visible=checkbox.checked;
             if(target.visible){
               target.retryAfter=0;target.error="";
               underlay.activeId=target.id;
+              underlay.epsg=target.epsg;underlay.preset=target.preset;underlay.layer=target.layer;
               scheduleUnderlayRefresh(true);
             }else{
               clearTimeout(target.timer);cancelUnderlayRequest(target);
+              underlay.enabled=underlays.some(entry=>entry.visible);
+              if(!underlay.enabled)updateUnderlayStatus("Podkłady ukryte.");
             }
           }
         }else {
@@ -4528,7 +4545,99 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
           renderRasterLayers();requestDraw();
         }
       });
-      actions.append(remove);root.append(actions);list.append(root);
+      if(!item.quick)actions.append(remove);
+      root.append(actions);list.append(root);
+    }
+  }
+  function ensureQuickUnderlays(){
+    // These are permanent *local* slots. Merely displaying them never
+    // calls GetCapabilities/GetMap/GetTile or schedules a request.
+    const specs=[
+      {preset:"standard_wmts",title:"Geoportal · Ortofotomapa standardowa (WMTS)",opacity:.75},
+      {preset:"kieg",title:"GUGiK · Granice i numery działek (WMS)",opacity:1}
+    ];
+    for(const spec of specs){
+      let item=underlays.find(x=>x.quickPreset===spec.preset);
+      if(item)continue;
+      item=underlays.find(x=>x.preset===spec.preset);
+      if(!item){
+        item={kind:"wms",id:"quick-"+spec.preset,preset:spec.preset,layer:"",epsg:null,
+          title:spec.title,url:"",time:"",opacity:spec.opacity,visible:false,loading:false,
+          activating:false,image:null,bounds:null,ticket:0,timer:null,abort:null,error:""};
+        underlays.push(item);
+      }
+      item.quickPreset=spec.preset;item.quickTitle=spec.title;
+    }
+  }
+  function quickUnderlayLayer(preset,layers,epsg){
+    const supported=(Array.isArray(layers)?layers:[]).filter(layer=>
+      typeof layer.id==="string"&&layer.id&&Array.isArray(layer.epsg)&&layer.epsg.includes(epsg));
+    if(preset==="kieg")return supported.find(layer=>layer.id==="dzialki,numery_dzialek")||null;
+    // The service's published identifier is authoritative. Prefer Raster
+    // when advertised; do not hardcode a layer name or request an unsupported CRS.
+    return supported.find(layer=>layer.id.toLowerCase()==="raster")||
+      supported.find(layer=>/ortofoto|ortho/i.test(layer.title||layer.id))||
+      supported[0]||null;
+  }
+  async function setQuickUnderlayVisible(item,enabled){
+    if(!underlays.includes(item)||!item.quickPreset)return;
+    cancelUnderlayRequest(item);
+    item.retryAfter=0;item.error="";
+    if(!enabled){
+      item.visible=false;
+      underlay.enabled=underlays.some(entry=>entry.visible);
+      if(!underlay.enabled)updateUnderlayStatus("Podkłady ukryte.");
+      renderRasterLayers();requestDraw();
+      return;
+    }
+    const token=state.edit?.documentToken,epsg=Number(state.mapEPSG||$("underlay-epsg")?.value);
+    if(!state.meta||!token||![2180,2176,2177,2178,2179].includes(epsg)){
+      item.visible=false;item.error="Ustaw układ współrzędnych mapy w Podkłady → Układy EPSG.";
+      renderRasterLayers();inform(item.error,true);return;
+    }
+    const activate=()=>{
+      item.visible=true;item.activating=false;item.error="";
+      underlay.activeId=item.id;underlay.enabled=true;
+      underlay.preset=item.preset;underlay.layer=item.layer;underlay.epsg=item.epsg;
+      renderRasterLayers();requestDraw();scheduleUnderlayRefresh(true);
+    };
+    if(item.layer&&item.epsg===epsg){activate();return;}
+    item.visible=false;item.activating=true;
+    const controller=new AbortController(),ticket=item.ticket;
+    item.abort=controller;
+    const current=()=>underlays.includes(item)&&item.ticket===ticket&&
+      token===state.edit?.documentToken&&Number(state.mapEPSG||$("underlay-epsg")?.value)===epsg;
+    renderRasterLayers();
+    let timeout=null,onAbort=null;
+    try{
+      const deadline=new Promise((_,reject)=>{
+        onAbort=()=>reject(Object.assign(Error("Anulowano pobieranie warstw."),{name:"AbortError"}));
+        controller.signal.addEventListener("abort",onAbort,{once:true});
+        timeout=setTimeout(()=>{
+          reject(Error("Nie udało się pobrać listy warstw w 40 s. Włącz ponownie, aby ponowić."));
+          controller.abort();
+        },40000);
+      });
+      const response=await Promise.race([api("/api/underlay/wms/layers?"+new URLSearchParams({preset:item.preset}),
+        {signal:controller.signal}),deadline]);
+      if(!current())return;
+      const layer=quickUnderlayLayer(item.preset,response.layers,epsg);
+      if(!layer)throw Error("Brak warstwy zgodnej z EPSG:"+epsg+".");
+      item.layer=layer.id;item.epsg=epsg;item.image=null;item.bounds=null;
+      item.abort=null;
+      activate();
+    }catch(error){
+      if(!current()||error.name==="AbortError")return;
+      item.visible=false;item.error=error.message||"Nie udało się pobrać podkładu.";
+      inform("Podkład: "+item.error,true);
+    }finally{
+      clearTimeout(timeout);
+      if(onAbort)controller.signal.removeEventListener("abort",onAbort);
+      if(current()){
+        item.activating=false;
+        if(item.abort===controller)item.abort=null;
+        renderRasterLayers();
+      }
     }
   }
   function parseWorldFileText(source){
@@ -5508,11 +5617,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       :"Wspólne węzły: wyłączone";
     $("geometry-help").textContent="P · Aktywny kod: "+code+
       ". Środkowy przycisk myszy lub Delete usuwa węzeł; przeciągnij, żeby przesunąć; "+
-      "dwuklik na krawędzi dodaje węzeł. Pusty trójkątny otwór zniknie po usunięciu węzła; gdy zaznaczona enklawa ma trzy węzły, kolejne usunięcie węzła usuwa ją i wypełnia otwór. "+link+". Inne kody bez zmian.";
+      "dwuklik na krawędzi dodaje węzeł. "+
+      (state.detail?.lineNodeEditable?"Linia musi zachować co najmniej dwa węzły; wspólne węzły zachowują połączenia tego samego kodu. ":
+        "Pusty trójkątny otwór zniknie po usunięciu węzła; gdy zaznaczona enklawa ma trzy węzły, kolejne usunięcie węzła usuwa ją i wypełnia otwór. ")+link+". Inne kody bez zmian.";
   }
   function updateDeleteNodeButton() {
-    const enabled=state.tool==="nodes"&&state.meta&&state.detail?.closed&&
-      state.selectedVertex!==null&&!state.editBusy;
+    const enabled=state.tool==="nodes"&&state.meta&&(state.detail?.closed||state.detail?.lineNodeEditable)&&
+      !state.detail?.geometryTruncated&&state.selectedVertex!==null&&!state.editBusy;
     $("tool-delete-node").disabled=!enabled;
     $("tool-delete-node").title=enabled
       ?"Usuń węzeł nr "+(state.selectedVertex+1)+" (Delete)"
@@ -5526,6 +5637,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       closeDrawingAttributes(null,true);state.drawPoints=[];state.lineEditId=null;
     }
     state.tool=tool;
+    if(tool!=="select"&&state.compartmentPicking){
+      state.compartmentPicking=false;
+      if($("compartment-pick"))$("compartment-pick").setAttribute("aria-pressed","false");
+    }
     state.hoverInsert=null;
     if(tool!=="nodes")state.selectedVertex=null;
     if(tool!=="labels")state.labelSelected=null;
@@ -5551,8 +5666,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       ["link","float-link"]
     ])$(id).classList.toggle("active",name===tool||
       (name==="line"&&tool==="line-edit"));
-    if(tool==="nodes"&&(!state.detail||!state.detail.closed))
-      inform("Tryb P: wybierz zamknięty poligon i przeciągnij jego węzeł.");
+    if(tool==="nodes"&&(!state.detail||(!state.detail.closed&&!state.detail.lineNodeEditable)))
+      inform("Tryb P: wybierz poligon lub linię (np. 5214) i przeciągnij węzeł.");
     else if(tool==="nodes")
       inform("Tryb P: przeciągnij węzeł lub kliknij go kółkiem myszy, aby usunąć. Ctrl+Z cofa zmianę.");
     else if(tool==="link")
@@ -5676,6 +5791,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function isVisible(feature) {
     return state.visibleLayers.has(feature.layer) &&
+           !(!state.exporting&&feature.code==="5310"&&state.compartmentIsolation&&!state.compartmentIsolation.has(feature.id)) &&
            !(feature.grade && state.hiddenGrades.has(feature.grade)) &&
            !(feature.layer==="Użytki" &&
              state.hiddenLandUses.has(feature.landUse||""));
@@ -5836,10 +5952,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return {x:point.y,y:-point.x};
   }
   function editableVertices() {
-    if(!state.detail||!state.detail.closed||state.detail.geometryTruncated)
+    if(!state.detail||(!state.detail.closed&&!state.detail.lineNodeEditable)||state.detail.geometryTruncated)
       return [];
     const pts=state.detail.points||[];
-    return pts.length>1?pts.slice(0,-1):[];
+    return pts.length>1?(state.detail.lineNodeEditable?pts:pts.slice(0,-1)):[];
   }
   function editableVertexParts(){
     const pts=editableVertices();
@@ -5861,11 +5977,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function closestEditableSegment(screen, radius=9) {
     // Use native, full-precision P order from the selected object, NEVER
     // visually-overlapping features from another code. Closing edge included.
-    if(!state.detail?.closed||state.detail.geometryTruncated)return null;
+    if((!state.detail?.closed&&!state.detail?.lineNodeEditable)||state.detail.geometryTruncated)return null;
     const pts=state.detail.points||[];
     let best=null;
-    for(const i of editableVertexParts().flat()){
-      if(pts[i].type===0)continue; // no hidden P0 component connector
+    const segments=Array.isArray(state.detail.segmentIndices)?state.detail.segmentIndices:
+      editableVertexParts().flat();
+    for(const i of segments){
+      if(!pts[i]||!pts[i+1]||pts[i].type===0)continue; // no hidden P0 component connector
       const a=nativeWorldPoint(pts[i]),b=nativeWorldPoint(pts[i+1]);
       const pa=worldToScreen(a.x,a.y),pb=worldToScreen(b.x,b.y);
       const dx=pb.x-pa.x,dy=pb.y-pa.y;
@@ -5903,11 +6021,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       // The neighbor that moves together with a dragged corner cannot be
       // the snap target of its own OLD, stationary boundary.
       if(state.vertexDrag&&linkedNodeFeature(feature)){
+        const junctionTolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.002;
         const activePoint=editableVertices()[state.vertexDrag.index];
         if(activePoint){
           const original=nativeWorldPoint(activePoint), bb=feature.bbox;
-          if(original.x>=bb[0]-.002&&original.x<=bb[2]+.002&&
-             original.y>=bb[1]-.002&&original.y<=bb[3]+.002&&
+          if(original.x>=bb[0]-junctionTolerance&&original.x<=bb[2]+junctionTolerance&&
+             original.y>=bb[1]-junctionTolerance&&original.y<=bb[3]+junctionTolerance&&
              sameCodeNeighborPreview(feature,original,original))
             continue;
         }
@@ -5940,8 +6059,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const active=editableVertices()[state.vertexDrag?.index];
       if(active){
         const original=nativeWorldPoint(active);
+        const junctionTolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.002;
         if(Math.hypot(original.x-match.point.x,
-                      original.y-match.point.y)<=.002)
+                      original.y-match.point.y)<=junctionTolerance)
           return {point:world,kind:null,code:null};
       }
     }
@@ -5951,6 +6071,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function linkedNodeFeature(feature,enclaveOnly=false){
     if(feature.code!==state.detail?.code||feature.id===state.active)return false;
     if(state.sharedNodes&&!enclaveOnly)return true;
+    if(state.detail?.lineNodeEditable)return false;
     const parts=editableVertexParts(),drag=state.vertexDrag;
     if(!drag||(parts.length<2&&feature.geometry.length<2))return false;
     const ring=parts.find(part=>part.includes(drag.index));
@@ -5979,12 +6100,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // A neighbor may not have a vertex at the shared T-junction yet; the
     // backend inserts it at the original point before the move.
     let touched=false;
+    const tolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.0015;
     const parts=feature.geometry.map(part=>{
       let changed=false;
       const changedPart=[];
       for(let i=0;i<part.length;i++){
         const node=part[i];
-        const near=Math.hypot(node[0]-source.x,node[1]-source.y)<=.0015;
+        const near=Math.hypot(node[0]-source.x,node[1]-source.y)<=tolerance;
         if(near){
           changedPart.push([destination.x,destination.y]);
           changed=true;
@@ -5997,7 +6119,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
               const px=prev[0]+Math.max(0,Math.min(1,t))*dx;
               const py=prev[1]+Math.max(0,Math.min(1,t))*dy;
               if(t>0&&t<1&&
-                 Math.hypot(px-source.x,py-source.y)<=.0015&&
+                 Math.hypot(px-source.x,py-source.y)<=tolerance&&
                  Math.hypot(px-prev[0],py-prev[1])>.005&&
                  Math.hypot(px-node[0],py-node[1])>.005){
                 changedPart.push([destination.x,destination.y]);
@@ -6019,7 +6141,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const drag=state.vertexDrag;
     if(!drag)return;
     drag.follow=null;
-    if(ev.altKey||!state.snapEnabled||editableVertexParts().length!==1||
+    if(state.detail?.lineNodeEditable||ev.altKey||!state.snapEnabled||editableVertexParts().length!==1||
        state.features.some(f=>f.id!==drag.fid&&f.geometry.length>1&&linkedNodeFeature(f,true)))return;
     boundaryTimer=setTimeout(()=>{
       if(state.vertexDrag!==drag||state.active!==drag.fid||state.tool!=="nodes"||!state.snapEnabled)return;
@@ -6033,17 +6155,18 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     },650);
   }
   function drawVertexTool() {
-    if(state.tool!=="nodes"||!state.detail?.closed)return;
+    if(state.tool!=="nodes"||(!state.detail?.closed&&!state.detail?.lineNodeEditable))return;
     const points=editableVertices();
     if(!points.length)return;
     const drag=state.vertexDrag;
     if(drag){
       const source=nativeWorldPoint(points[drag.index]);
+      const junctionTolerance=state.detail?.lineNodeEditable&&state.detail.code==="5214"?.005:.002;
       for(const feature of state.features){
         if(feature.id===drag.fid||!linkedNodeFeature(feature)||!isVisible(feature))
           continue;
-        if(source.x<feature.bbox[0]-.002||source.x>feature.bbox[2]+.002||
-           source.y<feature.bbox[1]-.002||source.y>feature.bbox[3]+.002)
+        if(source.x<feature.bbox[0]-junctionTolerance||source.x>feature.bbox[2]+junctionTolerance||
+           source.y<feature.bbox[1]-junctionTolerance||source.y>feature.bbox[3]+junctionTolerance)
           continue;
         const preview=sameCodeNeighborPreview(feature,source,drag.preview);
         if(preview){
@@ -6058,13 +6181,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(drag){
       ctx.beginPath();
-      for(const part of editableVertexParts()){
+      for(const [partIndex,part] of editableVertexParts().entries()){
         part.forEach((i,j)=>{
           const world=i===drag.index?drag.preview:nativeWorldPoint(points[i]);
           const p=worldToScreen(world.x,world.y);
           if(j===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);
         });
-        ctx.closePath();
+        if(state.detail.lineNodeEditable?state.detail.vertexPartClosed?.[partIndex]:state.detail.closed)
+          ctx.closePath();
       }
       ctx.strokeStyle="#0b958b";
       ctx.lineWidth=2.2;
@@ -6125,7 +6249,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
   }
   async function insertVertexAtSegment(segment) {
-    if(state.editBusy||!state.edit||!state.active||!state.detail?.closed)
+    if(state.editBusy||!state.edit||!state.active||
+       (!state.detail?.closed&&!state.detail?.lineNodeEditable)||state.detail?.geometryTruncated)
       return;
     const fid=state.active,code=state.detail.code;
     state.hoverInsert=null;
@@ -6156,7 +6281,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       inform("Dodano wierzchołek "+code+
         (response.insertedSameCodeVertices
           ?" oraz "+response.insertedSameCodeVertices+
-            " w sąsiednich poligonach "+code:"")+
+            " w sąsiednich obiektach "+code:"")+
         ". Ctrl+Z — cofnięcie.");
     }catch(error){
       inform("Nie można dodać wierzchołka: "+error.message,true);
@@ -6168,11 +6293,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
   }
   async function deleteSelectedVertex() {
-    if(state.tool!=="nodes"||!state.detail?.closed||!state.edit||
-       state.editBusy)return;
+    if(state.tool!=="nodes"||(!state.detail?.closed&&!state.detail?.lineNodeEditable)||!state.edit||
+       state.detail?.geometryTruncated||state.editBusy)return;
     const index=state.selectedVertex;
     if(index===null||!Number.isInteger(index)){
-      inform("Najpierw kliknij konkretny węzeł poligonu w trybie P.");
+      inform("Najpierw kliknij konkretny węzeł obiektu w trybie P.");
       return;
     }
     const fid=state.active,code=state.detail.code;
@@ -6218,11 +6343,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   async function commitVertexDrag(drag) {
     if(state.editBusy||!state.edit||!state.active)return;
     if(state.detail?.code!==drag.code||state.active!==drag.fid){
-      inform("Zmienił się aktywny obiekt. Ponownie wybierz poligon przed edycją.",true);
+      inform("Zmienił się aktywny obiekt. Ponownie wybierz obiekt przed edycją.",true);
       return;
     }
-    const before=nativeWorldPoint(editableVertices()[drag.index]);
-    if(!before)return;
+    const original=editableVertices()[drag.index];
+    if(!original)return;
+    const before=nativeWorldPoint(original);
     if(!drag.follow&&Math.hypot(drag.preview.x-before.x,drag.preview.y-before.y)*
        state.scale<.5){requestDraw();return;}
     state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
@@ -6457,12 +6583,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.compartmentTimer!=null)clearTimeout(state.compartmentTimer);
     state.compartmentTimer=null;state.compartmentRequest=(state.compartmentRequest||0)+1;
     state.compartmentReport=null;state.compartmentSelected=null;state.compartmentLoading=false;
-    state.compartmentFailed=null;
-    if(state.inspectorTab==="compartments")renderCompartmentAreas();
+    state.compartmentFailed=null;state.compartmentIsolation=null;state.compartmentPicking=false;
+    if($("compartment-isolate"))$("compartment-isolate").checked=false;
+    renderCompartmentAreas();
     requestDraw();
   }
   function scheduleCompartmentAreas(){
-    if(state.inspectorTab!=="compartments"||!state.meta||!state.edit||state.editBusy||
+    if((state.inspectorTab!=="compartments"&&!state.compartmentEnabled)||!state.meta||!state.edit||state.editBusy||
        state.compartmentLoading||state.compartmentTimer!=null||compartmentCurrent()||
        state.compartmentFailed===state.edit.revision)return;
     state.compartmentTimer=setTimeout(()=>{
@@ -6477,11 +6604,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.compartmentTimer=null;
     const token=state.edit.documentToken,revision=state.edit.revision;
     const ticket=++state.compartmentRequest;
+    state.compartmentEnabled=true;
     state.compartmentFailed=null;state.compartmentLoading=true;
     renderCompartmentAreas();
     try{
       const report=await api("/api/compartments?"+new URLSearchParams({documentToken:token,revision}));
-      if(ticket!==state.compartmentRequest||!compartmentCurrent(report))return;
+      if(ticket!==state.compartmentRequest)return;
+      if(!compartmentCurrent(report))throw Error("Nieaktualne dane podziału 5214.");
       state.compartmentReport=report;
       if(!report.areas.some(a=>a.id===state.compartmentSelected))state.compartmentSelected=null;
     }catch(error){
@@ -6501,8 +6630,17 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return area.numbers.length?"Oddział "+area.numbers.join(" / "):"Obszar "+(index+1);
   }
   function renderCompartmentAreas(){
-    if(state.inspectorTab!=="compartments"||!$("compartment-results"))return;
     const report=compartmentCurrent()?state.compartmentReport:null,busy=state.editBusy||state.compartmentLoading;
+    const chip=$("compartment-chip");
+    if(chip){
+      chip.hidden=!state.compartmentEnabled&&state.inspectorTab!=="compartments";
+      chip.textContent=report?"5214 · "+display(report.areas.length)+" obsz.":state.compartmentFailed===state.edit?.revision?"5214 · błąd":"5214 · odświeżanie…";
+      chip.title="Otwórz podział mapy liniami 5214";
+    }
+    if(state.inspectorTab!=="compartments"||!$("compartment-results"))return;
+    $("compartment-pick").disabled=!!busy||!report?.areas.length;
+    $("compartment-pick").setAttribute("aria-pressed",String(!!state.compartmentPicking));
+    $("compartment-pick").textContent=state.compartmentPicking?"Kliknij obszar na mapie…":"Wybierz obszar na mapie";
     $("compartment-refresh").disabled=!!busy;
     $("compartment-results").hidden=!report;
     if(!report){
@@ -6511,9 +6649,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       $("compartment-rows").replaceChildren();$("compartment-detail").hidden=true;
       return;
     }
+    const details=report.diagnostics||{};
     $("compartment-status").textContent=report.areas.length?
-      display(report.areas.length)+" zamkniętych obszarów · tolerancja połączeń 5 mm."+(report.invalidDivisions?" Nieprawidłowe wydzielenia: "+display(report.invalidDivisions)+".":""):
-      "Nie ma zamkniętych obszarów. Sprawdź połączenia linii 5214.";
+      display(report.areas.length)+" zamkniętych obszarów · "+display(details.boundaries||0)+" obiektów 5214 · tolerancja 5 mm."+
+      (details.danglingSegments?" Niedomknięte odcinki: "+display(details.danglingSegments)+".":"")+
+      (report.invalidDivisions?" Nieprawidłowe wydzielenia: "+display(report.invalidDivisions)+".":""):
+      "Nie ma zamkniętych obszarów. Sprawdź połączenia linii 5214."+
+      (details.danglingSegments?" Niedomknięte odcinki: "+display(details.danglingSegments)+".":"");
     const list=$("compartment-rows");list.replaceChildren();
     report.areas.forEach((area,i)=>{
       const button=document.createElement("button"),name=document.createElement("strong"),info=document.createElement("span");
@@ -6533,22 +6675,64 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("compartment-title").textContent=compartmentName(area,report.areas.indexOf(area));
     $("compartment-description").textContent=reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydzieleń w całości.";
     $("compartment-select-divisions").disabled=!!busy||!area.divisionIds.length;
+    $("compartment-isolate").checked=!!state.compartmentIsolation;
+    $("compartment-isolate").disabled=!!busy;
     $("compartment-crossing").textContent=area.crossingIds.length?
       display(area.crossingIds.length)+" wydzieleń przecina granicę. Nie zostały przecięte ani włączone do zaznaczenia.":"";
     $("compartment-number-form").hidden=area.numberCount>0;
     $("compartment-number").disabled=!!busy;
     $("compartment-add-number").disabled=!!busy;
   }
-  function focusCompartmentArea(area){
+  function focusCompartmentArea(area,zoom=true){
     if(!compartmentCurrent()||state.editBusy||!state.compartmentReport.areas.includes(area))return;
-    state.compartmentSelected=area.id;
+    state.compartmentSelected=area.id;state.compartmentPicking=false;
+    if(state.compartmentIsolation)replaceCompartmentIsolation(area);
     $("compartment-number").value=area.suggestions.length===1?area.suggestions[0]:"";
-    const b=area.bounds,w=Math.max(.2,b[2]-b[0]),h=Math.max(.2,b[3]-b[1]);
-    state.center={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
-    state.scale=Math.max(.000001,Math.min(3500,Math.min(Math.max(100,state.width-120)/w,
-      Math.max(100,state.height-120)/h)*.82));
-    state.previewActive=false;state.previewCamera=null;
-    renderCompartmentAreas();requestDraw();scheduleViewport();
+    if(zoom){
+      const b=area.bounds,w=Math.max(.2,b[2]-b[0]),h=Math.max(.2,b[3]-b[1]);
+      state.center={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
+      state.scale=Math.max(.000001,Math.min(3500,Math.min(Math.max(100,state.width-120)/w,
+        Math.max(100,state.height-120)/h)*.82));
+      state.previewActive=false;state.previewCamera=null;
+      scheduleViewport();
+    }
+    renderCompartmentAreas();requestDraw();
+  }
+  function openCompartmentPanel(){
+    if(!state.meta||!state.edit){inform("Najpierw otwórz mapę.");return;}
+    if(document.body.classList.contains("right-collapsed")){
+      document.body.classList.remove("right-collapsed","focus-mode");applyPanelState();
+    }
+    state.compartmentEnabled=true;
+    setInspectorTab("compartments");
+    if(!compartmentCurrent())scheduleCompartmentAreas();
+  }
+  function pickCompartmentArea(world){
+    if(!state.compartmentPicking||!compartmentCurrent()||state.editBusy)return false;
+    const found=state.compartmentReport.areas.find(area=>
+      area.geometry.reduce((n,ring)=>n+(containsPoint(ring,world.x,world.y)?1:0),0)%2===1);
+    if(found)focusCompartmentArea(found,false);
+    else inform("Kliknij wewnątrz jednego z zamkniętych obszarów 5214.",true);
+    return true;
+  }
+  function toggleCompartmentPicking(){
+    if(!compartmentCurrent()||state.editBusy)return;
+    const next=!state.compartmentPicking;
+    if(next)setTool("select",true);
+    state.compartmentPicking=next;
+    renderCompartmentAreas();
+    if(next)inform("Kliknij wnętrze obszaru na mapie.");
+  }
+  function replaceCompartmentIsolation(area){
+    state.compartmentIsolation=area?new Set([...area.divisionIds,...area.crossingIds]):null;
+    // Do not leave an invisible selection that a later bulk edit could use.
+    if(area&&(state.active||state.pinned?.size)){
+      state.pinned.clear();state.lastPick=null;selectFeature(null);
+    }
+  }
+  function setCompartmentIsolation(enabled){
+    replaceCompartmentIsolation(enabled?compartmentArea():null);
+    renderCompartmentAreas();requestDraw();
   }
   async function selectCompartmentDivisions(){
     const area=compartmentArea();
@@ -6574,15 +6758,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
   }
   function drawCompartmentAreas(){
-    if(state.exporting||state.inspectorTab!=="compartments"||
+    if(state.exporting||(!state.compartmentEnabled&&state.inspectorTab!=="compartments")||
        !$("compartment-overlay")?.checked||!compartmentCurrent())return;
     const box=boundsFromViewport(.05);
     ctx.save();ctx.lineJoin="round";
     state.compartmentReport.areas.forEach((area,i)=>{
       if(!isInView(area.bounds,box))return;
       const selected=area.id===state.compartmentSelected,color=compartmentPalette[i%compartmentPalette.length];
-      addPath(area.geometry);ctx.globalAlpha=selected?.23:.12;ctx.fillStyle=color;ctx.fill("evenodd");
-      ctx.globalAlpha=selected?.94:.60;ctx.strokeStyle=color;ctx.lineWidth=selected?3:1.6;ctx.stroke();
+      addPath(area.geometry);ctx.globalAlpha=selected?.32:.20;ctx.fillStyle=color;ctx.fill("evenodd");
+      ctx.globalAlpha=selected?1:.85;ctx.strokeStyle=color;ctx.lineWidth=selected?3.5:2;ctx.stroke();
     });
     ctx.restore();
   }
@@ -8280,7 +8464,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(tab==="inventory"&&parcel&&refresh)refreshInspectorInventory();
     if(showRecon&&typeof renderReconSidebar==="function")renderReconSidebar();
-    if(showAreas&&typeof scheduleCompartmentAreas==="function"){renderCompartmentAreas();scheduleCompartmentAreas();}
+    if(showAreas&&typeof scheduleCompartmentAreas==="function"){
+      state.compartmentEnabled=true;renderCompartmentAreas();scheduleCompartmentAreas();
+    }
+    if(!showAreas&&state.compartmentPicking)state.compartmentPicking=false;
     if((previous==="compartments"||showAreas)&&typeof requestDraw==="function")requestDraw();
   }
   const registryHa=value=>value==null?"—":settlementAreaText(value);
@@ -8568,7 +8755,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(world.x<b[0]-radius||world.x>b[2]+radius||
          world.y<b[1]-radius||world.y>b[3]+radius)continue;
       const dist=Math.min(...f.geometry.map(p=>edgeDist(p,world.x,world.y)));
-      const inside=f.closed&&f.geometry.reduce((n,p)=>n+(p.length>=4&&containsPoint(p,world.x,world.y)?1:0),0)%2===1;
+      const inside=f.code!=="5214"&&f.closed&&f.geometry.reduce((n,p)=>n+(p.length>=4&&containsPoint(p,world.x,world.y)?1:0),0)%2===1;
       if(inside||dist<=radius){
         candidates.push({fid:f.id,code:f.code,dist,inside,
                          area:(b[2]-b[0])*(b[3]-b[1])});
@@ -8576,7 +8763,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     candidates.sort((a,b)=>{
       // Put visible buildings first; repeated clicks still cycle all hits.
-      const priority=p=>p.code==="5310"?0:p.code==="5230"?1:
+      const priority=p=>p.code==="5214"&&p.dist<=Math.min(radius,5/state.scale)?-1:p.code==="5310"?0:p.code==="5230"?1:
         p.code==="5220"?2:p.code==="5216"?3:4;
       return priority(a)-priority(b)||(a.inside?1:0)-(b.inside?1:0)||
              a.dist-b.dist||a.area-b.area;
@@ -9435,7 +9622,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     // Otherwise the second click in a double-click may cycle to a
     // visually overlapping 5220 before our dblclick handler can insert.
     if(state.tool==="nodes"&&closestEditableSegment(p))return;
-    const world=screenToWorld(p.x,p.y),hits=pick(world);
+    const world=screenToWorld(p.x,p.y);
+    if(state.tool==="select"&&state.compartmentPicking&&!ev.ctrlKey&&!ev.shiftKey&&pickCompartmentArea(world))return;
+    const hits=pick(world);
     if(!hits.length){clearAdvancedSelection();return;}
     let index=0;
     if(state.lastPick&&Math.hypot(state.lastPick.p.x-p.x,
@@ -9919,7 +10108,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("underlay-show",()=>{
     applyUnderlay();
     if($("underlay-dialog")?.open)$("underlay-dialog").close();
-    inform("Włączono podkład WMS. Krycie i widoczność warstw zmienisz w zakładce Rastry.");
+    inform("Włączono podkład WMS. Krycie i widoczność warstw zmienisz w zakładce Rastry i WMS’y.");
   });
   link("underlay-remove",()=>removeUnderlay());
   $("underlay-preset").addEventListener("change",()=>{
@@ -10092,7 +10281,11 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("outline-style-code").addEventListener("change",refreshOutlineStyleEditor);
   for(const id of ["outline-style-color","outline-style-width","outline-style-dash"])
     $(id).addEventListener("input",refreshOutlineDashPreview);
+  link("tool-compartments",openCompartmentPanel);
+  link("compartment-chip",openCompartmentPanel);
+  link("compartment-pick",toggleCompartmentPicking);
   link("compartment-refresh",()=>refreshCompartmentAreas(true));
+  $("compartment-isolate").addEventListener("change",()=>setCompartmentIsolation($("compartment-isolate").checked));
   link("compartment-select-divisions",selectCompartmentDivisions);
   link("compartment-add-number",addNumberInCompartment);
   $("compartment-overlay").addEventListener("change",requestDraw);

@@ -2890,3 +2890,7 @@ body[data-theme="dark"] .recon-side-row-balance[data-sign="minus"] {color:#ff858
 .compartment-detail {border-top:1px solid var(--ui-edge);padding-top:10px;}
 .compartment-detail[hidden],.compartment-number-form[hidden] {display:none!important;}
 .compartment-detail h3 {margin:0;}
+
+#compartment-chip {cursor:pointer;font:inherit;}
+#compartment-chip[hidden]{display:none!important;}
+#compartment-pick[aria-pressed="true"] {border-color:var(--ui-accent);background:var(--ui-accent-soft);}
