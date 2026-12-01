@@ -452,7 +452,7 @@
             <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
             <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
             <button type="button" id="inspector-tab-reconciliation" role="tab" aria-selected="false" aria-controls="inspector-pane-reconciliation" tabindex="-1" hidden>Rozliczanie</button>
-            <button type="button" id="inspector-tab-compartments" role="tab" aria-selected="false" aria-controls="inspector-pane-compartments" tabindex="-1" hidden>Obszary 5214</button>
+            <button type="button" id="inspector-tab-compartments" role="tab" aria-selected="false" aria-controls="inspector-pane-compartments" tabindex="-1" hidden>Oddziały</button>
           </div>
         <div id="inspector-empty" class="inspector-empty">
           <div class="inspector-symbol">⌖</div>
@@ -461,12 +461,14 @@
         </div>
         <div id="inspector-pane-compartments" class="inspector-tab-pane inspector-recon-panel" role="tabpanel" aria-labelledby="inspector-tab-compartments" hidden>
           <div class="inspector-section recon-side-top">
-            <h3>Obszary wyznaczone przez 5214</h3>
+            <h3>Oddziały wyznaczone przez 5214</h3>
             <p class="registry-note">Sieć granic zewnętrznych i wewnętrznych tworzy osobne zamknięte obszary. Nie zmienia geometrii wydzieleń 5310.</p>
             <label class="recon-switch"><input id="compartment-overlay" type="checkbox" role="switch" checked><span class="recon-switch-track" aria-hidden="true"></span><span>Kolory obszarów na mapie</span></label>
             <button type="button" id="compartment-refresh" class="button primary">Przelicz podział 5214</button>
             <button type="button" id="compartment-pick" class="button ghost" aria-pressed="false" disabled>Wybierz obszar na mapie</button>
             <p id="compartment-status" class="registry-note" role="status" aria-live="polite"></p>
+            <button type="button" id="compartment-literowanie" class="button ghost">Przejdź do literowania 5310</button>
+            <p class="registry-note">Esc odznacza wybrany obszar i przywraca pełny widok wydzieleń.</p>
           </div>
           <div id="compartment-results" class="inspector-section recon-side-results" hidden>
             <div id="compartment-rows" class="recon-side-rows"></div>
@@ -476,6 +478,22 @@
               <button type="button" id="compartment-select-divisions" class="button primary">Zaznacz wydzielenia 5310</button>
               <label class="recon-switch"><input id="compartment-isolate" type="checkbox" role="switch"><span class="recon-switch-track" aria-hidden="true"></span><span>Pokaż tylko wydzielenia tego obszaru</span></label>
               <p id="compartment-crossing" class="registry-note"></p>
+              <div id="compartment-a1-form" class="compartment-a1-form">
+                <h3>Numer oddziału w A1 wydzieleń 5310</h3>
+                <p id="compartment-a1-summary" class="registry-note"></p>
+                <label class="recon-side-label">Numer oddziału (cyfry)
+                  <input id="compartment-a1-number" inputmode="numeric" maxlength="128" placeholder="np. 70" autocomplete="off">
+                </label>
+                <label class="recon-switch"><input id="compartment-a1-preserve" type="checkbox" role="switch" checked><span class="recon-switch-track" aria-hidden="true"></span><span>Zachowaj istniejące litery wydzieleń</span></label>
+                <p class="registry-note">Np. 2fx → 70fx. Bez zachowania liter wszystkie A1 będą miały sam numer, gotowy do literowania. Brakujące A1 zostaną dodane.</p>
+                <button type="button" id="compartment-a1-preview" class="button ghost">Sprawdź zmiany A1</button>
+                <div id="compartment-a1-result" class="compartment-a1-result" hidden>
+                  <p id="compartment-a1-status" class="registry-note" role="status" aria-live="polite"></p>
+                  <div id="compartment-a1-samples" class="compartment-a1-samples"></div>
+                  <button type="button" id="compartment-a1-apply" class="button primary" disabled>Zastosuj numer w A1</button>
+                </div>
+              </div>
+              <button type="button" id="compartment-edit-number" class="button ghost" hidden>Edytuj numer 6900 i wielkość</button>
               <div id="compartment-number-form" class="compartment-number-form" hidden>
                 <label class="recon-side-label">Numer oddziału 6900 <input id="compartment-number" maxlength="24" placeholder="np. 70 lub 2a" autocomplete="off"></label>
                 <button type="button" id="compartment-add-number" class="button ghost">Wstaw numer wewnątrz obszaru</button>
@@ -505,6 +523,7 @@
             <label class="recon-switch"><input id="recon-side-overlay" type="checkbox" role="switch"><span class="recon-switch-track" aria-hidden="true"></span><span>Kolory kontrolne</span></label>
             <button type="button" id="recon-side-missing" class="button ghost recon-side-missing"></button>
             <p id="recon-side-count" class="registry-note"></p>
+            <p class="registry-note">Esc odznacza działkę, zachowując filtry i kolory kontrolne.</p>
             <div id="recon-side-rows" class="recon-side-rows"></div>
             <div class="recon-pager">
               <button type="button" id="recon-side-prev" class="button ghost" aria-label="Poprzednia strona">‹</button>

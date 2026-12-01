@@ -120,7 +120,7 @@ def number_placement(doc,boundary_uid):
         target=unary_union(target_lines)
         adjacent=[f for f in faces if target.intersection(f.boundary).length>1e-7]
         if len(adjacent)>1:
-            return None,"Rozpoznano "+str(len(adjacent))+" obszary po obu stronach granicy. Wybierz obszar w zakładce Obszary 5214, aby wstawić numer."
+            return None,"Rozpoznano "+str(len(adjacent))+" obszary po obu stronach granicy. Wybierz obszar w zakładce Oddziały, aby wstawić numer."
         if not adjacent:
             return None,"Nie rozpoznano zamkniętego obwodu 5214."
         face=adjacent[0]
@@ -128,7 +128,7 @@ def number_placement(doc,boundary_uid):
             return None,"Linia nie leży w całości na granicy jednego obszaru."
         numbers=_face_numbers(face,lines)
         if len(numbers)!=1:
-            return None,"Brak jednoznacznego numeru A2. Wybierz obszar w zakładce Obszary 5214."
+            return None,"Brak jednoznacznego numeru A2. Wybierz obszar w zakładce Oddziały."
         if _face_labels(face,labels):
             return None,"W obwodzie jest już numer oddziału 6900 — pozostawiono go bez zmian."
         center=face.representative_point()
@@ -191,6 +191,16 @@ def area_report(doc):
         matched=_face_labels(face,labels)
         numbers=sorted({obj.fields["TX"].strip() for obj,_ in matched})
         suggestions=_face_numbers(face,lines)
+        # Match the prefix convention of the existing literowanie tool.
+        a1_counts={}
+        a1_missing=0
+        for fid in inside:
+            match=re.match(r"^\s*([0-9]+)",doc.objects[int(fid[1:])].fields.get("A1",""))
+            if match:
+                key=match.group(1)
+                a1_counts[key]=a1_counts.get(key,0)+1
+            else:
+                a1_missing+=1
         rings=[face.exterior,*face.interiors]
         # Browser geometry uses easting and negative northing.
         geometry=[[[y,-x] for x,y in ring.coords] for ring in rings]
@@ -198,8 +208,9 @@ def area_report(doc):
         rows.append({"id":"area-"+str(i+1),"areaM2":face.area,
                      "geometry":geometry,"bounds":[y0,-x1,y1,-x0],
                      "numbers":numbers,"numberCount":len(matched),
+                     "numberUids":[obj.uid for obj,_ in matched if obj.uid],
                      "suggestions":suggestions,"divisionIds":inside,
-                     "crossingIds":crossing})
+                     "crossingIds":crossing,"a1Numbers":a1_counts,"a1Missing":a1_missing})
     return {"areas":rows,"invalidDivisions":invalid,
             "toleranceM":BOUNDARY_TOLERANCE,"diagnostics":diagnostics}
 

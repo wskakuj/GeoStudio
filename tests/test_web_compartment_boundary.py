@@ -223,3 +223,106 @@ def test_tiny_rounding_sliver_belongs_to_single_area_not_crossing():
     assert report["areas"][0]["divisionIds"]==["f2"]
     assert report["areas"][1]["divisionIds"]==[]
     assert all(row["crossingIds"]==["f3"] for row in report["areas"])
+
+
+def _assignment_workspace():
+    return setup(MapBuilder().object("5214","OUTSIDE",{},
+                     [(0,0),(100,0),(100,100),(0,100)])
+        .object("5214","DIVIDER",{},[(50,0),(50,100)],closed=False)
+        .object("5310","OLD",{"A1":"2fx","A2":"keep","A6":"9a"},[(1,1),(8,1),(8,8),(1,8)])
+        .object("5310","EMPTY",{"A1":""},[(10,1),(18,1),(18,8),(10,8)])
+        .object("5310","MISSING",{"A2":"x"},[(20,1),(28,1),(28,8),(20,8)])
+        .object("5310","ALREADY",{"A1":"70g"},[(30,1),(38,1),(38,8),(30,8)])
+        .object("5310","RIGHT",{"A1":"71"},[(70,1),(80,1),(80,8),(70,8)])
+        .object("5310","CROSS",{"A1":"5a"},[(49,30),(51,30),(51,40),(49,40)])
+        .object("6900","NUM",{"TX":"70","A1":"12"},[(10,49),(10,51)],closed=False))
+
+
+def test_assign_a1_only_inside_area_preserves_letters_and_native_other_records():
+    ws=_assignment_workspace()
+    before=ws.export_copy(auth(ws)["document_token"])[1]
+    report=ws.compartment_areas(**auth(ws))
+    assert report["areas"][0]["a1Numbers"]=={"2":1,"70":1}
+    assert report["areas"][0]["a1Missing"]==2
+    assert report["areas"][0]["numbers"]==["70"]
+    preview=ws.preview_compartment_a1("area-1","70",True,**auth(ws))
+    assert (preview["selected"],preview["changedObjects"],preview["alreadyEqual"],
+            preview["addedFields"],preview["crossingSkipped"])==(4,3,1,1,1)
+    assert preview["samples"]==[{"before":"2fx","after":"70fx"},
+                                {"before":"","after":"70"},{"before":"","after":"70"}]
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+    result=ws.apply_compartment_a1(preview["previewKey"],**auth(ws))
+    assert result["changedObjects"]==3
+    after=ws.export_copy(auth(ws)["document_token"])[1]
+    a,b=GeoMap(before),GeoMap(after)
+    assert b.checksum_valid
+    assert {uid:b.by_id[uid].fields["A1"] for uid in ("OLD","EMPTY","MISSING","ALREADY")}=={
+        "OLD":"70fx","EMPTY":"70","MISSING":"70","ALREADY":"70g"}
+    for uid in ("OUTSIDE","DIVIDER","ALREADY","RIGHT","CROSS","NUM"):
+        x,y=a.by_id[uid],b.by_id[uid]
+        assert a.lines[x.start:x.end]==b.lines[y.start:y.end]
+    for uid in ("OLD","EMPTY","MISSING"):
+        x,y=a.by_id[uid],b.by_id[uid]
+        assert [(p.x,p.y,p.point_type) for p in x.points]==[(p.x,p.y,p.point_type) for p in y.points]
+        assert {k:v for k,v in x.fields.items() if k!="A1"}=={k:v for k,v in y.fields.items() if k!="A1"}
+    assert ws.compartment_areas(**auth(ws))["areas"][0]["a1Numbers"]=={"70":4}
+    ws.step_history("undo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+    ws.step_history("redo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==after
+
+
+def test_assign_bare_numbers_then_literate_and_reject_stale_preview():
+    import pytest
+    ws=_assignment_workspace()
+    original=auth(ws)
+    preview=ws.preview_compartment_a1("area-1","70",False,**original)
+    assert preview["changedObjects"]==4
+    next_preview=ws.preview_compartment_a1("area-2","71",True,**original)
+    with pytest.raises(RuntimeError):
+        ws.apply_compartment_a1(preview["previewKey"],**original)
+    assert not next_preview["canApply"]
+    preview=ws.preview_compartment_a1("area-1","70",False,**original)
+    ws.apply_compartment_a1(preview["previewKey"],**original)
+    with pytest.raises(RuntimeError):
+        ws.apply_compartment_a1(preview["previewKey"],**original)
+    for uid in ("OLD","EMPTY","MISSING","ALREADY"):
+        assert ws._doc.by_id[uid].fields["A1"]=="70"
+    lit=ws.preview_literation(1.0,**auth(ws))
+    assert {r["oddzial"] for r in lit["rows"] if r["uid"] in ("OLD","EMPTY","MISSING","ALREADY")}=={"70"}
+    assert len({r["after"] for r in lit["rows"] if r["uid"] in ("OLD","EMPTY","MISSING","ALREADY")})==4
+
+
+def test_assignment_validates_number_and_ambiguous_native_records():
+    import pytest
+    ws=_assignment_workspace()
+    before=ws.export_copy(auth(ws)["document_token"])[1]
+    for value in ("70a","",None,70,"7 0","1"*129):
+        with pytest.raises(ValueError):
+            ws.preview_compartment_a1("area-1",value,True,**auth(ws))
+    with pytest.raises(ValueError):
+        ws.preview_compartment_a1("area-1","70","yes",**auth(ws))
+    with pytest.raises(ValueError):
+        ws.preview_compartment_a1("area-999","70",True,**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+
+
+def test_assignment_api_requires_token_preview_and_current_revision():
+    from fastapi.testclient import TestClient
+    from geostudio.web_app.server import create_app
+    ws=_assignment_workspace()
+    app=create_app(ws)
+    headers={"X-GeoStudio-Token":app.state.api_token}
+    q={"documentToken":auth(ws)["document_token"],"revision":auth(ws)["revision"]}
+    with TestClient(app) as c:
+        body={**q,"areaId":"area-1","number":"70","preserveLetters":True}
+        url="/api/compartments/a1/"
+        assert c.post(url+"preview",json=body).status_code==403
+        assert c.post(url+"apply",headers=headers,json={**q,"previewKey":"fake"}).status_code==409
+        p=c.post(url+"preview",headers=headers,json=body)
+        assert p.status_code==200,p.text
+        apply={**q,"previewKey":p.json()["previewKey"]}
+        r=c.post(url+"apply",headers=headers,json=apply)
+        assert r.status_code==200,r.text
+        assert r.json()["changedObjects"]==3
+        assert c.post(url+"apply",headers=headers,json=apply).status_code==409

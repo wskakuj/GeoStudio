@@ -13,8 +13,11 @@ def test_area_panel_markup_and_js():
     for name in ("inspector-tab-compartments","inspector-pane-compartments",
                  "compartment-overlay","compartment-rows","compartment-select-divisions",
                  "compartment-add-number","outline-style-dash","outline-style-preview",
-                 "compartment-pick","compartment-isolate","tool-compartments","compartment-chip"):
+                 "compartment-pick","compartment-isolate","tool-compartments","compartment-chip",
+                 "compartment-a1-number","compartment-a1-preserve","compartment-a1-preview",
+                 "compartment-a1-apply","compartment-literowanie","compartment-edit-number"):
         assert f'id="{name}"' in html
+    assert '>Oddziały</button>' in html
     node=shutil.which("node")
     if not node:
         pytest.skip("Node.js is required")
@@ -29,7 +32,8 @@ const element=()=>({value:"",checked:true,hidden:false,textContent:"",style:{},c
  setAttribute(k,v){this[k]=v;},addEventListener(k,f){this[k]=f;}});
 const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
 const first={id:"area-1",areaM2:5000,bounds:[0,-50,100,0],geometry:[[[0,0],[0,-50],[100,-50],[100,0],[0,0]]],
- numbers:[],numberCount:0,suggestions:["70"],divisionIds:["f1"],crossingIds:["f3"]};
+ numbers:[],numberCount:0,suggestions:["70"],divisionIds:["f1"],crossingIds:["f3"],
+ a1Numbers:{"2":1},a1Missing:0};
 const second={...first,id:"area-2",bounds:[0,-100,100,-50],numbers:["71"],numberCount:1,
  suggestions:[],divisionIds:["f2"]};
 const state={inspectorTab:"compartments",meta:{},edit:{documentToken:"doc",revision:1},
@@ -41,7 +45,7 @@ const api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options
 const ctx={save(){},restore(){},fill(){},stroke(){}};
 const ui=new Function("$","state","document","display","reconHa","api","requestDraw","scheduleViewport",
  "setTool","updateSelectionCount","selectFeature","inform","ctx","addPath","boundsFromViewport","isInView","containsPoint",
- part+";return {compartmentCurrent,invalidateCompartmentAreas,refreshCompartmentAreas,focusCompartmentArea,selectCompartmentDivisions,renderCompartmentAreas,drawCompartmentAreas,pickCompartmentArea,setCompartmentIsolation};")(
+ part+";return {compartmentCurrent,invalidateCompartmentAreas,refreshCompartmentAreas,focusCompartmentArea,selectCompartmentDivisions,renderCompartmentAreas,drawCompartmentAreas,pickCompartmentArea,setCompartmentIsolation,compartmentA1Suggestion,compartmentA1Current,changeCompartmentA1};")(
  $,state,{createElement:element},String,n=>(n/10000).toFixed(4),api,()=>{},()=>{},
  ()=>{},()=>{},async id=>{state.active=id;},()=>{},ctx,g=>paint.push(g),()=>[-100,-100,100,100],()=>true,
  (ring,x,y)=>x>Math.min(...ring.map(p=>p[0]))&&x<Math.max(...ring.map(p=>p[0]))&&y>Math.min(...ring.map(p=>p[1]))&&y<Math.max(...ring.map(p=>p[1])));
@@ -56,6 +60,21 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  assert.equal($("compartment-rows").children.length,2);
  ui.focusCompartmentArea(first);
  assert.equal($("compartment-number").value,"70");
+ assert.equal($("compartment-a1-number").value,"70");
+ assert.equal($("compartment-a1-preserve").checked,true);
+ assert.equal($("compartment-a1-preview").disabled,false);
+ assert.equal(ui.compartmentA1Suggestion({...first,numbers:["2a"]}),"");
+ assert.equal(ui.compartmentA1Suggestion({...first,numbers:["70","71"]}),"");
+ state.compartmentA1Preview={documentToken:"doc",revision:2,areaId:"area-1",number:"70",
+ preserveLetters:true,canApply:true,changedObjects:1,selected:1,alreadyEqual:0,addedFields:0,
+ crossingSkipped:1,samples:[{before:"2fx",after:"70fx"}]};
+ ui.renderCompartmentAreas();
+ assert.equal(ui.compartmentA1Current(),true);
+ assert.equal($("compartment-a1-apply").disabled,false);
+ assert.equal($("compartment-a1-samples").children[0].children[1].textContent," → 70fx");
+ $("compartment-a1-number").value="72";ui.changeCompartmentA1();
+ assert.equal(state.compartmentA1Preview,null);
+ assert.equal($("compartment-a1-apply").disabled,true);
  assert.deepEqual(state.center,{x:50,y:-25});
  assert.equal($("compartment-number-form").hidden,false);
  await ui.selectCompartmentDivisions();
@@ -65,6 +84,7 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  state.exporting=true;ui.drawCompartmentAreas();assert.equal(paint.length,2);
  state.exporting=false;ui.focusCompartmentArea(second);
  assert.equal($("compartment-number-form").hidden,true);
+ assert.equal($("compartment-a1-number").value,"71");
  ui.setCompartmentIsolation(true);
  assert.deepEqual([...state.compartmentIsolation],["f2","f3"]);
  assert.equal(state.active,null);
@@ -80,6 +100,50 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  ui.drawCompartmentAreas();assert.equal(paint.length,4);
  assert.equal($("compartment-results").hidden,true);
 })().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+    result=subprocess.run([node,"-e",script,str(STATIC/"map.js")],
+                          capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_escape_clears_review_selection_but_keeps_reports_filters_and_colors():
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  function clearPanelSelections(){"),
+                      text.indexOf("  async function refreshSheetGroupSelection("));
+const elements=new Map(),row={classList:{remove(name){this.removed=name;}}};
+const $=id=>{if(!elements.has(id))elements.set(id,{children:[],checked:true,hidden:false,
+ setAttribute(k,v){this[k]=v;}});return elements.get(id);};
+$("recon-rows").children=[row];$("recon-filter").value="missing";
+const recon={rows:[{}]},areas={areas:[{}]};
+const state={reconciliation:recon,compartmentReport:areas,reconSelected:recon.rows[0],
+ reconOverlay:true,compartmentEnabled:true,compartmentSelected:"area-1",
+ compartmentIsolation:new Set(["f1"]),compartmentPicking:true,compartmentA1Preview:{},
+ compartmentA1Message:"Preview",inspectorTab:"compartments",pinned:new Set(["f1"]),
+ active:"f1",lastPick:{},labelSelected:{}};
+let render=0,draw=0;
+const f=new Function("$","state","renderReconSidebar","renderCompartmentAreas","requestDraw","selectFeature","inform",
+ part+";return {clearPanelSelections,clearAdvancedSelection};")(
+ $,state,()=>render++,()=>render++,()=>draw++,id=>{state.active=id;},()=>{});
+f.clearPanelSelections();f.clearAdvancedSelection();
+assert.equal(state.reconSelected,null);
+assert.equal(state.compartmentSelected,null);
+assert.equal(state.compartmentIsolation,null);
+assert.equal(state.compartmentPicking,false);
+assert.equal(state.compartmentA1Preview,null);
+assert.equal(state.active,null);assert.equal(state.pinned.size,0);
+assert.equal(row.classList.removed,"active");
+assert.equal($("recon-detail").hidden,true);
+assert.equal($("compartment-isolate").checked,false);
+assert.equal(state.reconciliation,recon);assert.equal(state.compartmentReport,areas);
+assert.equal(state.reconOverlay,true);assert.equal(state.compartmentEnabled,true);
+assert.equal($("recon-filter").value,"missing");
+assert.equal(render,1);assert.equal(draw,2);
+assert.ok(text.includes("ev.preventDefault();clearPanelSelections();clearAdvancedSelection();"));
 """
     result=subprocess.run([node,"-e",script,str(STATIC/"map.js")],
                           capture_output=True,text=True,timeout=20)

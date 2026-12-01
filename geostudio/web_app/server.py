@@ -1123,6 +1123,30 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.post("/api/compartments/a1/preview")
+    async def preview_compartment_a1(request: Request):
+        data=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.preview_compartment_a1,
+                data.get("areaId"),data.get("number"),data.get("preserveLetters"),
+                document_token=data.get("documentToken"),revision=data.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/compartments/a1/apply")
+    async def apply_compartment_a1(request: Request):
+        data=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.apply_compartment_a1,
+                data.get("previewKey"),document_token=data.get("documentToken"),
+                revision=data.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.post("/api/compartments/number")
     async def add_compartment_number(request: Request):
         data=await edit_payload(request)

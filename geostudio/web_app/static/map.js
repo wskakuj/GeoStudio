@@ -69,9 +69,11 @@
     reconciliation:null,reconByFid:new Map(),reconOverlay:false,reconBusy:false,reconPage:0,reconSelected:null,
     reconAutoConfig:null,reconAutoTimer:null,reconAutoRunning:null,reconAutoError:null,reconSidePage:0,
     reconPainted:[],reconStalePaint:[],reconViewportRevision:null,reconViewportToken:null,
+    reconViewportSync:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
     compartmentReport:null,compartmentSelected:null,compartmentRequest:0,compartmentLoading:false,compartmentTimer:null,compartmentFailed:null,compartmentCustomDash:null,
     compartmentEnabled:false,compartmentIsolation:null,compartmentPicking:false,
+    compartmentA1Preview:null,compartmentA1Message:"",compartmentA1Busy:false,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:"",
     blockRectPicking:false,blockRectDrag:null
@@ -189,6 +191,7 @@
     if(state.edit&&(state.edit.revision!==status.revision||
        state.edit.documentToken!==status.documentToken)){
       state.viewportFeatureCache.clear();
+      state.localMapReady=false;
       state.inspectorCache?.clear();
       if(typeof invalidateCompartmentAreas==="function")invalidateCompartmentAreas();
       const parcelSummary=$("inspector-parcel-settlement");
@@ -1389,6 +1392,20 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       inform("Zaznaczanie: "+error.message,true);
     }finally{button.disabled=false;}
   }
+  // Escape clears inspector selection as well as native feature selection.
+  // Reports, filters and their ordinary map colours remain available.
+  function clearPanelSelections(){
+    state.reconSelected=null;
+    const detail=$("recon-detail");if(detail)detail.hidden=true;
+    for(const row of $("recon-rows")?.children||[])row.classList.remove("active");
+    state.compartmentSelected=null;state.compartmentIsolation=null;state.compartmentPicking=false;
+    state.compartmentA1Preview=null;state.compartmentA1Message="";
+    if($("compartment-isolate"))$("compartment-isolate").checked=false;
+    if($("compartment-pick"))$("compartment-pick").setAttribute("aria-pressed","false");
+    if(state.inspectorTab==="reconciliation")renderReconSidebar();
+    if(state.inspectorTab==="compartments")renderCompartmentAreas();
+    requestDraw();
+  }
   function clearAdvancedSelection() {
     state.pinned.clear();
     state.lastPick=null;
@@ -1781,7 +1798,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const had=!!state.reconciliation;
     if(state.reconAutoTimer!=null)clearTimeout(state.reconAutoTimer);
     state.reconAutoTimer=null;state.reconAutoConfig=null;state.reconAutoError=null;
-    state.reconPainted=[];state.reconStalePaint=[];
+    state.reconPainted=[];state.reconStalePaint=[];state.reconViewportSync=null;
     if($("recon-map-legend-refresh"))$("recon-map-legend-refresh").hidden=true;
     state.reconciliation=null;state.reconByFid?.clear();state.reconSelected=null;
     state.reconPage=0;state.reconSidePage=0;state.reconOverlay=false;
@@ -1803,13 +1820,35 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(panel)panel.hidden=!state.reconOverlay;
     if(state.inspectorTab==="reconciliation")renderReconSidebar(true);
   }
+  function reconViewportCurrent(){
+    return !!state.edit&&state.reconViewportToken===state.edit.documentToken&&
+      state.reconViewportRevision===state.edit.revision;
+  }
+  function syncReconViewport(force=false){
+    if(!state.reconOverlay||!reconCurrent()||reconViewportCurrent()||
+       !state.meta||typeof refreshViewport!=="function")return;
+    const key=state.edit.documentToken+":"+state.edit.revision;
+    if(state.reconViewportSync===key&&!force)return;
+    state.reconViewportSync=key;state.localMapReady=false;
+    // Do not fetch on every frame. A manual toggle/filter change can retry.
+    const notice=$("recon-map-legend-refresh");
+    if(notice){notice.hidden=false;notice.textContent="Aktualizowanie geometrii działek…";}
+    Promise.resolve(refreshViewport()).then(()=>{
+      if(state.reconViewportSync!==key||!state.reconOverlay||!reconCurrent())return;
+      if(reconViewportCurrent()){
+        state.reconStalePaint=[];renderReconMapLegend();requestDraw();
+      }else if(notice){
+        notice.hidden=false;
+        notice.textContent="Nie odświeżono geometrii. Zmień filtr lub ponownie włącz kolory kontrolne.";
+      }
+    }).catch(()=>{});
+  }
   function markReconForRefresh(){
     // Freeze verified geometry, not feature IDs: fIDs can be reassigned
     // by a structural edit. Keep the known parcels available while panning.
     if(reconCurrent()){
       let paint=state.reconPainted||[];
-      if(state.reconOverlay&&state.reconViewportToken===state.edit.documentToken&&
-         state.reconViewportRevision===state.edit.revision&&Array.isArray(state.features)){
+      if(state.reconOverlay&&reconViewportCurrent()&&Array.isArray(state.features)){
         const visible=new Set(reconFiltered());
         paint=state.features.flatMap(f=>{
           const row=state.reconByFid.get(f.id);
@@ -1817,6 +1856,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
             [{geometry:f.geometry,bbox:f.bbox,color:reconColors[reconColorKey(row)]}]:[];
         });
       }
+      // Keep the last verified snapshot across multiple rapid edits.
+      if(!paint.length&&!reconViewportCurrent())paint=state.reconStalePaint||[];
       state.reconStalePaint=state.reconOverlay?paint.map(p=>({
         color:p.color,bbox:p.bbox.slice(),geometry:p.geometry.map(ring=>ring.map(point=>point.slice()))
       })):[];
@@ -1878,12 +1919,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.inventoryCount=report.inventoryCount??state.inventoryCount;
     state.reconByFid.clear();
     for(const row of report.rows)for(const id of row.fids)state.reconByFid.set(id,row);
-    state.reconPainted=[];state.reconStalePaint=[];
+    state.reconPainted=[];
+    if(reconViewportCurrent()||!state.reconOverlay)state.reconStalePaint=[];
     state.reconSelected=null;state.reconPage=0;state.reconSidePage=0;
     $("recon-detail").hidden=true;
     if(resetFilter){$("recon-filter").value="all";$("recon-search").value="";}
     $("recon-overlay").checked=state.reconOverlay;
     renderReconciliation();
+    syncReconViewport();
     const detail=state.detail?.documentToken===report.documentToken&&state.detail?.revision===report.revision?state.detail:null;
     updateReconciliationInspector(detail);
     if(detail&&state.inspectorTab==="inventory")refreshInspectorInventory();
@@ -1981,8 +2024,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function showReconMissing5310(){
     if(state.reconBusy||!reconCurrent())return;
     $("recon-filter").value="missing";$("recon-search").value="";
-    state.reconPage=0;state.reconSidePage=0;state.reconSelected=null;$("recon-detail").hidden=true;
-    renderReconciliation();
+    reconViewChanged();
   }
   function reconFiltered(){
     if(!reconCurrent())return [];
@@ -2113,13 +2155,19 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function reconViewChanged(){
     state.reconPage=0;state.reconSidePage=0;state.reconSelected=null;
+    // A changed filter must never show the previous filter's stale snapshot.
+    state.reconStalePaint=[];
     $("recon-detail").hidden=true;renderReconciliation();
+    syncReconViewport(true);
   }
   function setReconOverlay(enabled){
     state.reconOverlay=!!enabled&&reconCurrent();
     $("recon-overlay").checked=state.reconOverlay;
     if($("recon-side-overlay"))$("recon-side-overlay").checked=state.reconOverlay;
-    state.reconPainted=[];renderReconMapLegend();renderReconSidebar();requestDraw();
+    state.reconPainted=[];
+    if(!state.reconOverlay)state.reconStalePaint=[];
+    renderReconMapLegend();renderReconSidebar();requestDraw();
+    if(state.reconOverlay)syncReconViewport(true);
   }
   function renderReconciliation(){
     if(!reconCurrent())return;
@@ -2203,7 +2251,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       Math.max(100,state.height-160)/h)*.75));
     state.previewActive=false;state.previewCamera=null;
     setTool("select",true);await selectFeature(row.fids[0]);
-    if(state.reconciliation!==report||!reconCurrent())return;
+    if(state.reconciliation!==report||state.reconSelected!==row||!reconCurrent())return;
     if(state.detail?.layer){state.visibleLayers.add(state.detail.layer);renderLayers();}
     requestDraw();scheduleViewport();canvas.focus({preventScroll:true});
   }
@@ -2211,20 +2259,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.exporting||!state.reconOverlay)return;
     const current=reconCurrent();
     let paint;
-    if(current){
-      if(state.reconViewportToken!==state.edit?.documentToken||
-         state.reconViewportRevision!==state.edit?.revision)return;
+    if(current&&reconViewportCurrent()){
       const visible=new Set(reconFiltered());
       paint=[];
-      for(const f of features){
+      // Control colours are an independent overlay. Use current verified
+      // cadastral geometry even if the ordinary parcels layer is hidden.
+      const box=boundsFromViewport(.05);
+      for(const f of (state.features||features)){
+        if(f.bbox&&!isInView(f.bbox,box))continue;
         const r=state.reconByFid.get(f.id);
         if(!r||f.code!=="5216"||!f.closed||!visible.has(r))continue;
         paint.push({geometry:f.geometry,bbox:f.bbox,color:reconColors[reconColorKey(r)]});
       }
-      state.reconPainted=paint;
+      state.reconPainted=paint;state.reconStalePaint=[];
     }else{
-      if(state.reconAutoConfig?.documentToken!==state.edit?.documentToken)return;
-      if(state.visibleLayers&&!state.visibleLayers.has("Działki"))return;
+      if(!state.reconAutoConfig||state.reconAutoConfig.documentToken!==state.edit?.documentToken)return;
       const box=boundsFromViewport(.05);
       paint=(state.reconStalePaint||[]).filter(p=>isInView(p.bbox,box));
     }
@@ -6584,6 +6633,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.compartmentTimer=null;state.compartmentRequest=(state.compartmentRequest||0)+1;
     state.compartmentReport=null;state.compartmentSelected=null;state.compartmentLoading=false;
     state.compartmentFailed=null;state.compartmentIsolation=null;state.compartmentPicking=false;
+    state.compartmentA1Preview=null;state.compartmentA1Message="";
     if($("compartment-isolate"))$("compartment-isolate").checked=false;
     renderCompartmentAreas();
     requestDraw();
@@ -6606,6 +6656,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const ticket=++state.compartmentRequest;
     state.compartmentEnabled=true;
     state.compartmentFailed=null;state.compartmentLoading=true;
+    state.compartmentA1Preview=null;state.compartmentA1Message="";
     renderCompartmentAreas();
     try{
       const report=await api("/api/compartments?"+new URLSearchParams({documentToken:token,revision}));
@@ -6682,12 +6733,130 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("compartment-number-form").hidden=area.numberCount>0;
     $("compartment-number").disabled=!!busy;
     $("compartment-add-number").disabled=!!busy;
+    const numberItem=managedCompartmentNumber(area);
+    $("compartment-edit-number").hidden=!numberItem;
+    $("compartment-edit-number").disabled=!!busy||!numberItem;
+    renderCompartmentA1(area,busy);
+  }
+  function managedCompartmentNumber(area){
+    if(!area||area.numberCount!==1||!Array.isArray(area.numberUids)||area.numberUids.length!==1)return null;
+    const uid=area.numberUids[0],groups=state.edit?.sheetGroups||{};
+    return (state.edit?.sheetItems||[]).find(item=>item.kind==="compartment"&&
+      Array.isArray(groups[item.id])&&groups[item.id].includes(uid))||null;
+  }
+  function editCompartmentNumber(){
+    if(state.editBusy||sheetSaving)return;
+    const item=managedCompartmentNumber(compartmentArea());
+    if(!item)return;
+    selectedSheet=item.id;pendingSheet=null;pendingNumber=null;
+    openNumberDialog(item);requestDraw();
+  }
+  function compartmentA1Suggestion(area){
+    // 6900 takes precedence. Do not truncate a label like 2a to 2:
+    // literowanie intentionally uses numeric prefixes only.
+    if(area.numbers.length)return area.numbers.length===1&&/^[0-9]{1,128}$/.test(area.numbers[0])?area.numbers[0]:"";
+    const suggestions=area.suggestions||[];
+    return suggestions.length===1&&/^[0-9]{1,128}$/.test(suggestions[0])?suggestions[0]:"";
+  }
+  function compartmentA1Current(preview=state.compartmentA1Preview){
+    const area=compartmentArea();
+    return !!(preview&&area&&preview.documentToken===state.edit?.documentToken&&
+      preview.revision===state.edit?.revision&&preview.areaId===area.id&&
+      preview.number===$("compartment-a1-number").value.trim()&&
+      preview.preserveLetters===$("compartment-a1-preserve").checked);
+  }
+  function renderCompartmentA1(area,busy){
+    if(!$("compartment-a1-form"))return;
+    const counts=Object.entries(area.a1Numbers||{}).sort((a,b)=>b[1]-a[1]);
+    const already=counts.slice(0,5).map(([n,count])=>n+": "+display(count)).join(" · ");
+    $("compartment-a1-summary").textContent=display(area.divisionIds.length)+" wydzieleń w obszarze."+
+      (already?" Numery w A1: "+already+(counts.length>5?" …":"")+".":"")+
+      (area.a1Missing?" Bez numeru w A1: "+display(area.a1Missing)+".":"")+
+      (area.crossingIds.length?" Przecinające granicę pominięte: "+display(area.crossingIds.length)+".":"")+
+      (area.numbers.length&&!compartmentA1Suggestion(area)?" Numer 6900 nie jest jednoznacznie numeryczny — wpisz właściwy numer do literowania.":"");
+    const number=$("compartment-a1-number").value.trim(),valid=/^[0-9]{1,128}$/.test(number);
+    const locked=!!(busy||state.compartmentA1Busy);
+    $("compartment-a1-number").disabled=locked;
+    $("compartment-a1-preserve").disabled=locked;
+    $("compartment-a1-preview").disabled=locked||!valid||!area.divisionIds.length;
+    const preview=compartmentA1Current()?state.compartmentA1Preview:null;
+    const message=state.compartmentA1Message||"";
+    $("compartment-a1-result").hidden=!preview&&!message;
+    $("compartment-a1-status").textContent=preview?
+      "Do zmiany: "+display(preview.changedObjects)+" z "+display(preview.selected)+
+      ". Bez zmian: "+display(preview.alreadyEqual)+". Nowe pola A1: "+display(preview.addedFields)+
+      ". Pominięte przecięcia: "+display(preview.crossingSkipped)+".":message;
+    const samples=$("compartment-a1-samples");samples.replaceChildren();
+    for(const row of preview?.samples||[]){
+      const line=document.createElement("div"),before=document.createElement("span"),after=document.createElement("strong");
+      line.className="compartment-a1-sample";before.textContent=row.before||"(brak A1)";
+      after.textContent=" → "+row.after;line.append(before,after);samples.append(line);
+    }
+    $("compartment-a1-apply").disabled=locked||!preview?.canApply;
+    $("compartment-a1-apply").textContent=preview?.canApply?
+      "Zastosuj A1 dla "+display(preview.changedObjects)+" wydzieleń":"Zastosuj numer w A1";
+  }
+  function changeCompartmentA1(){
+    state.compartmentA1Preview=null;state.compartmentA1Message="";
+    renderCompartmentAreas();
+  }
+  function compartmentA1Request(){
+    const area=compartmentArea(),number=$("compartment-a1-number").value.trim();
+    if(!area||!area.divisionIds.length||! /^[0-9]{1,128}$/.test(number))return null;
+    return {...editRequestBody(),areaId:area.id,number,preserveLetters:$("compartment-a1-preserve").checked};
+  }
+  async function previewCompartmentA1(){
+    if(state.editBusy||state.compartmentLoading||state.compartmentA1Busy)return;
+    const request=compartmentA1Request();if(!request)return;
+    state.compartmentA1Preview=null;state.compartmentA1Message="Przygotowywanie podglądu A1…";
+    state.compartmentA1Busy=true;state.editBusy=true;state.editBusySince=Date.now();
+    updateEditState(state.edit);renderCompartmentAreas();
+    const current=()=>{const r=compartmentA1Request();return r&&
+      Object.keys(request).every(k=>r[k]===request[k]);};
+    try{
+      const result=await api("/api/compartments/a1/preview",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(!current())return;
+      if(!compartmentA1Current(result))throw Error("Nieaktualny podgląd A1.");
+      state.compartmentA1Preview=result;state.compartmentA1Message="";
+    }catch(error){
+      if(current())state.compartmentA1Message="Nie przygotowano podglądu: "+error.message;
+    }finally{
+      state.compartmentA1Busy=false;state.editBusy=false;state.editBusySince=0;
+      updateEditState(state.edit);renderCompartmentAreas();
+    }
+  }
+  async function applyCompartmentA1(){
+    if(state.editBusy||state.compartmentA1Busy||!compartmentA1Current()||!state.compartmentA1Preview.canApply)return;
+    const preview=state.compartmentA1Preview,request={...editRequestBody(),previewKey:preview.previewKey};
+    state.compartmentA1Busy=true;state.editBusy=true;state.editBusySince=Date.now();
+    updateEditState(state.edit);renderCompartmentAreas();
+    try{
+      const result=await api("/api/compartments/a1/apply",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(request.documentToken!==state.edit?.documentToken||request.revision!==state.edit?.revision||
+         result.documentToken!==request.documentToken)return;
+      state.compartmentA1Preview=null;
+      updateEditState(result);
+      await refreshEditedDocument(state.active,{documentToken:result.documentToken,revision:result.revision});
+      inform("Nadano oddział "+preview.number+" w A1: "+display(result.changedObjects)+
+        " wydzieleń 5310. Ctrl+Z cofa całą operację. Możesz wybrać następny obszar.");
+    }catch(error){
+      state.compartmentA1Preview=null;state.compartmentA1Message="Nie zapisano A1: "+error.message;
+      inform(state.compartmentA1Message,true);
+    }finally{
+      state.compartmentA1Busy=false;state.editBusy=false;state.editBusySince=0;
+      updateEditState(state.edit);renderCompartmentAreas();
+    }
   }
   function focusCompartmentArea(area,zoom=true){
     if(!compartmentCurrent()||state.editBusy||!state.compartmentReport.areas.includes(area))return;
     state.compartmentSelected=area.id;state.compartmentPicking=false;
     if(state.compartmentIsolation)replaceCompartmentIsolation(area);
     $("compartment-number").value=area.suggestions.length===1?area.suggestions[0]:"";
+    $("compartment-a1-number").value=compartmentA1Suggestion(area);
+    $("compartment-a1-preserve").checked=true;
+    state.compartmentA1Preview=null;state.compartmentA1Message="";
     if(zoom){
       const b=area.bounds,w=Math.max(.2,b[2]-b[0]),h=Math.max(.2,b[3]-b[1]);
       state.center={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
@@ -6872,6 +7041,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       }
       state.previewActive=false;state.previewCamera=null;
       renderCartographyMatches();
+      if(state.reconOverlay&&reconCurrent()){
+        state.reconStalePaint=[];renderReconMapLegend();
+      }
       requestDraw();
     }catch(err){
       if(err.name!=="AbortError"){
@@ -8872,7 +9044,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return {x:ev.clientX-box.left,y:ev.clientY-box.top};
   }
   let pendingSheet=null,selectedSheet=null,sheetDrag=null,sheetSaving=false,sheetSize=1,sheetCursor=null;
-  let pendingNumber=null,numberEdit=null,lastNumberSize=12,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
+  let pendingNumber=null,numberEdit=null,numberEditGuard=null,lastNumberSize=12,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
+  let lastNumberClick=null;
   function rememberNumberSize(size){
     lastNumberSize=size;
     numberPreferenceWrite=numberPreferenceWrite.catch(()=>{}).then(()=>api("/api/preferences/number-size",{
@@ -8886,6 +9059,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     !document.querySelector(".drawing-attributes-dialog[open]");
   const sheetContextCurrent=edit=>edit&&edit.token===state.edit?.documentToken&&edit.revision===state.edit?.revision;
 
+  function finishNumberClick(d,p,now=Date.now()){
+    if(d.moved||d.base.kind!=="compartment"||!sheetContextCurrent(d)||
+       !sheetInteractionAllowed()||sheetSaving||state.editBusy){
+      lastNumberClick=null;return false;
+    }
+    const previous=lastNumberClick;
+    lastNumberClick={id:d.base.id,token:d.token,revision:d.revision,p,now};
+    // Pointer capture can suppress the browser's native dblclick. Treat two
+    // short taps on the same number as an edit, without a geometry write.
+    if(!previous||previous.id!==d.base.id||previous.token!==d.token||
+       previous.revision!==d.revision||now-previous.now>550||now<previous.now||
+       Math.hypot(p.x-previous.p.x,p.y-previous.p.y)>8)return false;
+    lastNumberClick=null;selectedSheet=d.base.id;pendingSheet=null;pendingNumber=null;
+    openNumberDialog(d.base);return true;
+  }
   const singleSheetKinds=new Set(["title","credits","compass","symbols","species"]);
   function sheetWorldPerPixel(){return (state.edit?.compilationScale||5000)/3779.527559;}
   // Pudełko numeru 6900 = faktyczny rozmiar napisu (nie całe pole arkusza).
@@ -8965,8 +9153,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   $("sheet-number-cancel").onclick=()=>$("sheet-number-dialog").close("cancel");
   $("sheet-number-dialog").addEventListener("close",()=>{
-    const editing=numberEdit;numberEdit=null;
+    const editing=numberEdit,guard=numberEditGuard;numberEdit=null;numberEditGuard=null;
     if($("sheet-number-dialog").returnValue!=="save")return;
+    if(!sheetContextCurrent(guard)){
+      inform("Mapa zmieniła się podczas edycji numeru. Otwórz edytor ponownie.",true);return;
+    }
     const text=$("sheet-number").value.trim();
     if(!text)return;
     const size=Number($("sheet-number-size").value);
@@ -8977,9 +9168,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(editing){
       // Edycja istniejącego numeru (dwuklik na mapie).
-      const item={...editing,text,fontSize:size,w:dimensions.w,h:dimensions.h};
-      saveSheet([...sheetItems().filter(i=>i.id!==item.id),item]).then(saved=>{if(saved)rememberNumberSize(size);});
-      inform("Zmieniono numer na "+text+".");
+      const live=sheetItems().find(i=>i.id===editing.id&&i.kind==="compartment");
+      if(!live||JSON.stringify(live)!==JSON.stringify(editing)){
+        inform("Numer zmienił się podczas edycji. Otwórz edytor ponownie.",true);return;
+      }
+      const item={...editing,text,fontSize:size,w:dimensions.w,h:dimensions.h,
+        x:editing.x+(editing.w-dimensions.w)/2,y:editing.y+(editing.h-dimensions.h)/2};
+      saveSheet(sheetItems().map(i=>i.id===item.id?item:i),guard).then(saved=>{
+        if(saved){rememberNumberSize(size);inform("Zmieniono numer na "+text+".");}
+      });
       return;
     }
     // Nowy numer: zapamiętujemy wybór i czekamy na kliknięcie na mapie.
@@ -9024,7 +9221,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   };
   // 6900: NAJPIERW pytamy o numer i wielkość, POTEM klikamy miejsce na mapie.
   async function openNumberDialog(editing){
-    const serial=++numberDialogSerial,token=state.edit?.documentToken;
+    const serial=++numberDialogSerial,token=state.edit?.documentToken,revision=state.edit?.revision;
     if(!editing){
       await numberPreferenceWrite;
       try{
@@ -9032,8 +9229,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
         if(Number.isFinite(stored.size)&&stored.size>0)lastNumberSize=stored.size;
       }catch(_error){ /* Keep the last value in this tab if settings are unavailable. */ }
     }
-    if(serial!==numberDialogSerial||state.edit?.documentToken!==token||state.editBusy)return;
-    numberEdit=editing||null;
+    if(serial!==numberDialogSerial||state.edit?.documentToken!==token||
+       state.edit?.revision!==revision||state.editBusy||sheetSaving||$("sheet-number-dialog").open)return;
+    numberEdit=editing||null;numberEditGuard={token,revision};
     const ok=$("sheet-number-ok");
     if(ok)ok.textContent=editing?"Zapisz zmianę":"Dalej — wskaż miejsce";
     $("sheet-number").value=editing?editing.text:"";
@@ -9080,7 +9278,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       beginSheetRotation(active,p,ev);return;
     }
     const hit=under;
-    if(!pendingSheet&&!hit){selectedSheet=null;requestDraw();return;}
+    if(!pendingSheet&&!hit){lastNumberClick=null;selectedSheet=null;requestDraw();return;}
     ev.stopImmediatePropagation();ev.preventDefault();
     if(sheetSaving||state.editBusy)return;
     if(pendingSheet){
@@ -9106,7 +9304,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     selectedSheet=hit.id;
     const corner=GeoStudioSheet.frame(hit,worldToScreen,state.scale).corners[2];
     sheetDrag={id:ev.pointerId,token:state.edit.documentToken,revision:state.edit.revision,
-      start:world,base:hit,item:{...hit},resize:Math.hypot(corner.x-p.x,corner.y-p.y)<12};
+      start:world,startScreen:p,moved:false,base:hit,item:{...hit},
+      resize:Math.hypot(corner.x-p.x,corner.y-p.y)<12&&
+        (hit.kind!=="compartment"||Math.min(hit.w,hit.h)*state.scale>=24)};
     canvas.setPointerCapture(ev.pointerId);requestDraw();
   },true);
   // Przeciąganie punktu zaczepienia wysięgnika (tryb „Etykiety”).
@@ -9293,6 +9493,11 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(sheetDrag?.id!==ev.pointerId)return;
     ev.stopImmediatePropagation();
     const p=eventCoords(ev),w=screenToWorld(p.x,p.y),d=sheetDrag;
+    if(!sheetContextCurrent(d)||!sheetInteractionAllowed()){sheetDrag=null;requestDraw();return;}
+    // A tiny mouse movement between two clicks must not save a drag
+    // (and thereby suppress the double-click edit dialog).
+    if(!d.moved&&Math.hypot(p.x-d.startScreen.x,p.y-d.startScreen.y)<4)return;
+    d.moved=true;
     const dx=w.x-d.start.x,dy=w.y-d.start.y;
     if(d.resize)d.item=GeoStudioSheet.resize(d.base,w,8/state.scale);
     else{d.item.x=d.base.x+dx;d.item.y=d.base.y+dy;}
@@ -9301,8 +9506,14 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   for(const event of ["pointerup","pointercancel"])canvas.addEventListener(event,ev=>{
     if(sheetDrag?.id!==ev.pointerId)return;
     ev.stopImmediatePropagation();const d=sheetDrag;sheetDrag=null;
-    if(event==="pointerup"&&sheetContextCurrent(d)&&JSON.stringify(d.base)!==JSON.stringify(d.item))
-      saveSheet(sheetItems().map(i=>i.id===d.item.id?d.item:i),d);
+    try{canvas.releasePointerCapture(ev.pointerId);}catch(_){}
+    if(event==="pointerup"){
+      if(d.moved){
+        lastNumberClick=null;
+        if(sheetContextCurrent(d)&&JSON.stringify(d.base)!==JSON.stringify(d.item))
+          saveSheet(sheetItems().map(i=>i.id===d.item.id?d.item:i),d);
+      }else finishNumberClick(d,eventCoords(ev));
+    }else lastNumberClick=null;
     requestDraw();
   },true);
   $("sheet-remove").addEventListener("click",()=>{
@@ -9314,7 +9525,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   }
   function cancelSheetTransforms(){
     const pointer=sheetRotate?.id??sheetDrag?.id;
-    sheetRotate=null;sheetDrag=null;cancelSheetAngle();
+    sheetRotate=null;sheetDrag=null;lastNumberClick=null;cancelSheetAngle();
     if(pointer!==undefined)try{canvas.releasePointerCapture(pointer);}catch(_){}
   }
   async function commitSheetAngle(){
@@ -9429,7 +9640,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     const p=eventCoords(ev),items=sheetItems();
     const item=items.slice().reverse().find(i=>GeoStudioSheet.hit(i,p,worldToScreen,state.scale));
     if(!item)return;
-    ev.preventDefault();ev.stopImmediatePropagation();selectedSheet=item.id;pendingSheet=null;
+    ev.preventDefault();ev.stopImmediatePropagation();selectedSheet=item.id;pendingSheet=null;pendingNumber=null;
     if(item.kind==="compartment"){
       // Dwuklik na numerze 6900 = edycja numeru i wielkości.
       openNumberDialog(item);
@@ -9736,6 +9947,14 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
     if(state.exportAreaPicking)return;
     const typing=ev.target.matches("input,textarea,[contenteditable]");
+    if(ev.key==="Escape"&&!ev.isComposing&&state.compartmentA1Busy){
+      ev.preventDefault();ev.stopPropagation();return;
+    }
+    if(ev.key==="Escape"&&!ev.isComposing&&typing&&
+       ev.target.closest("#inspector-pane-compartments,#inspector-pane-reconciliation")&&
+       !document.querySelector("dialog[open]")){
+      ev.preventDefault();clearPanelSelections();clearAdvancedSelection();return;
+    }
     if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==="k"){
       ev.preventDefault();openCommands();return;
     }
@@ -9860,7 +10079,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       if(["nodes","move","labels"].includes(state.tool)){
         state.vertexDrag=null;state.labelDrag=null;setTool("select");
       }
-      clearAdvancedSelection();
+      ev.preventDefault();clearPanelSelections();clearAdvancedSelection();
       return;
     }
     if(!ev.ctrlKey&&!ev.metaKey&&!ev.altKey&&
@@ -9899,7 +10118,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("tool-open",chooseMap);
   link("empty-open",chooseMap);
   link("tool-advanced-select",openAdvancedSelection);
-  link("tool-clear-selection",clearAdvancedSelection);
+  link("tool-clear-selection",()=>{clearPanelSelections();clearAdvancedSelection();});
   link("tool-find",openFindDialog);
   link("tool-replace-phrase",openReplaceDialog);
   link("find-close",()=>$("find-dialog").close());
@@ -10036,7 +10255,10 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("recon-missing-shortcut",showReconMissing5310);
   link("recon-prev",()=>{if(state.reconPage>0){state.reconPage--;renderReconciliation();}});
   link("recon-next",()=>{state.reconPage++;renderReconciliation();});
-  $("reconciliation-dialog").addEventListener("cancel",ev=>{if(state.reconBusy)ev.preventDefault();});
+  $("reconciliation-dialog").addEventListener("cancel",ev=>{
+    if(state.reconBusy){ev.preventDefault();return;}
+    if(state.reconSelected){ev.preventDefault();clearPanelSelections();clearAdvancedSelection();}
+  });
   $("reconciliation-dialog").addEventListener("close",notifyHost);
   for(const id of ["recon-file","recon-force",
       "recon-minimum","recon-small","recon-tolerance","recon-excess"])
@@ -10288,6 +10510,12 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("compartment-isolate").addEventListener("change",()=>setCompartmentIsolation($("compartment-isolate").checked));
   link("compartment-select-divisions",selectCompartmentDivisions);
   link("compartment-add-number",addNumberInCompartment);
+  link("compartment-edit-number",editCompartmentNumber);
+  link("compartment-a1-preview",previewCompartmentA1);
+  link("compartment-a1-apply",applyCompartmentA1);
+  link("compartment-literowanie",openLiterowanie);
+  $("compartment-a1-number").addEventListener("input",changeCompartmentA1);
+  $("compartment-a1-preserve").addEventListener("change",changeCompartmentA1);
   $("compartment-overlay").addEventListener("change",requestDraw);
   $("outline-style-form").addEventListener("submit",ev=>saveOutlineStyle(ev,false));
   link("carto-catalog-refresh",loadCartographyCatalog);

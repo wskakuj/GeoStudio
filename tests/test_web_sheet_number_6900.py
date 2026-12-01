@@ -61,3 +61,40 @@ def test_custom_large_number_size_survives_map_and_sidecar_roundtrip():
     ws._validate_sheet_items([dict(item, fontSize=5000.25)])
     control = HTML.split('id="sheet-number-size"', 1)[1].split(">", 1)[0]
     assert 'max=' not in control and 'step="any"' in control
+
+
+def test_managed_number_two_clicks_open_edit_without_drag_or_stale_revision():
+    import shutil
+    import subprocess
+    import pytest
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  function finishNumberClick("),
+                      text.indexOf("  const singleSheetKinds="));
+const state={edit:{documentToken:"d",revision:1},editBusy:false},opened=[];
+const ui=new Function("state","openNumberDialog",
+ "let lastNumberClick=null,selectedSheet=null,pendingSheet=null,pendingNumber=null,sheetSaving=false;"+
+ "const sheetContextCurrent=d=>d.token===state.edit.documentToken&&d.revision===state.edit.revision;"+
+ "const sheetInteractionAllowed=()=>true;"+part+";return {finishNumberClick};")(state,i=>opened.push(i.id));
+const base={id:"auto",kind:"compartment",text:"70",fontSize:12};
+const d={base,token:"d",revision:1,moved:false},p={x:20,y:10};
+assert.equal(ui.finishNumberClick(d,p,100),false);
+assert.equal(ui.finishNumberClick(d,{x:21,y:11},200),true);
+assert.deepEqual(opened,["auto"]);
+ui.finishNumberClick(d,p,300);
+assert.equal(ui.finishNumberClick({...d,moved:true},p,400),false);
+assert.equal(ui.finishNumberClick(d,p,500),false);
+state.edit.revision=2;
+assert.equal(ui.finishNumberClick(d,p,600),false);
+const current={...d,revision:2};
+assert.equal(ui.finishNumberClick(current,p,700),false);
+assert.equal(ui.finishNumberClick(current,p,800),true);
+assert.deepEqual(opened,["auto","auto"]);
+"""
+    result=subprocess.run([node,"-e",script,"geostudio/web_app/static/map.js"],
+                          capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
