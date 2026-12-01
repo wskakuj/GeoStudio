@@ -2738,3 +2738,15 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 .literowanie-pagination {display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .literowanie-pagination[hidden] {display:none;}
 .literowanie-pagination .button {min-height:32px;}
+
+/* Parcel settlement stays directly under the existing inspector area card. */
+.inspector-parcel-settlement {border-top:1px solid var(--ui-edge);padding-top:9px;margin-top:3px;min-width:0;}
+.inspector-parcel-settlement[hidden],.inspector-parcel-warning[hidden]{display:none!important;}
+.inspector-parcel-settlement h3 {font-size:12px;margin:0 0 6px;color:var(--ui-ink);font-weight:700;overflow-wrap:anywhere;}
+.inspector-parcel-rows {display:grid;gap:3px;max-height:232px;overflow:auto;min-width:0;}
+.inspector-parcel-rows p {font-size:12px;color:var(--ui-muted);margin:3px 0;}
+.inspector-parcel-row {display:flex;align-items:center;justify-content:space-between;gap:7px;padding:5px 7px;background:var(--ui-panel);border:1px solid var(--ui-edge);border-radius:5px;font-size:12px;min-width:0;}
+.inspector-parcel-row strong {color:var(--ui-ink);min-width:0;overflow-wrap:anywhere;}
+.inspector-parcel-row span {color:var(--ui-accent);font-variant-numeric:tabular-nums;text-align:right;flex:0 1 auto;white-space:normal;}
+.inspector-parcel-total {font-size:12px;font-weight:700;color:var(--ui-ink);margin:6px 0 0;}
+.inspector-parcel-warning {font-size:11px;color:var(--ui-muted);margin:5px 0 0;overflow-wrap:anywhere;}

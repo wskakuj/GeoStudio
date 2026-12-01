@@ -205,7 +205,7 @@ const api=async(path,options)=>{
 };
 const ui=new Function("$","state","document","window","nativeAPI","api",
   "editRequestBody","display","inform","updateEditState","notifyHost",
-  part+";return {openValDialog,saveVal};")(
+  part+";return {openValDialog,openExcelDialog,saveVal};")(
   $,state,{querySelector(){return null;}},window,nativeAPI,api,
   ()=>({...state.edit}),String,()=>{},()=>{},()=>{});
 const event={preventDefault(){}};
@@ -235,6 +235,24 @@ const event={preventDefault(){}};
   assert.deepEqual(calls.map(c=>c[0]),["prepare"]);
   assert.match($("val-summary").textContent,/Mapa zmieniła się/);
   assert.equal(state.editBusy,false);
+  calls.length=0;saveResult={cancelled:false};
+  $("val-dialog").open=false;
+  ui.openExcelDialog();
+  assert.equal($("val-title").textContent,"Generowanie Excel");
+  assert.equal($("val-save").textContent,"Zapisz Excel");
+  response={documentToken:"doc",revision:4,filename:"Test_rozliczenie.xlsx",ticket:"excel",
+    parcels:2,divisions:1,positions:2,divisionAreaM2:75,intersectionAreaM2:75,
+    remainderM2:0,negativeRemainders:0};
+  await ui.saveVal(event);
+  assert.deepEqual(calls,[
+    ["prepare","/api/settlement/excel/prepare",{documentToken:"doc",revision:4}],
+    ["save","excel"]]);
+  assert.match($("val-summary").textContent,/Zapisano Test_rozliczenie.xlsx/);
+  assert.equal(state.editBusy,false);
+  assert.equal($("val-save").disabled,false);
+  $("val-dialog").open=false;
+  ui.openValDialog();
+  assert.equal($("val-save").textContent,"Zapisz VAL");
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
     result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)

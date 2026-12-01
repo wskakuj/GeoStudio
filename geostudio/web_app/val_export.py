@@ -102,6 +102,11 @@ def _shape(obj):
     return (poly if not poly.is_empty and poly.area > 0 else None), repaired, fallback
 
 
+def intersection_area(parcel, division):
+    """Planar area in native MAP metres; boundary-only contacts return zero."""
+    return parcel.intersection(division).area if parcel.intersects(division) else 0.0
+
+
 def generate_val(raw: bytes):
     """Return full GEO-MAP VAL bytes and bounded diagnostics; no disk writes."""
     parcels, divisions = [], []
@@ -144,9 +149,7 @@ def generate_val(raw: bytes):
         for idx in indexes:
             label, division = divisions[int(idx)]
             try:
-                if not parcel.intersects(division):
-                    continue
-                area = int(round(parcel.intersection(division).area))
+                area = int(round(intersection_area(parcel, division)))
             except Exception as exc:
                 raise ValueError(f"Nie można obliczyć przecięcia {nr} / {label}.") from exc
             if area > 0:

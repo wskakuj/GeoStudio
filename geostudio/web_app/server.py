@@ -1485,6 +1485,30 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.post("/api/settlement/excel/prepare")
+    async def prepare_excel(request: Request):
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict) or set(payload) != {"documentToken", "revision"}:
+                raise ValueError("Nieprawidłowe parametry rozliczenia Excel.")
+            return await run_in_threadpool(state.prepare_excel, payload.get("documentToken"),
+                                          payload.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/settlement/excel/download")
+    async def download_excel(documentToken: str, revision: int, ticket: str):
+        try:
+            name, content = await run_in_threadpool(state.download_excel, documentToken, revision, ticket)
+        except (RuntimeError, LookupError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": "attachment; filename=GeoStudio.xlsx; filename*=UTF-8''" + quote(name, safe="")})
+
     @app.get("/api/val/download")
     async def download_val(documentToken: str, revision: int, ticket: str):
         try:
@@ -1546,7 +1570,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     @app.get("/api/object/{fid}")
     async def details(fid: str):
         try:
-            return state.details(fid)
+            return await run_in_threadpool(state.details, fid)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
 

@@ -109,6 +109,7 @@
     {name:"Zamień fragment w atrybutach z podglądem", hint:"Ctrl+F", run:openReplaceDialog},
     {name:"Edytuj zbiorowo pola A1/A2", hint:"Ctrl+Shift+E", run:openBulkEditor},
     {name:"Generowanie VAL — rozliczenie działek i wydzieleń",hint:"Rozliczanie",run:openValDialog},
+    {name:"Generowanie Excel — powierzchnie 5310 na działkach",hint:"Rozliczanie",run:openExcelDialog},
     {name:"Przeciągaj wybrane obiekty", hint:"M", run:()=>setTool("move")},
     {name:"Kopiuj obok i przesuń myszą", hint:"Ctrl+D", run:quickDuplicate},
     {name:"Kopiuj z dokładnym przesunięciem", hint:"X/Y", run:openCopyEditor},
@@ -178,8 +179,12 @@
     if(!status)return;
     // Cached viewport geometry is scoped to an edit revision.
     if(state.edit&&(state.edit.revision!==status.revision||
-       state.edit.documentToken!==status.documentToken))
+       state.edit.documentToken!==status.documentToken)){
       state.viewportFeatureCache.clear();
+      state.inspectorCache?.clear();
+      const parcelSummary=$("inspector-parcel-settlement");
+      if(parcelSummary)parcelSummary.hidden=true;
+    }
     if(state.edit&&state.edit.documentToken!==status.documentToken){
       if(state.blockRectPicking)cancelBlockRectangle();
       state.exportAreaBounds=null;state.exportAreaPicking=false;
@@ -1530,6 +1535,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(lettering)lettering.disabled=!state.meta||!state.edit||state.editBusy;
     const val=$("tool-val-export");
     if(val)val.disabled=!state.meta||!state.edit||state.editBusy;
+    const excel=$("tool-excel-export");
+    if(excel)excel.disabled=!state.meta||!state.edit||state.editBusy;
   }
   // FORESTLY lettering is computed for the entire active MAP, not the
   // current viewport or selection. The server owns the immutable plan.
@@ -1716,7 +1723,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     finally{literowanieBusyState(false);}
   }
   // One click prepares and saves a full GEO-MAP VAL for the active revision.
-  let valBusy=false;
+  let valBusy=false,settlementFormat="val";
   function valCurrent(report){
     return !!report&&report.documentToken===state.edit?.documentToken&&
       report.revision===state.edit?.revision;
@@ -1725,13 +1732,22 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const busy=valBusy||state.editBusy;
     $("val-close").disabled=busy;
     $("val-save").disabled=busy||!state.meta||!state.edit;
-    $("val-save").textContent=busy?"Przygotowywanie VAL…":"Zapisz VAL";
+    const label=settlementFormat==="xlsx"?"Excel":"VAL";
+    $("val-save").textContent=busy?"Przygotowywanie "+label+"…":"Zapisz "+label;
   }
-  function openValDialog(){
+  function openValDialog(){openSettlementDialog("val");}
+  function openExcelDialog(){openSettlementDialog("xlsx");}
+  function openSettlementDialog(format){
     if(state.editBusy||document.querySelector("dialog[open]"))return;
     if(!state.meta||!state.edit){inform("Najpierw otwórz mapę GEO-MAP.",true);return;}
+    settlementFormat=format;
+    const label=format==="xlsx"?"Excel":"VAL";
+    $("val-title").textContent="Generowanie "+label;
+    $("val-explain").textContent=format==="xlsx"?
+      "Arkusze Wydzielenia i Przecięcia: wszystkie 5310 oraz ich powierzchnie na działkach 5216, w ha i m². Dodatkowy arkusz z informacjami. Eksport Excel, bez modyfikowania mapy.":
+      "Działki (A2) i wydzielenia (A1). Powierzchnie przecięć w m². Eksport VAL, bez modyfikowania mapy.";
     $("val-map").textContent="Aktywna mapa: "+state.meta.name+" (łącznie z niezapisanymi zmianami).";
-    $("val-summary").textContent="Kliknij „Zapisz VAL”, aby obliczyć rozliczenie i wybrać miejsce zapisu.";
+    $("val-summary").textContent="Kliknij „Zapisz "+label+"”, aby obliczyć rozliczenie i wybrać miejsce zapisu.";
     updateValControls();
     $("val-dialog").showModal();notifyHost();
   }
@@ -1759,22 +1775,45 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       "\nRóżnica powierzchni: "+display(report.remainderM2)+" m²"+
       (warnings.length?"\nUWAGA:\n"+warnings.join("\n"):"");
   }
+  function excelWarnings(report){
+    const warnings=[];
+    if(report.invalidParcels||report.invalidDivisions)warnings.push(
+      "Nieprawidłowa geometria: "+display(report.invalidParcels)+" działek i "+
+      display(report.invalidDivisions)+" wydzieleń. Sprawdź uwagi w Excelu.");
+    if(report.missingA1||report.missingA2)warnings.push(
+      "Brak A1: "+display(report.missingA1)+" wydzieleń; brak A2: "+
+      display(report.missingA2)+" działek. Obiekty pozostają rozróżnione przez ID.");
+    if(report.negativeRemainders)warnings.push(
+      "Suma przecięć przekracza pole w "+display(report.negativeRemainders)+" wydzieleniach.");
+    if(report.warnedParcels||report.warnedDivisions)warnings.push(
+      "Uwagi do danych i geometrii są zapisane w arkuszach.");
+    return warnings;
+  }
+  function excelSummary(report,warnings){
+    return "Wydzielenia 5310: "+display(report.divisions)+" · działki 5216: "+display(report.parcels)+
+      "\nPrzecięcia: "+display(report.positions)+
+      "\nSuma pól wydzieleń: "+display(Math.round(report.divisionAreaM2*1000)/1000)+" m²"+
+      " · suma przecięć: "+display(Math.round(report.intersectionAreaM2*1000)/1000)+" m²"+
+      (warnings.length?"\nUWAGA:\n"+warnings.join("\n"):"");
+  }
   async function saveVal(event){
     event.preventDefault();
     if(valBusy||state.editBusy||!state.meta||!state.edit)return;
     const request=editRequestBody();
+    const excel=settlementFormat==="xlsx",label=excel?"Excel":"VAL";
     valBusyState(true);
     $("val-summary").textContent="Obliczanie przecięć działek i wydzieleń…";
     try{
-      const report=await api("/api/val/preview",{method:"POST",
+      const report=await api(excel?"/api/settlement/excel/prepare":"/api/val/preview",{method:"POST",
         headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
       if(!$("val-dialog").open||!valCurrent(report)||
         report.documentToken!==request.documentToken||report.revision!==request.revision)
         throw Error("Mapa zmieniła się podczas obliczeń. Ponów zapis.");
-      const warnings=valWarnings(report),summary=valSummary(report,warnings);
+      const warnings=excel?excelWarnings(report):valWarnings(report);
+      const summary=excel?excelSummary(report,warnings):valSummary(report,warnings);
       $("val-summary").textContent=summary;
       if(warnings.length&&!window.confirm(warnings.join("\n")+
-        "\n\nZapisać VAL mimo ostrzeżeń? Mapa pozostanie bez zmian.")){
+        "\n\nZapisać "+label+" mimo ostrzeżeń? Mapa pozostanie bez zmian.")){
         $("val-summary").textContent=summary+"\nAnulowano zapis.";
         return;
       }
@@ -1788,18 +1827,18 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       }else{
         const params=new URLSearchParams({documentToken:report.documentToken,
           revision:String(report.revision),ticket:report.ticket});
-        const response=await documentFetch("/api/val/download?"+params.toString(),
+        const response=await documentFetch((excel?"/api/settlement/excel/download?":"/api/val/download?")+params.toString(),
           {headers:{"X-GeoStudio-Token":token},cache:"no-store"});
         if(!response.ok){
           const problem=await response.json().catch(()=>({}));
-          throw Error(problem.detail||"Nie można pobrać VAL.");
+          throw Error(problem.detail||"Nie można pobrać "+label+".");
         }
         saved=await downloadLayoutFile(await response.blob(),report.filename);
       }
       $("val-summary").textContent=summary+(saved?
         "\nZapisano "+report.filename+". Mapa nie została zmieniona.":"\nAnulowano zapis.");
-      if(saved)inform("Zapisano rozliczenie VAL: "+report.filename);
-    }catch(error){$("val-summary").textContent="Nie można zapisać VAL: "+error.message;}
+      if(saved)inform("Zapisano rozliczenie "+label+": "+report.filename);
+    }catch(error){$("val-summary").textContent="Nie można zapisać "+label+": "+error.message;}
     finally{valBusyState(false);}
   }
 
@@ -7434,11 +7473,56 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }catch(error){inform("Nie zmieniono łącznika: "+error.message,true);}
     finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
   }
+  const settlementAreaFormat=new Intl.NumberFormat("pl-PL",{maximumFractionDigits:3});
+  const settlementHaFormat=new Intl.NumberFormat("pl-PL",{minimumFractionDigits:4,maximumFractionDigits:6});
+  function settlementAreaText(area){
+    if(area>0&&area<.001)return "< 0,001 m²";
+    return settlementHaFormat.format(area/10000)+" ha · "+settlementAreaFormat.format(area)+" m²";
+  }
+  function updateParcelSettlement(detail){
+    const section=$("inspector-parcel-settlement");
+    if(!section)return;
+    const rows=$("inspector-parcel-rows"),total=$("inspector-parcel-total"),
+      warning=$("inspector-parcel-warning"),heading=$("inspector-parcel-heading");
+    rows.replaceChildren();total.textContent="";warning.textContent="";warning.hidden=true;
+    const report=detail?.code==="5216"?detail.parcelSettlement:null;
+    section.hidden=!report;
+    if(!report)return;
+    heading.textContent="Wydzielenia 5310 na działce"+(report.parcel?" "+report.parcel:"");
+    if(report.error){
+      warning.textContent=report.error;warning.hidden=false;return;
+    }
+    const items=report.rows||[];
+    heading.textContent+=" ("+display(report.count)+")";
+    if(!items.length){
+      const empty=document.createElement("p");empty.textContent="Brak przecięć powierzchniowych.";
+      rows.append(empty);
+    }
+    for(const entry of items){
+      const row=document.createElement("div");row.className="inspector-parcel-row";
+      const label=document.createElement("strong"),area=document.createElement("span");
+      label.textContent=entry.a1||"(brak A1)";
+      label.title=[entry.id,entry.uid,entry.warnings].filter(Boolean).join(" · ");
+      area.textContent=settlementAreaText(entry.areaM2);
+      row.append(label,area);rows.append(row);
+    }
+    total.textContent="Suma: "+settlementAreaText(report.totalIntersectionM2);
+    const messages=[];
+    if(report.differenceM2<-.001)messages.push("Suma przecięć jest większa od powierzchni działki.");
+    if(report.invalidDivisions)messages.push("Na całej mapie pominięto "+
+      display(report.invalidDivisions)+" wydzieleń bez poprawnej geometrii.");
+    if(report.parcelWarnings)messages.push(report.parcelWarnings);
+    if(items.some(r=>r.warnings))messages.push("Uwagi do obiektów są widoczne po najechaniu na A1.");
+    if(report.truncated)messages.push("Wyświetlono pierwsze "+display(items.length)+
+      " wydzieleń. Pełne zestawienie jest dostępne w Excelu.");
+    warning.textContent=messages.join(" ");warning.hidden=!messages.length;
+  }
   function updateInspector() {
     const detail=state.detail;
     $("inspector-empty").hidden=!!detail;
     $("inspector-data").hidden=!detail;
     document.body.classList.toggle("has-inspector",!!detail);
+    updateParcelSettlement(detail);
     const summaryMainClear=$("inspector-summary-main");
     if(summaryMainClear&&!detail){
       summaryMainClear.hidden=true;
@@ -7463,7 +7547,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const summaryHa=$("inspector-summary-ha");
     if(summaryMain&&summaryA1&&summaryHa){
       const a1=String((detail.fields&&detail.fields.A1)||"").trim();
-      const area=Number(detail.areaM2);
+      const area=Number(detail.code==="5216"&&detail.parcelSettlement?.areaM2!=null?
+        detail.parcelSettlement.areaM2:detail.areaM2);
       const showHa=detail.closed&&Number.isFinite(area)&&area>0;
       summaryA1.textContent=a1;
       summaryHa.textContent=showHa?(area/10000).toFixed(4)+" ha":"";
@@ -7574,7 +7659,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const ticket=++state.selectionRequest;
     try{
       const detail=state.inspectorCache.get(fid)||await api("/api/object/"+encodeURIComponent(fid));
-      if(ticket!==state.selectionRequest||state.active!==fid)return;
+      if(ticket!==state.selectionRequest||state.active!==fid||
+         detail.documentToken!==state.edit?.documentToken||detail.revision!==state.edit?.revision)return;
       state.inspectorCache.set(fid,detail);state.detail=detail;
       if(state.selectedVertex!==null&&
          !editableVertexParts().some(part=>part.includes(state.selectedVertex)))
@@ -8785,6 +8871,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("tool-bulk-edit",openBulkEditor);
   link("tool-literowanie",openLiterowanie);
   link("tool-val-export",openValDialog);
+  link("tool-excel-export",openExcelDialog);
   link("tool-move",()=>setTool("move"));
   link("tool-label-move",()=>setTool("labels"));
   link("tool-label-config",openLabelSettings);
