@@ -243,6 +243,17 @@ const ui=new Function("$","state","document","display","notifyHost","settlementA
  state.detail=null;ui.setInspectorTab(state.inspectorTab,false);
  state.detail={code:"5216",id:"f1"};ui.setInspectorTab(state.inspectorTab,false);
  assert.equal($("inspector-pane-inventory").hidden,false);
+ state.detail=null;ui.setInspectorTab("reconciliation",false);
+ assert.equal(state.inspectorTab,"reconciliation");
+ assert.equal($("inspector-tab-reconciliation").hidden,false);
+ assert.equal($("inspector-pane-reconciliation").hidden,false);
+ assert.equal($("inspector-empty").hidden,true);
+ assert.equal($("inspector-data").hidden,true);
+ state.detail={code:"5310",id:"f2"};ui.setInspectorTab(state.inspectorTab,false);
+ assert.equal($("inspector-pane-reconciliation").hidden,false);
+ ui.setInspectorTab("object",false);
+ assert.equal($("inspector-data").hidden,false);
+ assert.equal($("inspector-pane-reconciliation").hidden,true);
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
     result=subprocess.run([node,"-e",script,str(static/"map.js")],

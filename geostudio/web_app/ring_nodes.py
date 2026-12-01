@@ -221,7 +221,12 @@ def edit_multipart(doc,uid,*,moves=None,insert=None,delete=None,fill_hole=None):
     # Keep every untouched P byte. Only closing flags may need adjustment
     # when a ring disappears. The final global sentinel is structural.
     for i,ring in enumerate(rows):
-        ring[-1]=_flag(ring[-1],0 if i<len(rows)-1 else 1)
+        # Preserve the final P 0 of imported multipart rings as well as
+        # their global closing P 1; don't rewrite an untouched hole merely
+        # because its outer shell was edited.
+        original_last_flag=int(POINT_RE.match(ring[-1].rstrip(b"\r\n")).group(1))
+        flag=0 if i<len(rows)-1 or (len(rows)>1 and original_last_flag==0) else 1
+        ring[-1]=_flag(ring[-1],flag)
     output=[line for ring in rows for line in ring]
     if tail and len(rows)>1:
         output.append(_coordinates(raw[-1],*coords[0][0]))

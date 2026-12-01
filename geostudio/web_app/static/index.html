@@ -442,10 +442,47 @@
           <span class="read-only-pill">KOPIA ROBOCZA</span>
           <button type="button" id="panel-collapse-right" class="panel-collapse" title="Zwiń panel Inspektor" aria-pressed="false">›</button>
         </div>
+          <div id="inspector-tabs" class="inspector-tabs" hidden role="tablist" aria-label="Zakładki inspektora">
+            <button type="button" id="inspector-tab-object" role="tab" aria-selected="true" aria-controls="inspector-pane-object">Obiekt</button>
+            <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
+            <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
+            <button type="button" id="inspector-tab-reconciliation" role="tab" aria-selected="false" aria-controls="inspector-pane-reconciliation" tabindex="-1" hidden>Rozliczanie</button>
+          </div>
         <div id="inspector-empty" class="inspector-empty">
           <div class="inspector-symbol">⌖</div>
           <strong>Nie wybrano obiektu</strong>
           <p>Kliknij poligon, linię lub punkt, aby zobaczyć kod, atrybuty i geometrię.</p>
+        </div>
+        <div id="inspector-pane-reconciliation" class="inspector-tab-pane inspector-recon-panel" role="tabpanel" aria-labelledby="inspector-tab-reconciliation" hidden>
+          <div class="inspector-section recon-side-top">
+            <h3>Rozliczanie powierzchni</h3>
+            <p id="recon-side-source" class="recon-side-source"></p>
+            <p id="recon-side-status" class="registry-note" role="status" aria-live="polite"></p>
+            <div class="registry-actions">
+              <button type="button" id="recon-side-open" class="button ghost">Excel / ustawienia</button>
+              <button type="button" id="recon-side-calculate" class="button primary">Rozlicz</button>
+            </div>
+          </div>
+          <div id="recon-side-results" class="inspector-section recon-side-results" hidden>
+            <label class="recon-side-label">Filtr <select id="recon-side-filter">
+            <option value="all">Wszystkie istotne działki</option>
+            <option value="plus">Na plus (+) — po rozliczeniu</option><option value="minus">Na minus (−) — po rozliczeniu</option>
+            <option value="new">Nowe lasy (Ls = 0)</option><option value="missing">Las bez 5310 (nieotaksowane)</option>
+            <option value="review">Do sprawdzenia / brak ewidencji</option><option value="outside">Poza mapą</option>
+            <option value="ok">Zgodne</option><option value="tiny">Drobne przecięcia poniżej minimum</option>
+          </select></label>
+            <label class="recon-side-label">Szukaj działki <input id="recon-side-search" type="search" placeholder="np. 431"></label>
+            <label class="recon-switch"><input id="recon-side-overlay" type="checkbox" role="switch"><span class="recon-switch-track" aria-hidden="true"></span><span>Kolory kontrolne</span></label>
+            <button type="button" id="recon-side-missing" class="button ghost recon-side-missing"></button>
+            <p id="recon-side-count" class="registry-note"></p>
+            <div id="recon-side-rows" class="recon-side-rows"></div>
+            <div class="recon-pager">
+              <button type="button" id="recon-side-prev" class="button ghost" aria-label="Poprzednia strona">‹</button>
+              <span id="recon-side-page"></span>
+              <button type="button" id="recon-side-next" class="button ghost" aria-label="Następna strona">›</button>
+            </div>
+            <button type="button" id="recon-side-save" class="button ghost">Eksport XLSX</button>
+          </div>
         </div>
         <div id="inspector-data" hidden>
           <div id="inspector-summary" class="inspector-summary">
@@ -460,11 +497,6 @@
               <strong id="inspector-layer">—</strong>
               <span id="inspector-uid">—</span>
             </div>
-          </div>
-          <div class="inspector-tabs" role="tablist" aria-label="Zakładki inspektora">
-            <button type="button" id="inspector-tab-object" role="tab" aria-selected="true" aria-controls="inspector-pane-object">Obiekt</button>
-            <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
-            <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
           </div>
           <div id="inspector-pane-divisions" class="inspector-tab-pane inspector-section" role="tabpanel" aria-labelledby="inspector-tab-divisions" hidden>
             <div id="inspector-parcel-settlement" class="inspector-parcel-settlement" hidden>
@@ -901,10 +933,11 @@
           <div><label for="line-a1">A1 (opcjonalne)</label>
             <input id="line-a1" type="text" maxlength="512">
           </div>
-          <div><label for="line-a2">A2 (opcjonalne)</label>
-            <input id="line-a2" type="text" maxlength="512">
+          <div><label for="line-a2">A2 (dla 5214: numer oddziału)</label>
+            <input id="line-a2" type="text" maxlength="512" placeholder="np. 70 lub 2a">
           </div>
         </div>
+        <p class="select-explain">Dla 5214: kliknij pierwszy węzeł, aby domknąć obwód. Jeśli A2 zawiera jednoznaczny numer oddziału, program wstawi osobny numer 6900 wewnątrz zamkniętego obwodu.</p>
         <p id="line-summary" class="select-preview" role="status">Kliknij „Utwórz linię” — sprawdzenie wykona się automatycznie.</p>
       </div>
       <div class="select-actions">

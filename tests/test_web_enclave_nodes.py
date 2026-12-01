@@ -381,3 +381,54 @@ const f=new Function("state","api","editRequestBody","updateEditState","updateDe
     result=subprocess.run([node,"-e",script,str(root/"map.js")],
                           capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+
+def test_imported_two_p0_rings_plus_global_p1_can_edit_shell_and_hole():
+    # Synthetic reproduction of the native layout observed in Marianow:
+    # both the exterior and hole end at P0; a global P1 follows.
+    builder=MapBuilder().raw("*5310 255  24          0  #").field("ID","OUTER").field("A1","2fx")
+    for x,y,flag in [(0,0,1),(30,0,1),(30,30,1),(0,30,1),(0,0,0),
+                     (8,8,1),(8,12,1),(12,12,1),(12,8,1),(8,8,0),(0,0,1)]:
+        builder.raw(f"P {flag}   {x:.3f}   {y:.3f}")
+    source=(builder.object("5310","CHILD",{"A1":"child"},[(8,8),(12,8),(12,12),(8,12)])
+                   .object("5220","FOREIGN",{"A1":"R"},[(0,0),(30,0),(30,30),(0,30)]).build())
+    ws=PreviewWorkspace()
+    ws.load_map(source,"imported-enclave.MAP")
+    before=GeoMap(source)
+    parent=before.by_id["OUTER"]
+    assert parent.is_closed and len(parent.display_parts)==2
+    assert parent.ring_indices==[[0,1,2,3,4],[5,6,7,8,9]]
+    assert ws.details("f0")["closed"]
+    assert ws.details("f0")["vertexParts"]==[[0,1,2,3],[5,6,7,8]]
+    assert parent.area_m2==884
+    ws.move_vertex("f0",0,1,1,shared=False,**auth(ws))
+    after=GeoMap(raw(ws))
+    assert after.by_id["OUTER"].is_closed
+    assert after.by_id["OUTER"].points[9].point_type==0
+    assert (after.by_id["OUTER"].points[-1].x,after.by_id["OUTER"].points[-1].y)==(1,1)
+    assert [(p.x,p.y,p.point_type) for p in after.by_id["OUTER"].display_parts[1]]==[
+        (p.x,p.y,p.point_type) for p in parent.display_parts[1]]
+    assert geometry_of(after.by_id["CHILD"]).equals(geometry_of(before.by_id["CHILD"]))
+    assert_foreign(before,after)
+    ws.step_history("undo",**auth(ws))
+    assert raw(ws)==source
+    ws.move_vertex("f0",5,7,9,shared=False,**auth(ws))
+    assert_joined(ws,"CHILD")
+    ws.step_history("undo",**auth(ws))
+    assert raw(ws)==source
+    added=ws.insert_vertex("f0",0,15,0,shared=False,**auth(ws))
+    assert added["sourceCode"]=="5310"
+    edited=GeoMap(raw(ws)).by_id["OUTER"]
+    index=index_at(edited,15,0)
+    ws.delete_vertex("f0",index,shared=False,**auth(ws))
+    assert geometry_of(GeoMap(raw(ws)).by_id["OUTER"]).equals(geometry_of(parent))
+
+
+def test_unrelated_trailing_p1_is_not_a_global_closure():
+    builder=MapBuilder().raw("*5310 255  24          0").field("ID","BAD")
+    for x,y,flag in [(0,0,1),(30,0,1),(30,30,1),(0,30,1),(0,0,0),(99,99,1)]:
+        builder.raw(f"P {flag}   {x:.3f}   {y:.3f}")
+    obj=GeoMap(builder.build()).by_id["BAD"]
+    assert not obj.is_closed
+    assert obj.ring_indices==[]

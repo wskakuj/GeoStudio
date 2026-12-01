@@ -150,6 +150,8 @@ def _inspector_fields(obj):
         fields = dict.fromkeys(("A1", "A2", "A4", "A5", "A6"), "")
         fields.update(obj.fields)
         return fields
+    if obj.code == "5214":
+        return {"A2":"",**obj.fields}
     return dict(obj.fields)
 
 
@@ -1029,6 +1031,36 @@ class PreviewWorkspace:
                 items.append(item)
         return items
 
+    def _maybe_add_compartment_number(self, boundary_uid):
+        """Create a native editable 6900 inside one unambiguous 5214 face.
+
+        Called within the same undo transaction as creation/editing of the
+        boundary. Never change existing 6900 labels or any boundary points.
+        """
+        from .compartment_boundary import number_placement
+        placement,notice=number_placement(self._doc,boundary_uid)
+        if placement is None:
+            return None,notice
+        text,north,east=placement
+        record=self._styles.get("cartography:sheet",{})
+        items=list(record.get("items",[]))
+        groups=dict(record.get("groups",{}))
+        if len(items)>=100:
+            return None,"Obwód zamknięty. Osiągnięto limit elementów arkusza; numer wstaw ręcznie po zwolnieniu miejsca."
+        size=12
+        per=self._current_compilation_scale()/3779.527559
+        w=max(size*.75,len(text)*size*.62)*per
+        h=size*1.3*per
+        item=dict(id=token_hex(16),kind=SHEET_NUMBER,x=east-w/2,y=-north-h/2,
+                  w=w,h=h,text=text,fontSize=size)
+        self._validate_sheet_items([*items,item])
+        code,points,filled,color,fields=sheet_primitives(item)[0]
+        pen=int.from_bytes(bytes.fromhex(color[1:]),"little")
+        uid=self._doc.append_polyline(points,code=code,fields=fields,pen=pen)
+        groups[item["id"]]=[uid]
+        self._styles["cartography:sheet"]={**record,"items":[*items,item],"groups":groups}
+        return uid,"Zamknięto obwód 5214 i dodano numer oddziału "+text+" (6900)."
+
     def set_sheet_items(self, items, *, document_token, revision):
         with self._lock:
             self._require_edit(document_token,revision)
@@ -1494,6 +1526,8 @@ class PreviewWorkspace:
                     edits[(entry.obj.uid, field)] = value
             if not edits:
                 return {**self._editing_status(), "changed": False, "object": self.details(fid)}
+            compartment_uid=None
+            compartment_notice=""
             with self._history.begin(
                 "Atrybuty obiektu " + entry.obj.code,
                 selection_before=(entry.obj.uid,),
@@ -1510,9 +1544,12 @@ class PreviewWorkspace:
                         field in ("A1", "A2") and value.strip()
                         for (_, field), value in edits.items()):
                     self._doc.ensure_native_label_records(entry.obj.uid)
+                if entry.obj.code=="5214" and any(field=="A2" for _,field in edits):
+                    compartment_uid,compartment_notice=self._maybe_add_compartment_number(entry.obj.uid)
             self._reindex(self._doc, self._doc.filename)
             self._revision += 1
-            return {**self._editing_status(), "changed": True, "object": self.details(fid)}
+            return {**self._editing_status(), "changed": True, "object": self.details(fid),
+                    "compartmentNumberUid":compartment_uid,"compartmentNotice":compartment_notice}
 
     def _bulk_edit_plan(self, ids: list[str], changes: dict, *,
                         document_token: str, revision: int) -> dict:
@@ -2622,8 +2659,8 @@ class PreviewWorkspace:
             if not polyline.is_simple or polyline.length<=0.001:
                 raise ValueError("Linia jest zbyt krótka lub przecina samą siebie.")
             if action=="edit_line":
-                if selected[0].is_closed or selected[0].code not in {
-                        "5214","6900","6000","6301","2364","4100"}:
+                if ((selected[0].is_closed and selected[0].code!="5214") or
+                        selected[0].code not in {"5214","6900","6000","6301","2364","4100"}):
                     raise ValueError("Wybrany obiekt nie jest obsługiwaną linią.")
             else:
                 code=operation.get("code")
@@ -2677,6 +2714,8 @@ class PreviewWorkspace:
             action=plan["action"]
             selected=plan["selected"]
             created=[]
+            compartment_uid=None
+            compartment_notice=""
             affected={obj.uid for obj in selected}
             with self._history.begin({
                 "repair":"Kierunek obrysu i dodatnie pole",
@@ -2718,9 +2757,13 @@ class PreviewWorkspace:
                         plan["coordinates"],code=operation["code"],
                         fields=operation["fields"],
                         pen=0xFF0000 if operation["code"]=="5214" else 8553090)]
+                    if operation["code"]=="5214":
+                        compartment_uid,compartment_notice=self._maybe_add_compartment_number(created[0])
                 else:
                     self._doc.replace_simple_geometry(
                         selected[0].uid,plan["coordinates"],closed=False)
+                    if selected[0].code=="5214":
+                        compartment_uid,compartment_notice=self._maybe_add_compartment_number(selected[0].uid)
             self._reindex(self._doc,self._doc.filename)
             self._revision+=1
             self._geometry_preview_key=""
@@ -2728,6 +2771,7 @@ class PreviewWorkspace:
             self._objects_preview_key=""
             return {**self._editing_status(),"changed":True,
                     "action":action,"affected":operation.get("ids",[]),
+                    "compartmentNumberUid":compartment_uid,"compartmentNotice":compartment_notice,
                     "createdUids":created,
                     "createdIds":[self._object_id[id(self._doc.by_id[uid])]
                                   for uid in created]}

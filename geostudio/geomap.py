@@ -119,6 +119,16 @@ class GeoObject:
                     parts.append(current)
                 current = []
         if current:
+            # Imported GMW maps can terminate EVERY individual closed ring
+            # with P 0, then add a single global P 1 equal to the first P
+            # of the object (Marianow-type enclave encoding). That singleton
+            # is not an open line or an editable vertex. Only recognize an
+            # exact sentinel following complete closed contours.
+            if (parts and len(current)==1 and current[0].point_type==1
+                    and (current[0].x,current[0].y)==(parts[0][0].x,parts[0][0].y)
+                    and all(len(r)>=4 and (r[0].x,r[0].y)==(r[-1].x,r[-1].y)
+                            for r in parts)):
+                return parts
             # GEO-MAP GMW 10.x closes the WHOLE multipart object with one
             # additional P 1 that repeats the very first P of the object.
             # The last individual island/inner ring is already closed just
