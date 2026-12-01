@@ -1,0 +1,263 @@
+"""Synthetic fixtures only: ewidencja, geometry, allocation and local API."""
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import Workbook, load_workbook
+from conftest import MapBuilder
+from geostudio.geomap import GeoMap
+from geostudio.web_app.data import PreviewWorkspace
+from geostudio.web_app.server import create_app
+from geostudio.web_app.settlement import SettlementIndex
+from geostudio.web_app.reconciliation import inventory, reconcile, allocate, options
+from geostudio.web_app.reconciliation_excel import generate_reconciled, MAIN
+
+SCOPE="123456_2.0001"
+HEAD=["Numer działki","Identyfikator dz.","J. rej.","Pow. działki","Klasoużytek","Pow.\nklasouż.","Właściciel"]
+
+
+def xlsx(rows,headers=HEAD):
+    wb=Workbook()
+    ws=wb.active
+    ws.append(["Ewidencja testowa"])
+    ws.append(headers)
+    for row in rows:
+        ws.append(row)
+    out=BytesIO()
+    wb.save(out)
+    wb.close()
+    return out.getvalue()
+
+
+def rectangle(x,y,w,h):
+    return [(x,y),(x+w,y),(x+w,y+h),(x,y+h)]
+
+
+def map_bytes():
+    b=MapBuilder()
+    for i in range(1,7):
+        a6="#POLE=1.0000;#UZ=1;RIV=1.0000;"
+        b.object("5216",f"P{i}",{"A2":str(i),"A3":SCOPE,"A6":a6},
+                 rectangle((i-1)*100,0,100,100))
+    b.object("5310","D1",{"A1":"1a"},rectangle(0,0,30,100))
+    b.object("5310","D2",{"A1":"1a"},rectangle(30,0,20,100))
+    b.object("5310","D3",{"A1":"1b"},rectangle(50,0,40,100))
+    b.object("5310","NEW",{"A1":"2a"},rectangle(200,0,40,100))
+    b.object("5310","UNKNOWN",{"A1":"3a"},rectangle(300,0,50,100))
+    b.object("5310","TINY",{"A1":"4a"},rectangle(500,0,.2,10))
+    return b.build()
+
+
+def source(include_outside=True):
+    rows=[
+        ["1",SCOPE+".1",SCOPE+".G10",10000,"Ls-LsIV\nLs-LsVI\nR-RIV","5000\n3500\n1500","=1+1"],
+        ["2",SCOPE+".2",SCOPE+".G11",10000,"Ls-LsIV\nR-RIV","1200\n8800","Synthetic"],
+        ["3",SCOPE+".3",SCOPE+".G12",10000,"R-RIV",10000,"Synthetic"],
+        ["5",SCOPE+".5",SCOPE+".G13",10000,"R-RIV",10000,"Synthetic"],
+        ["6",SCOPE+".6",SCOPE+".G14",10000,"R-RIV",10000,"Synthetic"],
+    ]
+    if include_outside:
+        rows.append(["7",SCOPE+".7",SCOPE+".G15",10000,"Ls-LsIV",500,"Synthetic"])
+    return xlsx(rows)
+
+
+def run(raw=None,workbook=None,settings=None):
+    doc=GeoMap(raw or map_bytes())
+    return reconcile(doc,SettlementIndex(doc),inventory(workbook or source(),"m2"),
+                     settings or {},"Excel")
+
+
+def test_import_multiline_continuation_repeated_rows_and_units():
+    raw=xlsx([
+        ["1",SCOPE+".1",SCOPE+".G9",10000,"Ls-LsIV",1200,"A"],
+        [None,None,None,None,"Ls-LsVI",300,None],
+        ["1",SCOPE+".1",SCOPE+".G9",10000,"R-RIV",8500,"B"],
+        ["1",SCOPE+".1",SCOPE+".G9",10000,"Ls-LsIV",1200,"B"],
+        ["2",SCOPE+".2",SCOPE+".G10",9000,"R-RV",9000,None],
+    ])
+    e=inventory(raw,"m2")
+    assert e[(SCOPE,"1")]["ls"]==1500
+    assert e[(SCOPE,"1")]["register"]=="9"
+    assert not e[(SCOPE,"1")]["issue"]
+    assert e[(SCOPE,"2")]["ls"]==0
+    raw=xlsx([["12/3",1.25,0.0501,"10"]],["Numer działki","Pow. działki","pow ls","J. rej."])
+    assert inventory(raw,"ha")[("","12/3")]["ls"]==501
+    with pytest.raises(ValueError):
+        inventory(b"not an xlsx","m2")
+    with pytest.raises(ValueError):
+        inventory(raw,"unknown")
+    with pytest.raises(ValueError):
+        options({"minimum":True})
+    with pytest.raises(ValueError):
+        options({"force":1})
+
+
+def test_relevant_union_missing_data_and_geometry():
+    report=run()
+    rows={r["number"]:r for r in report["rows"]}
+    assert set(rows)=={"1","2","3","4","6","7"}
+    r=rows["1"]
+    assert r["geoM2"]==9000 and r["lsM2"]==8500 and r["settledM2"]==8500
+    assert r["status"]=="gain" and r["canExport"]
+    assert [(p["a1"],p["settledM2"]) for p in r["parts"]]==[("1a",4722),("1b",3778)]
+    assert rows["2"]["status"]=="missing" and rows["2"]["settledM2"]==0
+    assert rows["3"]["status"]=="new" and rows["3"]["settledM2"]==4000
+    assert rows["4"]["status"]=="unknown" and rows["4"]["lsM2"] is None
+    assert rows["4"]["settledM2"] is None and not rows["4"]["canExport"]
+    assert rows["6"]["status"]=="tiny" and rows["6"]["settledM2"]==0
+    assert rows["7"]["status"]=="outside" and rows["7"]["geoM2"] is None
+    assert report["summary"]["review"]==2
+    assert report["summary"]["settledM2"]==12500
+    fallback=run(settings={"fallback":True})
+    r=next(r for r in fallback["rows"] if r["number"]=="4")
+    assert r["source"]=="A6" and r["status"]=="new"
+    assert r["lsM2"]==0 and r["settledM2"]==5000 and not r["canExport"]
+
+
+def test_allocation_small_parts_threshold_and_overlap():
+    assert allocate([1,1,1],10)==[4,3,3]
+    assert sum(allocate([5000,4000,23],8501))==8501
+    raw=(MapBuilder().object("5216","P",{"A2":"1","A3":SCOPE},rectangle(0,0,100,100))
+         .object("5310","S1",{"A1":"1a"},rectangle(0,0,30,100))
+         .object("5310","S2",{"A1":"1b"},rectangle(30,0,0.2,100)).build())
+    wb=xlsx([["1",SCOPE+".1","1",10000,"Ls-LsIV",3000,None]])
+    r=run(raw,wb)["rows"][0]
+    assert r["settledM2"]==3000
+    assert [p["settledM2"] for p in r["parts"]]==[3000,0]
+    assert r["parts"][1]["removedM2"]==20
+    # Excess over 0.1 ha stays geometric unless proportional mode selected.
+    raw=(MapBuilder().object("5216","P",{"A2":"1","A3":SCOPE},rectangle(0,0,100,100))
+         .object("5310","S",{"A1":"1a"},rectangle(0,0,60,100)).build())
+    assert run(raw,wb)["rows"][0]["settledM2"]==6000
+    assert run(raw,wb,{"force":True})["rows"][0]["settledM2"]==3000
+    overlap=(MapBuilder().object("5216","P",{"A2":"1","A3":SCOPE},rectangle(0,0,100,100))
+         .object("5310","S1",{"A1":"1a"},rectangle(0,0,30,100))
+         .object("5310","S2",{"A1":"1b"},rectangle(29,0,30,100)).build())
+    r=run(overlap,wb)["rows"][0]
+    assert r["status"]=="review" and r["settledM2"] is None
+    assert any("Nakładające" in w for w in r["warnings"])
+
+
+def test_full_ids_and_wrong_scope_not_matched():
+    scope2="123456_2.0002"
+    raw=(MapBuilder().object("5216","P1",{"A2":"1","A3":SCOPE},rectangle(0,0,100,100))
+         .object("5216","P2",{"A2":"1","A3":scope2},rectangle(100,0,100,100))
+         .object("5310","S1",{"A1":"1a"},rectangle(0,0,10,100))
+         .object("5310","S2",{"A1":"1b"},rectangle(100,0,20,100)).build())
+    wb=xlsx([["1",SCOPE+".1","1",10000,"Ls-LsIV",1000,None],
+             ["1","123456_2.0003.1","1",10000,"Ls-LsIV",1000,None]])
+    rows=run(raw,wb)["rows"]
+    assert len(rows)==3
+    assert [(r["scope"],r["status"],r["lsM2"]) for r in rows]==[
+        (SCOPE,"ok",1000),(scope2,"unknown",None),("123456_2.0003","outside",1000)]
+
+
+def test_workbook_forestly_layout_and_partial_exclusions():
+    raw=generate_reconciled(run())
+    wb=load_workbook(BytesIO(raw))
+    assert wb.sheetnames==["Tabela_Glowna","Nieotaksowane","Ponizej 0,004 ha","PRZYBYLO","UBYLO","Do_sprawdzenia"]
+    main=wb["Tabela_Glowna"]
+    assert [c.value for c in main[1]]==MAIN
+    assert main["F2"].value==.4722 and main["F3"].value==.3778
+    assert main["F2"].number_format=="0.0000"
+    assert main["K2"].data_type=="s" and main["K2"].value=="=1+1"
+    assert {main.cell(i,3).value for i in range(2,main.max_row+1)}=={"1","3"}
+    assert wb["Nieotaksowane"]["B2"].value=="2"
+    assert wb["PRZYBYLO"]["B3"].value=="3"
+    assert wb["UBYLO"]["B3"].value=="2"
+    assert {wb["Do_sprawdzenia"].cell(i,2).value for i in range(3,5)}=={"4","7"}
+    assert not any(ws.tables for ws in wb)
+    wb.close()
+    with ZipFile(BytesIO(raw)) as z:
+        assert z.testzip() is None
+        assert not any(n.startswith("xl/tables/") for n in z.namelist())
+
+
+def test_api_auth_partial_export_and_revision(tmp_path,monkeypatch):
+    from geostudio.web_app import native_picker as p
+    w=PreviewWorkspace()
+    raw=map_bytes()
+    meta=w.load_map(raw,"Test.MAP")
+    app=create_app(w)
+    auth={"X-GeoStudio-Token":app.state.api_token}
+    req={"documentToken":meta["documentToken"],"revision":meta["revision"]}
+    query={**req,"source":"Excel","unit":"m2","settings":json.dumps({"fallback":True})}
+    with TestClient(app) as c:
+        url="/api/settlement/reconcile"
+        assert c.post(url,params=query,content=source()).status_code==403
+        response=c.post(url,headers=auth,params=query,content=source())
+        assert response.status_code==200,response.text
+        report=response.json()
+        assert "owner" not in report["rows"][0]
+        params={**req,"reportId":report["reportId"],"partial":False}
+        prepare="/api/settlement/reconciled/prepare"
+        assert c.post(prepare,headers=auth,json=params).status_code==400
+        params["partial"]=True
+        ready=c.post(prepare,headers=auth,json=params)
+        assert ready.status_code==200,ready.text
+        data=ready.json()
+        assert data["partial"] and data["filename"].endswith("_Rozliczone_czesciowe.xlsx")
+        down=c.get("/api/settlement/excel/download",headers=auth,params={**req,"ticket":data["ticket"]})
+        assert down.status_code==200
+        dest=tmp_path/data["filename"]
+        monkeypatch.setattr(p,"run_dialog",lambda *a,**kw:str(dest))
+        picker=p.NativeMapPicker(w,settings=tmp_path/"prefs.json")
+        assert not picker.save_generated_export(data["ticket"])["cancelled"]
+        assert dest.read_bytes()==down.content
+        assert w.export_copy(req["documentToken"])[1]==raw
+        assert not w.editing_status()["dirty"]
+        w.edit_fields("f6",{"A1":"5a"},document_token=req["documentToken"],revision=req["revision"])
+        assert c.post(prepare,headers=auth,json=params).status_code==409
+
+
+def test_ui_revision_filter_and_safe_markup():
+    import shutil
+    import subprocess
+    static=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
+    html=(static/"index.html").read_text("utf-8")
+    js=(static/"map.js").read_text("utf-8")
+    for elem in ("tool-reconciliation","reconciliation-dialog","recon-file","recon-rows",
+                 "recon-overlay","recon-save","inspector-reconciliation"):
+        assert f'id="{elem}"' in html
+    assert 'link("tool-reconciliation",openReconciliation)' in js
+    assert "drawReconciliation(features);" in js
+    assert "updateReconciliationInspector(detail);" in js
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  // Revision-bound forest reconciliation."),
+                      text.indexOf("  // One click prepares and saves"));
+const nodes=new Map();
+const $=id=>{if(!nodes.has(id))nodes.set(id,{value:"",hidden:false,checked:false});return nodes.get(id);};
+const state={edit:{documentToken:"doc",revision:4},
+  reconciliation:{documentToken:"doc",revision:4,rows:[
+    {number:"1",scope:"S",status:"gain",canExport:true},
+    {number:"2",scope:"S",status:"unknown",canExport:false},
+    {number:"3",scope:"S",status:"tiny",canExport:true}]},
+  reconByFid:new Map([["f1",{}]]),reconOverlay:true,reconPage:1};
+const ui=new Function("$","state","requestDraw",part+";return {reconCurrent,reconFiltered,invalidateReconciliation,reconHa};")($,state,()=>{});
+$("recon-filter").value="all";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","2"]);
+$("recon-filter").value="tiny";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["3"]);
+$("recon-filter").value="review";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["2"]);
+assert.equal(ui.reconHa(12345),"1,2345");
+state.edit.revision=5;
+assert.equal(ui.reconCurrent(),false);
+assert.deepEqual(ui.reconFiltered(),[]);
+ui.invalidateReconciliation("Mapa zmieniona.");
+assert.equal(state.reconciliation,null);
+assert.equal(state.reconByFid.size,0);
+assert.equal(state.reconOverlay,false);
+assert.equal($("recon-save").disabled,true);
+"""
+    result=subprocess.run([node,"-e",script,str(static/"map.js")],
+                          capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr

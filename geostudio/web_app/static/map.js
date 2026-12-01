@@ -1874,7 +1874,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.reconSelected=row;
     $("recon-detail").hidden=false;
     $("recon-detail-title").textContent="Działka "+(row.number||"(brak A2)")+" · "+(reconLabels[row.status]||row.status);
-    $("recon-detail-note").textContent=[row.matchNote,...row.warnings].filter(Boolean).join(" ")||"Powierzchnie przed i po rozliczeniu.";
+    $("recon-detail-note").textContent=[row.method,row.matchNote,...row.warnings].filter(Boolean).join(" ")||"Powierzchnie przed i po rozliczeniu.";
     const body=$("recon-parts");body.replaceChildren();
     for(const part of row.parts){
       const tr=document.createElement("tr");

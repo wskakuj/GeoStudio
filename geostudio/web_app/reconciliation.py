@@ -42,7 +42,7 @@ def norm(value):
 
 
 def number(value):
-    return _parcel(text(value)).lower()
+    return _parcel(re.sub(r"^(\d+)\.0$",r"\1",text(value))).lower()
 
 
 def m2(value):
@@ -152,7 +152,8 @@ def inventory(raw, unit):
                 # and refuse ambiguous overlapping class blocks.
                 old_classes={k.casefold() for k,_ in old_uses}
                 new_classes={k.casefold() for k,_ in uses}
-                if sorted(old_uses)==sorted(uses):
+                if sorted(old_uses)==sorted(uses) or (
+                        len(set(uses))==len(uses) and set(uses).issubset(old_uses)):
                     pass
                 elif old_classes.isdisjoint(new_classes):
                     old_uses.extend(uses)
@@ -449,13 +450,18 @@ def reconcile(doc,index,entries,settings,source):
         can_export=tiny or (settled is not None and not warnings and (settled==0 or bool(rec and rec["register"])))
         if settled and not (rec and rec["register"]):
             warnings.append("Brak J. rej. — uzupełnij ewidencję przed eksportem krzyżówek.")
+        method=("Pominięto drobne przecięcie" if tiny else
+                "Wymaga kontroli" if settled is None else
+                "Brak wydzieleń" if not parts else
+                "Wyrównano proporcjonalnie do Ls" if ls and settled==ls else
+                "Pole geometryczne, z ograniczeniem do pola działki")
         rows.append(dict(number=nr,scope=scope,fids=[p.fid for p,_ in group],
                          bounds=list(group[0][0].shape.bounds) if geometry_ok else None,
                          fieldM2=rec["field"] if rec else None,lsM2=ls,geoM2=raw,
                          differenceM2=diff,settledM2=settled,status=status,
                          source=rec["source"] if rec else "—",register=rec["register"] if rec else "",
                          owner=rec["owner"] if rec else "",warnings=list(dict.fromkeys(warnings)),
-                         matchNote=match_note,canExport=can_export,parts=detail))
+                         matchNote=match_note,method=method,canExport=can_export,parts=detail))
     for key,rec in entries.items():
         if key in taken or not (rec["ls"] or rec["issue"]):
             continue
@@ -463,7 +469,7 @@ def reconcile(doc,index,entries,settings,source):
                          fieldM2=rec["field"],lsM2=rec["ls"],geoM2=None,differenceM2=None,
                          settledM2=None,status="outside",source=rec["source"],register=rec["register"],
                          owner=rec["owner"],warnings=["Brak odpowiadającej działki na mapie."]+
-                         ([rec["issue"]] if rec["issue"] else []),matchNote="",canExport=False,parts=[]))
+                         ([rec["issue"]] if rec["issue"] else []),matchNote="",method="Poza zakresem mapy",canExport=False,parts=[]))
     if len(rows)>MAX_REPORT_ROWS:
         raise ValueError("Zbyt wiele działek w rozliczeniu (maks. 20 000).")
     rows.sort(key=lambda r:(r["scope"],tuple(int(x) if x.isdecimal() else x
