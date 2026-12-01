@@ -1744,7 +1744,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const label=format==="xlsx"?"Excel":"VAL";
     $("val-title").textContent="Generowanie "+label;
     $("val-explain").textContent=format==="xlsx"?
-      "Arkusze Wydzielenia i Przecięcia: wszystkie 5310 oraz ich powierzchnie na działkach 5216, w ha i m². Dodatkowy arkusz z informacjami. Eksport Excel, bez modyfikowania mapy.":
+      "Arkusze Wydzielenia i Przecięcia: wszystkie 5310 oraz ich powierzchnie na działkach 5216, w ha z dokładnością do czterech miejsc po przecinku. Eksport Excel, bez modyfikowania mapy.":
       "Działki (A2) i wydzielenia (A1). Powierzchnie przecięć w m². Eksport VAL, bez modyfikowania mapy.";
     $("val-map").textContent="Aktywna mapa: "+state.meta.name+" (łącznie z niezapisanymi zmianami).";
     $("val-summary").textContent="Kliknij „Zapisz "+label+"”, aby obliczyć rozliczenie i wybrać miejsce zapisu.";
@@ -1779,14 +1779,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const warnings=[];
     if(report.invalidParcels||report.invalidDivisions)warnings.push(
       "Nieprawidłowa geometria: "+display(report.invalidParcels)+" działek i "+
-      display(report.invalidDivisions)+" wydzieleń. Sprawdź uwagi w Excelu.");
+      display(report.invalidDivisions)+" wydzieleń. Sprawdź geometrię na mapie.");
     if(report.missingA1||report.missingA2)warnings.push(
       "Brak A1: "+display(report.missingA1)+" wydzieleń; brak A2: "+
-      display(report.missingA2)+" działek. Obiekty pozostają rozróżnione przez ID.");
+      display(report.missingA2)+" działek. Brakujące opisy są oznaczone, a obiekty zachowują osobne wiersze.");
     if(report.negativeRemainders)warnings.push(
       "Suma przecięć przekracza pole w "+display(report.negativeRemainders)+" wydzieleniach.");
     if(report.warnedParcels||report.warnedDivisions)warnings.push(
-      "Uwagi do danych i geometrii są zapisane w arkuszach.");
+      "Wykryto uwagi do danych lub geometrii w "+display(report.warnedParcels)+
+      " działkach i "+display(report.warnedDivisions)+" wydzieleniach. Sprawdź mapę przed rozliczeniem.");
     return warnings;
   }
   function excelSummary(report,warnings){
