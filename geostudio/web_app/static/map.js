@@ -9045,6 +9045,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   let pendingSheet=null,selectedSheet=null,sheetDrag=null,sheetSaving=false,sheetSize=1,sheetCursor=null;
   let pendingNumber=null,numberEdit=null,numberEditGuard=null,lastNumberSize=12,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
+  let lastNumberClick=null;
   function rememberNumberSize(size){
     lastNumberSize=size;
     numberPreferenceWrite=numberPreferenceWrite.catch(()=>{}).then(()=>api("/api/preferences/number-size",{
@@ -9058,6 +9059,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     !document.querySelector(".drawing-attributes-dialog[open]");
   const sheetContextCurrent=edit=>edit&&edit.token===state.edit?.documentToken&&edit.revision===state.edit?.revision;
 
+  function finishNumberClick(d,p,now=Date.now()){
+    if(d.moved||d.base.kind!=="compartment"||!sheetContextCurrent(d)||
+       !sheetInteractionAllowed()||sheetSaving||state.editBusy){
+      lastNumberClick=null;return false;
+    }
+    const previous=lastNumberClick;
+    lastNumberClick={id:d.base.id,token:d.token,revision:d.revision,p,now};
+    // Pointer capture can suppress the browser's native dblclick. Treat two
+    // short taps on the same number as an edit, without a geometry write.
+    if(!previous||previous.id!==d.base.id||previous.token!==d.token||
+       previous.revision!==d.revision||now-previous.now>550||now<previous.now||
+       Math.hypot(p.x-previous.p.x,p.y-previous.p.y)>8)return false;
+    lastNumberClick=null;selectedSheet=d.base.id;pendingSheet=null;pendingNumber=null;
+    openNumberDialog(d.base);return true;
+  }
   const singleSheetKinds=new Set(["title","credits","compass","symbols","species"]);
   function sheetWorldPerPixel(){return (state.edit?.compilationScale||5000)/3779.527559;}
   // Pudełko numeru 6900 = faktyczny rozmiar napisu (nie całe pole arkusza).
@@ -9262,7 +9278,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       beginSheetRotation(active,p,ev);return;
     }
     const hit=under;
-    if(!pendingSheet&&!hit){selectedSheet=null;requestDraw();return;}
+    if(!pendingSheet&&!hit){lastNumberClick=null;selectedSheet=null;requestDraw();return;}
     ev.stopImmediatePropagation();ev.preventDefault();
     if(sheetSaving||state.editBusy)return;
     if(pendingSheet){
@@ -9491,8 +9507,13 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(sheetDrag?.id!==ev.pointerId)return;
     ev.stopImmediatePropagation();const d=sheetDrag;sheetDrag=null;
     try{canvas.releasePointerCapture(ev.pointerId);}catch(_){}
-    if(event==="pointerup"&&d.moved&&sheetContextCurrent(d)&&JSON.stringify(d.base)!==JSON.stringify(d.item))
-      saveSheet(sheetItems().map(i=>i.id===d.item.id?d.item:i),d);
+    if(event==="pointerup"){
+      if(d.moved){
+        lastNumberClick=null;
+        if(sheetContextCurrent(d)&&JSON.stringify(d.base)!==JSON.stringify(d.item))
+          saveSheet(sheetItems().map(i=>i.id===d.item.id?d.item:i),d);
+      }else finishNumberClick(d,eventCoords(ev));
+    }else lastNumberClick=null;
     requestDraw();
   },true);
   $("sheet-remove").addEventListener("click",()=>{
@@ -9504,7 +9525,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   }
   function cancelSheetTransforms(){
     const pointer=sheetRotate?.id??sheetDrag?.id;
-    sheetRotate=null;sheetDrag=null;cancelSheetAngle();
+    sheetRotate=null;sheetDrag=null;lastNumberClick=null;cancelSheetAngle();
     if(pointer!==undefined)try{canvas.releasePointerCapture(pointer);}catch(_){}
   }
   async function commitSheetAngle(){
