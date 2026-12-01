@@ -125,7 +125,9 @@ def test_excel_package_has_simple_valid_filtered_ranges():
             assert xml.find("m:autoFilter",ns).get("ref")==ref
             assert xml.find("m:tableParts",ns) is None
             assert xml.find("m:conditionalFormatting",ns) is None
-            assert [c.get("ref") for c in xml.findall("m:mergeCells/m:mergeCell",ns)]==merges
+            # openpyxl stores merge ranges in a set; XML order is immaterial.
+            # Compare sorted lists to also reject missing or duplicate ranges.
+            assert sorted(c.get("ref") for c in xml.findall("m:mergeCells/m:mergeCell",ns))==sorted(merges)
             assert not xml.findall(".//m:f",ns)
 
 
