@@ -2750,3 +2750,33 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 .inspector-parcel-row span {color:var(--ui-accent);font-variant-numeric:tabular-nums;text-align:right;flex:0 1 auto;white-space:normal;}
 .inspector-parcel-total {font-size:12px;font-weight:700;color:var(--ui-ink);margin:6px 0 0;}
 .inspector-parcel-warning {font-size:11px;color:var(--ui-muted);margin:5px 0 0;overflow-wrap:anywhere;}
+
+/* Inventory reconciliation: large, scrollable local dialog, theme-aware. */
+.reconciliation-dialog {width:min(1120px,95vw)!important;max-width:95vw!important;max-height:92vh;}
+.recon-content {display:grid;gap:10px;overflow:auto;max-height:73vh;}
+.recon-inputs,.recon-filters {display:flex;flex-wrap:wrap;gap:9px;align-items:flex-end;}
+.recon-inputs label,.recon-filters label {display:grid;gap:4px;font-size:12px;min-width:0;}
+.recon-inputs input,.recon-inputs select,.recon-filters select,.recon-filters input {max-width:100%;padding:7px;border:1px solid var(--ui-edge);border-radius:5px;color:var(--ui-ink);background:var(--ui-panel);}
+.recon-inputs input[type=file] {max-width:330px;font-size:12px;}
+.recon-inputs input[type=number] {width:112px;}
+.recon-check {display:flex!important;align-items:center;gap:6px;font-size:12px;}
+.recon-check[hidden],.recon-inputs label[hidden],#recon-results[hidden],#recon-detail[hidden]{display:none!important;}
+.recon-settings {border:1px solid var(--ui-edge);padding:8px 10px;border-radius:6px;}
+.recon-settings summary {cursor:pointer;font-weight:600;margin-bottom:7px;}
+.recon-settings p {margin:8px 0 0;}
+.recon-kpis {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px;margin-bottom:9px;}
+.recon-kpis>div {display:grid;gap:4px;border:1px solid var(--ui-edge);border-radius:7px;padding:8px;background:var(--ui-panel);}
+.recon-kpis span,.recon-legend {font-size:11px;color:var(--ui-muted);}
+.recon-kpis strong {font-size:17px;font-variant-numeric:tabular-nums;}
+.recon-legend {margin:6px 0;}
+.recon-table-scroll,.recon-parts-scroll {overflow:auto;max-height:280px;border:1px solid var(--ui-edge);border-radius:6px;}
+.recon-parts-scroll {max-height:170px;margin:6px 0;}
+.recon-table {border-collapse:collapse;width:100%;font-size:12px;}
+.recon-table th,.recon-table td {padding:7px 8px;white-space:nowrap;border-bottom:1px solid var(--ui-edge);text-align:left;}
+.recon-table th {position:sticky;top:0;background:var(--ui-panel);z-index:1;font-weight:700;}
+.recon-table tr {cursor:pointer;}
+.recon-table tr:hover,.recon-table tr.active {background:rgba(41,132,205,.14);}
+.recon-table .recon-number {text-align:right;font-variant-numeric:tabular-nums;}
+.recon-pager {display:flex;justify-content:space-between;align-items:center;margin:5px 0;font-size:12px;}
+.recon-detail {border:1px solid var(--ui-edge);border-radius:6px;padding:9px;}
+.recon-detail p {margin:5px 0;font-size:12px;color:var(--ui-muted);white-space:normal;}

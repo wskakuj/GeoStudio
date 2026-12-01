@@ -256,6 +256,7 @@ class PreviewWorkspace:
         self._geometry_preview_key = ""
         self._generated_export = None
         self._settlement_cache = None
+        self._reconciliation = None
 
     def load_map(self, content: bytes, filename: str, *, epsg=None) -> dict:
         if not content or len(content) > MAX_MAP_BYTES:
@@ -352,6 +353,7 @@ class PreviewWorkspace:
         with self._lock:
             self._doc = doc
             self._settlement_cache = None
+            self._reconciliation = None
             self._uid_counts = Counter(obj.uid for obj in doc.objects if obj.uid)
             self._entries = tuple(entries)
             self._lookup = {entry.fid: entry for entry in entries}
@@ -3229,6 +3231,53 @@ class PreviewWorkspace:
         index = SettlementIndex(doc)
         self._settlement_cache = (key, index)
         return index
+
+    def reconcile_inventory(self, document_token, revision, raw, source, unit, settings):
+        from .reconciliation import inventory, reconcile
+        if source not in {"Excel","A6"} or (source=="A6" and raw):
+            raise ValueError("Nieprawidłowe źródło ewidencji.")
+        entries=inventory(raw,unit) if source=="Excel" else {}
+        with self._lock:
+            self._require_edit(document_token,revision)
+            self._reconciliation=None
+            self._generated_export=None
+            report=reconcile(self._doc,self._settlement_index(),entries,settings,source)
+            report_id=token_hex(20)
+            key=(self._document_token,self._revision,tuple(self._overlay_uids()))
+            self._reconciliation=(key,report_id,report)
+            # Owner information is used only for the local workbook; it does
+            # not need to be sent to the map UI or retained in browser storage.
+            rows=[{k:v for k,v in r.items() if k!="owner"} for r in report["rows"]]
+            return {**report,"rows":rows,"reportId":report_id,
+                    "documentToken":document_token,"revision":revision}
+
+    def prepare_reconciled(self, document_token, revision, report_id, partial):
+        from .reconciliation_excel import generate_reconciled
+        with self._lock:
+            self._require_edit(document_token,revision)
+            key=(self._document_token,self._revision,tuple(self._overlay_uids()))
+            cached=self._reconciliation
+            if (not cached or cached[0]!=key or cached[1]!=report_id):
+                raise RuntimeError("Rozliczenie nieaktualne. Przelicz mapę ponownie.")
+            if type(partial) is not bool:
+                raise ValueError("Nieprawidłowe potwierdzenie eksportu.")
+            report=cached[2]
+            summary=report["summary"]
+            # The legacy format has no full cadastral ID; never mix different
+            # districts in one apparently import-ready FORESTLY workbook.
+            scopes={r["scope"] for r in report["rows"] if r["fids"]}
+            if len(scopes)>1:
+                raise ValueError("Eksport krzyżówek wymaga mapy jednego obrębu.")
+            needs_review=any(summary[k] for k in ("review","outsideDivisions",
+                                                 "invalidDivisions","invalidParcels"))
+            if needs_review and not partial:
+                raise ValueError("Rozliczenie wymaga kontroli. Potwierdź eksport częściowy.")
+            content=generate_reconciled(report)
+            suffix="_Rozliczone_czesciowe.xlsx" if needs_review else "_Rozliczone.xlsx"
+            name=Path(_display_name(self._doc.filename)).stem[:110]+suffix
+            ticket=self.store_generated_export(document_token,revision,name,"xlsx",content)
+            return {"ticket":ticket,"filename":name,"documentToken":document_token,
+                    "revision":revision,"partial":bool(needs_review)}
 
     def prepare_excel(self, document_token: str, revision: int) -> dict:
         from .settlement_excel import generate_xlsx

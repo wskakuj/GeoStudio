@@ -1485,6 +1485,37 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.post("/api/settlement/reconcile")
+    async def reconcile_inventory(request: Request, documentToken: str, revision: int,
+                                  source: str, unit: str="m2", settings: str="{}"):
+        from .reconciliation import MAX_INVENTORY_BYTES
+        import json
+        try:
+            if len(settings)>4096:
+                raise ValueError("Za duże ustawienia rozliczenia.")
+            cfg=json.loads(settings)
+            raw=await receive(request,MAX_INVENTORY_BYTES)
+            return await run_in_threadpool(state.reconcile_inventory,documentToken,
+                                           revision,raw,source,unit,cfg)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/settlement/reconciled/prepare")
+    async def prepare_reconciled(request: Request):
+        import json
+        try:
+            payload=json.loads(await receive(request,8192))
+            if not isinstance(payload,dict) or set(payload)!={"documentToken","revision","reportId","partial"}:
+                raise ValueError("Nieprawidłowe parametry rozliczenia.")
+            return await run_in_threadpool(state.prepare_reconciled,payload["documentToken"],
+                payload["revision"],payload["reportId"],payload["partial"])
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.post("/api/settlement/excel/prepare")
     async def prepare_excel(request: Request):
         try:
