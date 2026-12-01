@@ -2769,6 +2769,7 @@ body[data-theme^="dark"] .topology-status.quality-partial {color:#d39b43;}
 .recon-kpis span,.recon-legend {font-size:11px;color:var(--ui-muted);}
 .recon-kpis strong {font-size:17px;font-variant-numeric:tabular-nums;}
 .recon-legend {margin:6px 0;}
+.recon-missing-shortcut {width:100%;margin-bottom:9px;white-space:normal;text-align:left;border-left:4px solid #d4a20d!important;font-weight:600;}
 .recon-table-scroll,.recon-parts-scroll {overflow:auto;max-height:280px;border:1px solid var(--ui-edge);border-radius:6px;}
 .recon-parts-scroll {max-height:170px;margin:6px 0;}
 .recon-table {border-collapse:collapse;width:100%;font-size:12px;}
