@@ -110,6 +110,8 @@ def test_relevant_union_missing_data_and_geometry():
     assert r["status"]=="gain" and r["canExport"]
     assert [(p["a1"],p["settledM2"]) for p in r["parts"]]==[("1a",4722),("1b",3778)]
     assert rows["2"]["status"]=="missing" and rows["2"]["settledM2"]==0
+    assert rows["2"]["lsM2"]>0 and rows["2"]["geoM2"]==0
+    assert rows["2"]["fids"] and not rows["2"]["parts"]
     assert rows["3"]["status"]=="new" and rows["3"]["settledM2"]==4000
     assert rows["4"]["status"]=="unknown" and rows["4"]["lsM2"] is None
     assert rows["4"]["settledM2"] is None and not rows["4"]["canExport"]
@@ -240,9 +242,10 @@ def test_ui_revision_filter_and_safe_markup():
     html=(static/"index.html").read_text("utf-8")
     js=(static/"map.js").read_text("utf-8")
     for elem in ("tool-reconciliation","reconciliation-dialog","recon-file","recon-rows",
-                 "recon-overlay","recon-save","inspector-reconciliation"):
+                 "recon-overlay","recon-save","inspector-reconciliation","recon-missing-shortcut"):
         assert f'id="{elem}"' in html
     assert 'link("tool-reconciliation",openReconciliation)' in js
+    assert 'link("recon-missing-shortcut",showReconMissing5310)' in js
     assert "drawReconciliation(features);" in js
     assert "updateReconciliationInspector(detail);" in js
     node=shutil.which("node")
@@ -262,12 +265,12 @@ const state={edit:{documentToken:"doc",revision:4},
     {number:"3",scope:"S",status:"tiny",differenceM2:2,canExport:true},
     {number:"4",scope:"S",status:"loss",differenceM2:-120,canExport:true},
     {number:"5",scope:"S",status:"new",differenceM2:600,canExport:true},
-    {number:"6",scope:"S",status:"missing",differenceM2:-400,canExport:true},
+    {number:"6",scope:"S",status:"missing",differenceM2:-400,canExport:true,lsM2:400,geoM2:0,fids:["f6"],parts:[]},
     {number:"7",scope:"S",status:"ok",differenceM2:3,canExport:true},
     {number:"8",scope:"S",status:"outside",differenceM2:null,canExport:false},
     {number:"9",scope:"S",status:"review",differenceM2:200,canExport:false}]},
   reconByFid:new Map([["f1",{}]]),reconOverlay:true,reconPage:1};
-const ui=new Function("$","state","requestDraw",part+";return {reconCurrent,reconFiltered,invalidateReconciliation,reconHa};")($,state,()=>{});
+const ui=new Function("$","state","requestDraw",part+";return {reconCurrent,reconFiltered,invalidateReconciliation,reconHa,reconMissingStats};")($,state,()=>{});
 $("recon-filter").value="all";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","2","4","5","6","7","8","9"]);
 $("recon-filter").value="differences";
@@ -287,6 +290,25 @@ $("recon-filter").value="tiny";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["3"]);
 $("recon-filter").value="review";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["2","8","9"]);
+// Missing 5310 is a geometric check, not an export status or a
+// rounded area. Include valid mapped review rows, never unknown,
+// outside-map, invalid geometry or tiny positive intersections.
+const missing=state.reconciliation.rows[5];
+const variants=[
+  {...missing,number:"10",status:"review",canExport:false,lsM2:200},
+  {...missing,number:"11",status:"loss",geoM2:.01,parts:[{}]},
+  {...missing,number:"12",status:"outside",geoM2:null,fids:[]},
+  {...missing,number:"13",status:"unknown",lsM2:null},
+  {...missing,number:"14",status:"review",geoM2:null},
+  {...missing,number:"15",lsM2:0}
+];
+state.reconciliation.rows.push(...variants);
+$("recon-filter").value="missing";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["6","10"]);
+assert.deepEqual(ui.reconMissingStats(state.reconciliation.rows),{count:2,areaM2:600,review:1});
+$("recon-search").value="10";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["10"]);
+$("recon-search").value="";
 assert.equal(ui.reconHa(12345),"1,2345");
 state.edit.revision=5;
 assert.equal(ui.reconCurrent(),false);

@@ -1738,7 +1738,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   // Revision-bound forest reconciliation. The local server retains the
   // authoritative report and owner data; the browser renders a safe view.
   const reconLabels={ok:"Zgodne",gain:"Więcej lasu",loss:"Mniej lasu",new:"Nowy las",
-    missing:"Nieotaksowane",unknown:"Brak danych",review:"Do sprawdzenia",outside:"Poza mapą",tiny:"Drobne przecięcie"};
+    missing:"Nieotaksowane – brak 5310",unknown:"Brak danych",review:"Do sprawdzenia",outside:"Poza mapą",tiny:"Drobne przecięcie"};
   const reconColors={ok:"#8997a4",gain:"#249f55",loss:"#d94848",new:"#249f55",
     missing:"#d4a20d",unknown:"#9c5ed5",review:"#9c5ed5",outside:"#9c5ed5",tiny:"#8997a4"};
   const reconFormat=new Intl.NumberFormat("pl-PL",{minimumFractionDigits:4,maximumFractionDigits:4});
@@ -1778,7 +1778,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.reconBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
     for(const id of ["recon-close","recon-source","recon-file","recon-unit","recon-fallback",
         "recon-force","recon-minimum","recon-small","recon-tolerance","recon-excess","recon-calculate",
-        "recon-filter","recon-search","recon-overlay","recon-prev","recon-next","recon-locate"])
+        "recon-filter","recon-search","recon-overlay","recon-prev","recon-next","recon-locate","recon-missing-shortcut"])
       $(id).disabled=value;
     $("recon-save").disabled=value||!reconCurrent();
     updateEditState(state.edit);notifyHost();
@@ -1823,6 +1823,27 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }catch(error){invalidateReconciliation("Nie udało się rozliczyć: "+error.message);}
     finally{reconSetBusy(false);if(reconCurrent())renderReconciliation();}
   }
+  // A positive known Ls and valid mapped parcel with no positive-area
+  // intersection, independent of export warnings or rounding thresholds.
+  function reconMissing5310(row){
+    return Number.isFinite(row.lsM2)&&row.lsM2>0&&row.geoM2===0&&
+      row.fids?.length>0&&Array.isArray(row.parts)&&row.parts.length===0;
+  }
+  function reconMissingStats(rows){
+    let count=0,areaM2=0,review=0;
+    for(const row of rows){
+      if(!reconMissing5310(row))continue;
+      count++;areaM2+=row.lsM2;
+      if(!row.canExport)review++;
+    }
+    return {count,areaM2,review};
+  }
+  function showReconMissing5310(){
+    if(state.reconBusy||!reconCurrent())return;
+    $("recon-filter").value="missing";$("recon-search").value="";
+    state.reconPage=0;state.reconSelected=null;$("recon-detail").hidden=true;
+    renderReconciliation();
+  }
   function reconFiltered(){
     if(!reconCurrent())return [];
     const filter=$("recon-filter").value,q=$("recon-search").value.trim().toLowerCase();
@@ -1838,6 +1859,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(filter==="differences")return positive||negative;
       if(filter==="all")return r.status!=="tiny";
       if(filter==="review")return !r.canExport||r.status==="review";
+      if(filter==="missing")return reconMissing5310(r);
       return r.status===filter;
     });
   }
@@ -1864,6 +1886,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const el=document.createElement("div"),title=document.createElement("span"),val=document.createElement("strong");
       title.textContent=label;val.textContent=value;el.append(title,val);kpis.append(el);
     }
+    const missing=reconMissingStats(report.rows),shortcut=$("recon-missing-shortcut");
+    shortcut.textContent="Las bez wkreślonego 5310: "+display(missing.count)+" działek · "+
+      reconHa(missing.areaM2)+" ha Ls"+(missing.review?" · do kontroli: "+display(missing.review):"")+" — pokaż wykaz";
+    shortcut.disabled=state.reconBusy;
     const shown=reconFiltered(),size=80,pages=Math.max(1,Math.ceil(shown.length/size));
     state.reconPage=Math.min(state.reconPage,pages-1);
     const tbody=$("recon-rows");tbody.replaceChildren();
@@ -9371,6 +9397,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("recon-calculate",calculateReconciliation);
   link("recon-save",saveReconciliation);
   link("recon-locate",focusReconRow);
+  link("recon-missing-shortcut",showReconMissing5310);
   link("recon-prev",()=>{if(state.reconPage>0){state.reconPage--;renderReconciliation();}});
   link("recon-next",()=>{state.reconPage++;renderReconciliation();});
   $("reconciliation-dialog").addEventListener("cancel",ev=>{if(state.reconBusy)ev.preventDefault();});
