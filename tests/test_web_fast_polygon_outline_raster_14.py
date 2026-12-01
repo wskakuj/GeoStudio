@@ -205,10 +205,10 @@ const geotiff={image:{},affine:[0,1,2,3,4,5],
 const raster={...jpg,layers:[geotiff]};
 const state={mapEPSG:'',previewActive:true,geometrySnapshotValid:true};
 let drawCount=0;
-const setEPSG=new Function('state','underlay','raster','$',
+const setEPSG=new Function('state','underlay','underlays','raster','$',
   'removeUnderlay','rasterInfo','requestDraw',
   src.slice(a,b)+'return setMapEPSG;')(
-    state,{enabled:false},raster,id=>inputs[id]||statusEl,()=>{},()=>{},()=>drawCount++);
+    state,{enabled:false},[],raster,id=>inputs[id]||statusEl,()=>{},()=>{},()=>drawCount++);
 setEPSG('2180');
 assert.equal(raster.boundEPSG,'2180');
 assert.equal(geotiff.boundEPSG,'');

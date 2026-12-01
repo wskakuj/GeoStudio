@@ -93,10 +93,11 @@
   const underlays = [];
   let underlaySerial = 0;
   function underlayTitle(item){
+    if(item.quickTitle)return item.quickTitle;
     return "WMS: "+item.title+(item.layer&&item.title.indexOf(item.layer)<0?" ("+item.layer+")":"");
   }
   function activeUnderlay(){
-    return underlays.find(item=>item.id===underlay.activeId)||underlays[underlays.length-1]||null;
+    return underlays.find(item=>item.id===underlay.activeId&&item.visible)||underlays.filter(item=>item.visible).at(-1)||null;
   }
   const raster = {
     image:null,affine:null,epsg:null,boundEPSG:null,opacity:.72,name:"",
@@ -726,7 +727,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     quality.hidden = !!meta.checksumValid;
     quality.textContent = meta.checksumValid ? "✓ CHK poprawna" : "⚠ CHK niezgodna";
     quality.classList.toggle("warning", !meta.checksumValid);
-    renderLayers(); updateInspector(); fitToMap(); updateSelectionCount();
+    renderLayers(); renderRasterLayers(); updateInspector(); fitToMap(); updateSelectionCount();
     restoreCalibrations();
     cartographyMessage({libraries:meta.cartographicLibraries});
     inform("Wczytano " + display(meta.objectCount) +
@@ -3605,7 +3606,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const rasterReady=[...raster.layers,...(raster.image?[rasterEntry()]:[])]
       .some(item=>rasterCanShow(item));
     const active=[];
-    if(underlay.enabled)active.push("WMS · EPSG:"+underlay.epsg);
+    if(underlays.some(item=>item.visible))active.push("WMS/WMTS · EPSG:"+underlay.epsg);
     if(rasterReady)active.push("Raster lokalny");
     $("underlay-chip").textContent=active.join(" + ")||"Bez podkładu";
   }
@@ -3618,7 +3619,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(id){
       const index=underlays.findIndex(item=>item.id===id);
       if(index>=0)underlays.splice(index,1);
-      if(underlay.activeId===id)underlay.activeId=underlays[underlays.length-1]?.id||null;
+      if(underlay.activeId===id)underlay.activeId=underlays.filter(item=>item.visible).at(-1)?.id||null;
     }else{
       underlays.length=0;underlay.activeId=null;
     }
@@ -3626,7 +3627,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(underlay.abort)underlay.abort.abort();
     underlay.abort=null;underlay.loading=false;
     underlay.image=null;underlay.bounds=null;
-    underlay.enabled=underlays.length>0;
+    underlay.enabled=underlays.some(item=>item.visible);
     if(!underlay.enabled){underlay.layer="";underlay.epsg=null;}
     if($("underlay-summary"))
       updateUnderlayStatus(targets.length>1?"Usunięto podkłady WMS.":
@@ -3817,7 +3818,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(!item.epsg||Number(chosen)===item.epsg)
         item.boundEPSG=chosen;
     }
-    if(underlay.enabled)removeUnderlay();
+    if(underlay.enabled||underlays.some(item=>item.layer||item.activating))removeUnderlay();
     if(raster.image||raster.layers.length)
       rasterInfo("Zaktualizowano EPSG bieżącej mapy. Rastry z wizualną "+
         "kalibracją XY pozostają widoczne; GeoTIFF wymaga zgodnego EPSG.");
@@ -3998,7 +3999,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         const failed=visible.filter(item=>item.error).length;
         const elapsed=Math.round(performance.now()-started);
         updateUnderlayStatus(!visible.length?"Podkłady ukryte.":failed
-          ?"Podkład: "+failed+" błąd(y) pobierania — szczegóły w panelu Rastry."
+          ?"Podkład: "+failed+" błąd(y) pobierania — szczegóły w panelu Rastry i WMS’y."
           :ready===visible.length
             ?"Podkład gotowy · EPSG:"+underlay.epsg+" · "+elapsed+" ms"
             :"Pobieranie obrazu dla EPSG:"+underlay.epsg+"…");
@@ -4032,7 +4033,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function cancelUnderlayRequest(item){
     item.ticket++;
     if(item.abort)item.abort.abort();
-    item.abort=null;item.request=null;item.loading=false;
+    item.abort=null;item.request=null;item.loading=false;item.activating=false;
   }
   async function refreshUnderlayItem(item,bounds,size,documentToken,visibleBounds){
     const density=underlayDensity(bounds,size);
@@ -4155,6 +4156,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // NOWĄ warstwę na stos (poprzednie zostają).
     let item=underlays.find(entry=>entry.preset===preset&&entry.layer===layer&&
                                    entry.epsg===epsg);
+    // The pinned service starts as an empty slot. A manual addition of
+    // that service fills it instead of creating a duplicate row.
+    if(!item)item=underlays.find(entry=>entry.quickPreset===preset&&!entry.layer);
     if(!item){
       item={kind:"wms",id:"wms"+(++underlaySerial),preset,layer,epsg,title,
             url:chosenUrl,time:chosenTime,
@@ -4165,6 +4169,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       underlays.push(item);
     }else{
       item.kind="wms";
+      item.layer=layer;item.epsg=epsg;
       item.url=chosenUrl;
       item.time=chosenTime;
       item.title=title;
@@ -4179,7 +4184,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     renderRasterLayers();
     scheduleUnderlayRefresh(true);
     // Okna NIE zamykamy — widać w nim status i ewentualny błąd Geoportalu.
-    inform("Podkład dodany. Krycie i widoczność ustawisz w panelu Rastry.");
+    inform("Podkład dodany. Krycie i widoczność ustawisz w panelu Rastry i WMS’y.");
   }
   function paintUnderlay(){
     if(!underlay.enabled)return;
@@ -4445,11 +4450,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const list=$("raster-layers-list");
     if(!list)return;
     list.replaceChildren();
+    ensureQuickUnderlays();
     const items=[];
     for(const item of underlays)
       items.push({kind:"wms",id:item.id,title:underlayTitle(item),
-        visible:item.visible,opacity:item.opacity,
+        quick:!!item.quickPreset,visible:item.visible||!!item.activating,opacity:item.opacity,
         status:item.error?("Błąd: "+item.error):
+          item.activating?"Pobieranie listy warstw…":
+          !item.visible?"Wyłączony":
           item.loading?"Odświeżanie obrazu…":
           item.image?"Połączono":"Ładowanie…"});
     for(const item of [...raster.layers,...(raster.image?[rasterEntry()]:[])])
@@ -4467,17 +4475,22 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const head=document.createElement("div");head.className="raster-layer-head";
       const checkbox=document.createElement("input");checkbox.type="checkbox";
       checkbox.checked=item.visible;checkbox.setAttribute("aria-label","Widoczność "+item.title);
+      if(item.quick&&!state.meta)checkbox.disabled=true;
       checkbox.addEventListener("change",()=>{
         if(item.kind==="wms"){
           const target=underlays.find(entry=>entry.id===item.id);
           if(target){
+            if(target.quickPreset){setQuickUnderlayVisible(target,checkbox.checked);return;}
             target.visible=checkbox.checked;
             if(target.visible){
               target.retryAfter=0;target.error="";
               underlay.activeId=target.id;
+              underlay.epsg=target.epsg;underlay.preset=target.preset;underlay.layer=target.layer;
               scheduleUnderlayRefresh(true);
             }else{
               clearTimeout(target.timer);cancelUnderlayRequest(target);
+              underlay.enabled=underlays.some(entry=>entry.visible);
+              if(!underlay.enabled)updateUnderlayStatus("Podkłady ukryte.");
             }
           }
         }else {
@@ -4528,7 +4541,99 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
           renderRasterLayers();requestDraw();
         }
       });
-      actions.append(remove);root.append(actions);list.append(root);
+      if(!item.quick)actions.append(remove);
+      root.append(actions);list.append(root);
+    }
+  }
+  function ensureQuickUnderlays(){
+    // These are permanent *local* slots. Merely displaying them never
+    // calls GetCapabilities/GetMap/GetTile or schedules a request.
+    const specs=[
+      {preset:"standard_wmts",title:"Geoportal · Ortofotomapa standardowa (WMTS)",opacity:.75},
+      {preset:"kieg",title:"GUGiK · Granice i numery działek (WMS)",opacity:1}
+    ];
+    for(const spec of specs){
+      let item=underlays.find(x=>x.quickPreset===spec.preset);
+      if(item)continue;
+      item=underlays.find(x=>x.preset===spec.preset);
+      if(!item){
+        item={kind:"wms",id:"quick-"+spec.preset,preset:spec.preset,layer:"",epsg:null,
+          title:spec.title,url:"",time:"",opacity:spec.opacity,visible:false,loading:false,
+          activating:false,image:null,bounds:null,ticket:0,timer:null,abort:null,error:""};
+        underlays.push(item);
+      }
+      item.quickPreset=spec.preset;item.quickTitle=spec.title;
+    }
+  }
+  function quickUnderlayLayer(preset,layers,epsg){
+    const supported=(Array.isArray(layers)?layers:[]).filter(layer=>
+      typeof layer.id==="string"&&layer.id&&Array.isArray(layer.epsg)&&layer.epsg.includes(epsg));
+    if(preset==="kieg")return supported.find(layer=>layer.id==="dzialki,numery_dzialek")||null;
+    // The service's published identifier is authoritative. Prefer Raster
+    // when advertised; do not hardcode a layer name or request an unsupported CRS.
+    return supported.find(layer=>layer.id.toLowerCase()==="raster")||
+      supported.find(layer=>/ortofoto|ortho/i.test(layer.title||layer.id))||
+      supported[0]||null;
+  }
+  async function setQuickUnderlayVisible(item,enabled){
+    if(!underlays.includes(item)||!item.quickPreset)return;
+    cancelUnderlayRequest(item);
+    item.retryAfter=0;item.error="";
+    if(!enabled){
+      item.visible=false;
+      underlay.enabled=underlays.some(entry=>entry.visible);
+      if(!underlay.enabled)updateUnderlayStatus("Podkłady ukryte.");
+      renderRasterLayers();requestDraw();
+      return;
+    }
+    const token=state.edit?.documentToken,epsg=Number(state.mapEPSG||$("underlay-epsg")?.value);
+    if(!state.meta||!token||![2180,2176,2177,2178,2179].includes(epsg)){
+      item.visible=false;item.error="Ustaw układ współrzędnych mapy w Podkłady → Układy EPSG.";
+      renderRasterLayers();inform(item.error,true);return;
+    }
+    const activate=()=>{
+      item.visible=true;item.activating=false;item.error="";
+      underlay.activeId=item.id;underlay.enabled=true;
+      underlay.preset=item.preset;underlay.layer=item.layer;underlay.epsg=item.epsg;
+      renderRasterLayers();requestDraw();scheduleUnderlayRefresh(true);
+    };
+    if(item.layer&&item.epsg===epsg){activate();return;}
+    item.visible=false;item.activating=true;
+    const controller=new AbortController(),ticket=item.ticket;
+    item.abort=controller;
+    const current=()=>underlays.includes(item)&&item.ticket===ticket&&
+      token===state.edit?.documentToken&&Number(state.mapEPSG||$("underlay-epsg")?.value)===epsg;
+    renderRasterLayers();
+    let timeout=null,onAbort=null;
+    try{
+      const deadline=new Promise((_,reject)=>{
+        onAbort=()=>reject(Object.assign(Error("Anulowano pobieranie warstw."),{name:"AbortError"}));
+        controller.signal.addEventListener("abort",onAbort,{once:true});
+        timeout=setTimeout(()=>{
+          reject(Error("Nie udało się pobrać listy warstw w 40 s. Włącz ponownie, aby ponowić."));
+          controller.abort();
+        },40000);
+      });
+      const response=await Promise.race([api("/api/underlay/wms/layers?"+new URLSearchParams({preset:item.preset}),
+        {signal:controller.signal}),deadline]);
+      if(!current())return;
+      const layer=quickUnderlayLayer(item.preset,response.layers,epsg);
+      if(!layer)throw Error("Brak warstwy zgodnej z EPSG:"+epsg+".");
+      item.layer=layer.id;item.epsg=epsg;item.image=null;item.bounds=null;
+      item.abort=null;
+      activate();
+    }catch(error){
+      if(!current()||error.name==="AbortError")return;
+      item.visible=false;item.error=error.message||"Nie udało się pobrać podkładu.";
+      inform("Podkład: "+item.error,true);
+    }finally{
+      clearTimeout(timeout);
+      if(onAbort)controller.signal.removeEventListener("abort",onAbort);
+      if(current()){
+        item.activating=false;
+        if(item.abort===controller)item.abort=null;
+        renderRasterLayers();
+      }
     }
   }
   function parseWorldFileText(source){
@@ -9919,7 +10024,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("underlay-show",()=>{
     applyUnderlay();
     if($("underlay-dialog")?.open)$("underlay-dialog").close();
-    inform("Włączono podkład WMS. Krycie i widoczność warstw zmienisz w zakładce Rastry.");
+    inform("Włączono podkład WMS. Krycie i widoczność warstw zmienisz w zakładce Rastry i WMS’y.");
   });
   link("underlay-remove",()=>removeUnderlay());
   $("underlay-preset").addEventListener("change",()=>{

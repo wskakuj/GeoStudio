@@ -9,7 +9,7 @@ JS = Path("geostudio/web_app/static/map.js").read_text(encoding="utf-8")
 
 
 def test_error_status_is_visible_in_the_summary():
-    assert 'błąd(y) pobierania — szczegóły w panelu Rastry.' in JS
+    assert 'błąd(y) pobierania — szczegóły w panelu Rastry i WMS’y.' in JS
 
 
 def test_jpeg_first_only_for_ortho():

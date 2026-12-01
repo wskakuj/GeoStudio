@@ -136,10 +136,10 @@ let removed=0, redraw=0, info='';
 const state={mapEPSG:'',previewActive:true,geometrySnapshotValid:true};
 const underlay={enabled:true};
 const raster={image:{},affine:[0,1,2,3,4,5],layers:[],boundEPSG:'',epsg:null};
-const select=new Function('state','underlay','raster','$',
+const select=new Function('state','underlay','underlays','raster','$',
   'removeUnderlay','rasterInfo','requestDraw',
   source.slice(start,end)+';return setMapEPSG;')(
-    state,underlay,raster,id=>inputs[id]||statusEl,
+    state,underlay,[],raster,id=>inputs[id]||statusEl,
     ()=>{removed++;underlay.enabled=false;},
     msg=>{info=msg;},
     ()=>{redraw++});
