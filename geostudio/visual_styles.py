@@ -139,6 +139,11 @@ def validated_styles(styles: dict) -> dict[str, dict]:
                     width = float(style["stroke_width"])
                     if isfinite(width):
                         entry["stroke_width"] = max(0.5, min(12.0, width))
+                dash=style.get("dash")
+                if isinstance(dash,list) and len(dash)!=1 and len(dash)<=8:
+                    from math import isfinite
+                    if all(type(v) in (int,float) and isfinite(v) and .1<=v<=60 for v in dash):
+                        entry["dash"]=[round(float(v),2) for v in dash]
                 if entry:
                     cleaned[uid] = entry
             except (KeyError, ValueError, TypeError):
