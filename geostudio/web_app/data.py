@@ -3272,7 +3272,7 @@ class PreviewWorkspace:
                     "id":fid,"inventoryName":self._parcel_inventory_name,
                     "inventoryCount":len(self._parcel_inventory_entries)}
 
-    def reconcile_inventory(self, document_token, revision, raw, source, unit, settings):
+    def reconcile_inventory(self, document_token, revision, raw, source, unit, settings, filename=""):
         from .reconciliation import inventory, reconcile
         if source not in {"Excel","A6"} or (source=="A6" and raw):
             raise ValueError("Nieprawidłowe źródło ewidencji.")
@@ -3284,7 +3284,7 @@ class PreviewWorkspace:
             report=reconcile(self._doc,self._settlement_index(),entries,settings,source)
             if source=="Excel":
                 self._parcel_inventory_entries=entries
-                self._parcel_inventory_name="Ewidencja z rozliczania"
+                self._parcel_inventory_name=_display_name(filename)[:140] if filename else "Ewidencja z rozliczania"
             report_id=token_hex(20)
             key=(self._document_token,self._revision,tuple(self._overlay_uids()))
             self._reconciliation=(key,report_id,report)

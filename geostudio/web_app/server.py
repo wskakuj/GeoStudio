@@ -1521,16 +1521,18 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
 
     @app.post("/api/settlement/reconcile")
     async def reconcile_inventory(request: Request, documentToken: str, revision: int,
-                                  source: str, unit: str="m2", settings: str="{}"):
+                                  source: str, unit: str="m2", settings: str="{}", filename: str=""):
         from .reconciliation import MAX_INVENTORY_BYTES
         import json
         try:
+            if len(filename)>255:
+                raise ValueError("Za długa nazwa pliku ewidencji.")
             if len(settings)>4096:
                 raise ValueError("Za duże ustawienia rozliczenia.")
             cfg=json.loads(settings)
             raw=await receive(request,MAX_INVENTORY_BYTES)
             return await run_in_threadpool(state.reconcile_inventory,documentToken,
-                                           revision,raw,source,unit,cfg)
+                                           revision,raw,source,unit,cfg,filename)
         except RuntimeError as exc:
             raise HTTPException(409,str(exc)) from exc
         except (ValueError,TypeError) as exc:

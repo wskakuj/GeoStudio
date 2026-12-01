@@ -450,6 +450,18 @@
               <span id="inspector-summary-a1" class="inspector-summary-a1"></span>
               <span id="inspector-summary-ha" class="inspector-summary-ha"></span>
             </div>
+            <div class="inspector-title" hidden>
+              <strong id="inspector-layer">—</strong>
+              <span id="inspector-uid">—</span>
+            </div>
+          </div>
+          <div class="inspector-tabs" role="tablist" aria-label="Zakładki inspektora">
+            <button type="button" id="inspector-tab-object" role="tab" aria-selected="true" aria-controls="inspector-pane-object">Obiekt</button>
+            <button type="button" id="inspector-tab-geometry" role="tab" aria-selected="false" aria-controls="inspector-pane-geometry" tabindex="-1">Geometria</button>
+            <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
+            <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
+          </div>
+          <div id="inspector-pane-divisions" class="inspector-tab-pane inspector-section" role="tabpanel" aria-labelledby="inspector-tab-divisions" hidden>
             <div id="inspector-parcel-settlement" class="inspector-parcel-settlement" hidden>
               <h3 id="inspector-parcel-heading">Wydzielenia na działce</h3>
               <div id="inspector-parcel-rows" class="inspector-parcel-rows"></div>
@@ -461,11 +473,42 @@
               <div id="inspector-reconciliation-rows" class="inspector-parcel-rows"></div>
               <p id="inspector-reconciliation-note" class="inspector-parcel-warning"></p>
             </div>
-            <div class="inspector-title" hidden>
-              <strong id="inspector-layer">—</strong>
-              <span id="inspector-uid">—</span>
+          </div>
+          <div id="inspector-pane-inventory" class="inspector-tab-pane" role="tabpanel" aria-labelledby="inspector-tab-inventory" hidden>
+            <div class="inspector-section registry-controls">
+              <h3>Ewidencja gruntów</h3>
+              <p id="inspector-inventory-source" class="registry-note" role="status" aria-live="polite"></p>
+              <label class="registry-unit">Jednostka w pliku
+                <select id="inspector-inventory-unit"><option value="m2">m² (np. 4300)</option><option value="ha">ha (np. 0,4300)</option></select>
+              </label>
+              <input type="file" id="inspector-inventory-file" accept=".xlsx" hidden>
+              <div class="registry-actions">
+                <button type="button" id="inspector-inventory-load" class="button primary">Wczytaj XLSX</button>
+                <button type="button" id="inspector-inventory-clear" class="button ghost" hidden>Odłącz Excel</button>
+              </div>
+              <p id="inspector-inventory-message" class="registry-note" role="status" aria-live="polite"></p>
+            </div>
+            <div id="inspector-inventory-content" hidden>
+              <div class="inspector-section registry-summary">
+                <h3>Dane działki</h3>
+                <div id="inspector-inventory-summary" class="inspector-fields"></div>
+                <p id="inspector-inventory-note" class="registry-note"></p>
+              </div>
+              <div class="inspector-section registry-ownership">
+                <h3>Właściciele i udziały</h3>
+                <div id="inspector-inventory-owners" class="registry-people"></div>
+              </div>
+              <div id="inspector-inventory-holders-section" class="inspector-section registry-ownership" hidden>
+                <h3>Władający</h3>
+                <div id="inspector-inventory-holders" class="registry-people"></div>
+              </div>
+              <div class="inspector-section">
+                <h3>Użytki i klasoużytki</h3>
+                <div id="inspector-inventory-uses" class="registry-uses"></div>
+              </div>
             </div>
           </div>
+          <div id="inspector-pane-object" class="inspector-tab-pane" role="tabpanel" aria-labelledby="inspector-tab-object">
           <div class="inspector-section" id="inspector-line-style-section" hidden>
             <div class="inspector-section-heading"><h3>Rodzaj linii</h3></div>
             <label class="inspector-select-row">
@@ -506,7 +549,8 @@
               </form>
             </div>
           </div>
-          <div class="inspector-section"><h3>Geometria</h3><div id="inspector-geometry" class="inspector-fields"></div></div>
+          </div>
+          <div id="inspector-pane-geometry" class="inspector-tab-pane inspector-section" role="tabpanel" aria-labelledby="inspector-tab-geometry" hidden><h3>Geometria</h3><div id="inspector-geometry" class="inspector-fields"></div></div>
         </div>
         <div class="inspector-bottom"><div class="lock-symbol">⌁</div><span>Plik źródłowy pozostaje nienaruszony. Po edycji pobierz osobną kopię MAP.</span></div>
       </aside>
