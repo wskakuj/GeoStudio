@@ -34,9 +34,10 @@ def test_closed_boundary_creates_one_native_editable_number_and_undo():
     assert result["compartmentNumberUid"]
     assert len(result["createdIds"])==1
     obj=numbers(ws)[0]
-    assert obj.fields["TX"]=="70a" and obj.fields["A1"]=="12"
+    assert obj.fields["TX"]=="70a" and obj.fields["A1"]=="90"
     item=ws.editing_status()["sheetItems"][0]
     assert item["kind"]=="compartment" and item["text"]=="70a"
+    assert item["fontSize"]==90
     assert result["sheetGroups"][item["id"]]==[obj.uid]
     center=Point(-item["y"]-item["h"]/2,item["x"]+item["w"]/2)
     assert Polygon([(0,0),(100,0),(100,100),(0,100)]).contains(center)

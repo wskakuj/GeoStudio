@@ -19,6 +19,7 @@ import re
 from threading import RLock
 
 from .data import MAX_MAP_BYTES, PreviewWorkspace
+from .sheet_marks import DEFAULT_NUMBER_SIZE
 from .recovery import LocalRecoveryStore
 from .native_dialog import run_dialog
 
@@ -129,8 +130,8 @@ def _valid_number_size(size):
 
 
 def read_number_size(settings: Path) -> float:
-    size = _read_preferences(settings).get("last_number_size", 12)
-    return float(size) if _valid_number_size(size) else 12.0
+    size = _read_preferences(settings).get("last_number_size", DEFAULT_NUMBER_SIZE)
+    return float(size) if _valid_number_size(size) else float(DEFAULT_NUMBER_SIZE)
 
 
 def save_number_size(settings: Path, size) -> float:

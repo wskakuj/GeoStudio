@@ -1401,6 +1401,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.reconSelected=null;
     const detail=$("recon-detail");if(detail)detail.hidden=true;
     for(const row of $("recon-rows")?.children||[])row.classList.remove("active");
+    state.compartmentNameEdit=null;
     state.compartmentSelected=null;state.compartmentIsolation=null;state.compartmentPicking=false;
     state.compartmentA1Preview=null;state.compartmentA1Message="";
     if($("compartment-isolate"))$("compartment-isolate").checked=false;
@@ -6646,6 +6647,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function invalidateCompartmentAreas(){
     if(state.compartmentTimer!=null)clearTimeout(state.compartmentTimer);
     state.compartmentTimer=null;state.compartmentRequest=(state.compartmentRequest||0)+1;
+    state.compartmentNameEdit=null;state.compartmentRowRender=null;
     state.compartmentReport=null;state.compartmentSelected=null;state.compartmentLoading=false;
     state.compartmentFailed=null;state.compartmentIsolation=null;state.compartmentPicking=false;
     state.compartmentA1Preview=null;state.compartmentA1Message="";
@@ -6702,6 +6704,87 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function compartmentName(area,index){
     return area.name||(area.numbers.length?"Oddział "+area.numbers.join(" / "):"Obszar "+(index+1));
   }
+  function beginCompartmentNameEdit(area){
+    if(state.editBusy||state.compartmentLoading||!compartmentCurrent()||
+       !state.compartmentReport.areas.includes(area))return;
+    if(state.compartmentSelected!==area.id)focusCompartmentArea(area,false);
+    const index=state.compartmentReport.areas.indexOf(area);
+    const session={area,token:state.edit.documentToken,revision:state.edit.revision,
+      initial:compartmentName(area,index)};
+    state.compartmentNameEdit=session;
+    renderCompartmentAreas();
+    session.input?.focus?.();
+    session.input?.select?.();
+  }
+  function finishCompartmentNameEdit(session,save){
+    if(state.compartmentNameEdit!==session)return;
+    const value=session.input.value.trim();
+    state.compartmentNameEdit=null;
+    if(save&&value!==session.initial&&!state.editBusy&&!state.compartmentLoading&&
+       session.token===state.edit?.documentToken&&session.revision===state.edit?.revision&&compartmentCurrent()){
+      return renameCompartment(session.area,value);
+    }
+    renderCompartmentAreas();
+  }
+  function renderCompartmentRows(report,busy){
+    const list=$("compartment-rows");
+    if(busy)state.compartmentNameEdit=null;
+    const edit=state.compartmentNameEdit;
+    const previous=state.compartmentRowRender;
+    // Keep row buttons mounted for both clicks of a native double-click.
+    if(previous?.report!==report||previous.busy!==busy||previous.edit!==edit||
+       list.children.length!==report.areas.length){
+      list.replaceChildren();
+      report.areas.forEach((area,i)=>{
+        const editing=edit?.area===area&&!busy;
+        const row=document.createElement(editing?"div":"button");
+        const info=document.createElement("span");
+        row.className="recon-side-row compartment-row"+(editing?" compartment-row-editing":"");
+        row.style.borderLeftColor=compartmentPalette[i%compartmentPalette.length];
+        info.className="recon-side-row-detail";
+        info.textContent=(area.name&&area.defaultNumber?"Nr "+area.defaultNumber+" · ":"")+
+          reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydz."+
+          (area.crossingIds.length?" · przecina: "+display(area.crossingIds.length):"");
+        if(editing){
+          const input=document.createElement("input");
+          input.type="text";input.className="compartment-inline-name";
+          input.maxLength=120;input.autocomplete="off";input.value=edit.initial;
+          input.setAttribute("aria-label","Nazwa oddziału");
+          input.title="Enter — zapisz; Esc — anuluj; pusta nazwa — przywróć domyślną";
+          edit.input=input;
+          input.addEventListener("keydown",ev=>{
+            if(ev.isComposing)return;
+            if(ev.key==="Enter"||ev.key==="Escape"){
+              ev.preventDefault();ev.stopPropagation();
+              finishCompartmentNameEdit(edit,ev.key==="Enter");
+            }
+          });
+          input.addEventListener("blur",()=>finishCompartmentNameEdit(edit,true));
+          row.append(input,info);
+        }else{
+          row.type="button";row.disabled=busy;
+          row.title="Dwuklik lub F2 — zmień nazwę oddziału";
+          const name=document.createElement("strong");
+          name.textContent=compartmentName(area,i);
+          row.append(name,info);
+          row.addEventListener("click",()=>focusCompartmentArea(area));
+          row.addEventListener("dblclick",ev=>{
+            ev.preventDefault();beginCompartmentNameEdit(area);
+          });
+          row.addEventListener("keydown",ev=>{
+            if(ev.key==="F2"){
+              ev.preventDefault();ev.stopPropagation();beginCompartmentNameEdit(area);
+            }
+          });
+        }
+        list.append(row);
+      });
+      state.compartmentRowRender={report,busy,edit};
+    }
+    report.areas.forEach((area,i)=>{
+      list.children[i].setAttribute("aria-pressed",String(area.id===state.compartmentSelected));
+    });
+  }
   function renderCompartmentAreas(){
     const report=compartmentCurrent()?state.compartmentReport:null,busy=state.editBusy||state.compartmentLoading;
     const chip=$("compartment-chip");
@@ -6719,6 +6802,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!report){
       if(state.compartmentFailed!==state.edit?.revision)
         $("compartment-status").textContent=state.compartmentLoading?"Rozpoznawanie zamkniętych obszarów…":"Obszary zostaną odświeżone po zakończeniu edycji.";
+      state.compartmentRowRender=null;state.compartmentNameEdit=null;
       $("compartment-rows").replaceChildren();$("compartment-detail").hidden=true;
       return;
     }
@@ -6729,24 +6813,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       (report.invalidDivisions?" Nieprawidłowe wydzielenia: "+display(report.invalidDivisions)+".":""):
       "Nie ma zamkniętych obszarów. Sprawdź połączenia linii 5214."+
       (details.danglingSegments?" Niedomknięte odcinki: "+display(details.danglingSegments)+".":"");
-    const list=$("compartment-rows");list.replaceChildren();
-    report.areas.forEach((area,i)=>{
-      const button=document.createElement("button"),name=document.createElement("strong"),info=document.createElement("span");
-      button.type="button";button.className="recon-side-row compartment-row";
-      button.style.borderLeftColor=compartmentPalette[i%compartmentPalette.length];
-      button.setAttribute("aria-pressed",String(area.id===state.compartmentSelected));
-      button.disabled=!!busy;name.textContent=compartmentName(area,i);
-      info.className="recon-side-row-detail";
-      info.textContent=(area.name&&area.defaultNumber?"Nr "+area.defaultNumber+" · ":"")+reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydz."+
-        (area.crossingIds.length?" · przecina: "+display(area.crossingIds.length):"");
-      button.append(name,info);button.addEventListener("click",()=>focusCompartmentArea(area));
-      list.append(button);
-    });
+    renderCompartmentRows(report,!!busy);
     const area=compartmentArea();
     $("compartment-detail").hidden=!area;
     if(!area)return;
-    $("compartment-name").disabled=!!busy;
-    $("compartment-rename").disabled=!!busy;
     $("compartment-title").textContent=compartmentName(area,report.areas.indexOf(area));
     $("compartment-description").textContent=reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydzieleń w całości.";
     $("compartment-select-divisions").disabled=!!busy||!area.divisionIds.length;
@@ -6908,10 +6978,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       updateEditState(state.edit);renderCompartmentAreas();
     }
   }
-  async function renameCompartment(){
-    const area=compartmentArea();
-    if(!area||state.editBusy)return;
-    const request={...editRequestBody(),areaId:area.id,name:$("compartment-name").value.trim()};
+  async function renameCompartment(area,name){
+    if(!area||state.editBusy||!compartmentCurrent()||
+       !state.compartmentReport.areas.includes(area))return;
+    const request={...editRequestBody(),areaId:area.id,name};
     state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);renderCompartmentAreas();
     try{
       const result=await api("/api/compartments/name",{method:"POST",
@@ -6934,7 +7004,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.compartmentIsolation)replaceCompartmentIsolation(area);
     $("compartment-number").value=area.suggestions.length===1?area.suggestions[0]:"";
     $("compartment-a1-number").value=compartmentA1Suggestion(area);
-    $("compartment-name").value=area.name||"";
     $("compartment-a1-preserve").checked=true;
     state.compartmentA1Preview=null;state.compartmentA1Message="";
     if(zoom){
@@ -8851,7 +8920,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         $("inspector-line-code-apply").disabled=state.editBusy||selectedObjectIds().length!==1;
       }
     }
-    if(!detail)return;
+    if(!detail){
+      $("inspector-line-style-section").hidden=true;
+      return;
+    }
     $("inspector-edit-toggle").disabled=!(detail.editableFields||[]).length;
     $("inspector-code").textContent=detail.code;
     // Pod kodem: A1 i powierzchnia w hektarach (jak w GEO-MAP / PySide6).
@@ -8881,9 +8953,16 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!styleSection.hidden){
       const select=$("inspector-line-style");
       const dash=detail.style?.dash;
-      select.value=Array.isArray(dash)&&dash.length?dash.join(","):"";
-      select.disabled=!!detail.style?.dashCodeOverride;
-      select.title=select.disabled?"Własny wzór całego kodu jest aktywny. Zmień go w Styl obrysu.":"Rodzaj linii pojedynczego obiektu";
+      const raw=Array.isArray(dash)&&dash.length?dash.join(","):"";
+      const custom=$("inspector-line-custom-style");
+      custom.hidden=!raw||Array.from(select.options).some(option=>option!==custom&&option.value===raw);
+      custom.value=custom.hidden?"__custom__":raw;
+      select.value=raw;
+      select.disabled=!!detail.style?.dashCodeOverride||state.editBusy;
+      select.title=detail.style?.dashCodeOverride?"Własny wzór całego kodu jest aktywny. Zmień go w Styl obrysu.":"Rodzaj linii pojedynczego obiektu";
+      $("inspector-line-style-note").textContent=detail.style?.dashCodeOverride?
+        "Aktywny styl całego kodu. Zmień go w Styl obrysu.":"Wzór zmienia się od razu na mapie.";
+      updateInspectorLinePreview(dash);
     }
   }
   async function saveInspectorLineCode(event){
@@ -8923,24 +9002,44 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);
     }
   }
+  function updateInspectorLinePreview(dash){
+    const sample=$("inspector-line-style-sample");
+    if(!sample)return;
+    const valid=Array.isArray(dash)?dash.filter(n=>Number.isFinite(n)&&n>0):[];
+    sample.setAttribute("stroke-dasharray",valid.join(" "));
+  }
   async function setInspectorLineStyle(){
-    if(!state.active||!state.edit||state.editBusy||state.detail?.style?.dashCodeOverride)return;
-    const raw=$("inspector-line-style").value;
+    const detail=state.detail;
+    if(!state.active||!state.edit||state.editBusy||!detail||detail.style?.dashCodeOverride||
+       detail.id!==state.active||detail.documentToken!==state.edit.documentToken||
+       detail.revision!==state.edit.revision)return;
+    const select=$("inspector-line-style");
+    const raw=select.value;
+    if(raw==="__custom__")return;
     const dash=raw?raw.split(",").map(Number):[];
+    const token=state.edit.documentToken;
     state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    select.disabled=true;
     try{
       const result=await api("/api/objects/dash",{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({uid:state.detail?.sourceUid||state.active,dash,
+        body:JSON.stringify({uid:detail.sourceUid||detail.id,dash,
           documentToken:state.edit.documentToken,revision:state.edit.revision})
       });
+      if(state.edit?.documentToken!==token)return;
       updateEditState(result);
       await refreshLabelsNow();
+      if(state.edit?.documentToken===token&&state.active===detail.id)
+        await selectFeature(detail.id);
       inform("Zmieniono rodzaj linii. Ctrl+Z cofa.");
     }catch(error){
-      inform("Nie zmieniono rodzaju linii: "+error.message,true);
+      if(state.edit?.documentToken===token){
+        updateInspector();
+        inform("Nie zmieniono rodzaju linii: "+error.message,true);
+      }
     }finally{
       state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);
+      select.disabled=!!state.detail?.style?.dashCodeOverride;
     }
   }
   function updateSelectionCount(){
@@ -9171,7 +9270,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return {x:ev.clientX-box.left,y:ev.clientY-box.top};
   }
   let pendingSheet=null,selectedSheet=null,sheetDrag=null,sheetSaving=false,sheetSize=1,sheetCursor=null;
-  let pendingNumber=null,numberEdit=null,numberEditGuard=null,lastNumberSize=12,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
+  let pendingNumber=null,numberEdit=null,numberEditGuard=null,lastNumberSize=90,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
   let lastNumberClick=null;
   function rememberNumberSize(size){
     lastNumberSize=size;
@@ -9248,7 +9347,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(insertMode()&&pendingSheet&&sheetCursor){
       const kind=pendingSheet,[w,h]=GeoStudioSheet.sizes[kind];
-      const chosen=pendingNumber||{text:"",size:12};
+      const chosen=pendingNumber||{text:"",size:90};
       const z=sheetSize;
       const ghostBox=kind==="compartment"?compartmentBox(chosen.text,chosen.size)
         :{w:w*z*sheetWorldPerPixel(),h:h*z*sheetWorldPerPixel()};
@@ -9410,7 +9509,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(sheetSaving||state.editBusy)return;
     if(pendingSheet){
       const kind=pendingSheet,[w,h]=GeoStudioSheet.sizes[kind];
-      const chosen=pendingNumber||{text:"",size:12};
+      const chosen=pendingNumber||{text:"",size:90};
       const factor=sheetSize;
       const size=kind==="compartment"?chosen.size:12;
       const box=kind==="compartment"?compartmentBox(chosen.text,chosen.size)
@@ -10643,7 +10742,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("compartment-a1-preview",previewCompartmentA1);
   link("compartment-a1-apply",applyCompartmentA1);
   link("compartment-literowanie",literateCompartment);
-  link("compartment-rename",renameCompartment);
   $("compartment-a1-number").addEventListener("input",changeCompartmentA1);
   $("compartment-a1-preserve").addEventListener("change",changeCompartmentA1);
   $("compartment-overlay").addEventListener("change",requestDraw);

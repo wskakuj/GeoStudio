@@ -138,3 +138,17 @@ def test_inspector_line_code_controls():
     assert 'encodeURIComponent(detail.id)+"/code"' in js
     assert 'method:"PATCH"' in js
     assert "lineCodeEditable" in js
+
+
+def test_inspector_line_cards_are_themed_and_show_live_pattern():
+    root = Path(__file__).resolve().parents[1] / "geostudio/web_app/static"
+    html = (root / "index.html").read_text(encoding="utf-8")
+    css = (root / "styles.css").read_text(encoding="utf-8")
+    js = (root / "map.js").read_text(encoding="utf-8")
+    assert html.count('class="inspector-section inspector-line-card"') == 2
+    assert 'id="inspector-line-style-sample"' in html
+    assert 'id="inspector-line-custom-style"' in html
+    assert 'stroke-dasharray",valid.join(" ")' in js
+    assert "updateInspectorLinePreview(dash)" in js
+    assert ".inspector-line-card[hidden]" in css
+    assert "var(--ui-input)" in css and ".inspector-line-code-row" in css

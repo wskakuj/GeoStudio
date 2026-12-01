@@ -126,7 +126,10 @@ def test_ui_uses_direct_compartment_action_and_one_click_bulk():
     js=(root/"map.js").read_text("utf-8")
     assert 'id="compartment-literowanie" class="button primary" disabled>Zaliteruj' in html
     assert 'link("compartment-literowanie",literateCompartment)' in js
-    assert 'link("compartment-rename",renameCompartment)' in js
+    assert 'row.addEventListener("dblclick"' in js
+    assert "beginCompartmentNameEdit(area)" in js
+    assert 'id="compartment-name"' not in html
+    assert 'id="compartment-rename"' not in html
     bulk=js[js.index("  async function applyBulkChanges(event)"):js.index("  function invalidateMovePreview()")]
     assert bulk.index('"/api/bulk/preview"')<bulk.index('"/api/bulk/apply"')
     assert "window.confirm" not in bulk

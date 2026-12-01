@@ -20,7 +20,7 @@ import json
 import re
 import base64
 
-from .sheet_marks import (KINDS as SHEET_SIGNS, NUMBER as SHEET_NUMBER,
+from .sheet_marks import (KINDS as SHEET_SIGNS, NUMBER as SHEET_NUMBER, DEFAULT_NUMBER_SIZE,
                           ROTATABLE as SHEET_ROTATABLE, primitives as sheet_primitives)
 from geostudio.geomap import GeoMap, FIELD_RE
 from geostudio.forest_classes import forest_class_value
@@ -1163,7 +1163,7 @@ class PreviewWorkspace:
         groups=dict(record.get("groups",{}))
         if len(items)>=100:
             return None,"Obwód zamknięty. Osiągnięto limit elementów arkusza; numer wstaw ręcznie po zwolnieniu miejsca."
-        size=12
+        size=DEFAULT_NUMBER_SIZE
         per=self._current_compilation_scale()/3779.527559
         w=max(size*.75,len(text)*size*.62)*per
         h=size*1.3*per

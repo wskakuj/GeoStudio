@@ -22,7 +22,7 @@ def test_tool_opens_the_dialog_before_placing():
 
 def test_dialog_choice_is_used_when_clicking_the_map():
     assert "pendingNumber={text,size};" in JS
-    assert "const chosen=pendingNumber||{text:\"\",size:12};" in JS
+    assert "const chosen=pendingNumber||{text:\"\",size:90};" in JS
 
 
 def test_double_click_edits_number_and_size():
@@ -34,6 +34,7 @@ def test_double_click_edits_number_and_size():
 def test_dialog_labels_match_the_new_flow():
     assert "Numer oddziału · 6900" in HTML
     assert "Dalej — wskaż miejsce" in HTML
+    assert 'id="sheet-number-size" type="number" min="0.001" step="any" value="90"' in HTML
 
 def test_custom_large_number_size_survives_map_and_sidecar_roundtrip():
     import pytest

@@ -15,10 +15,13 @@ def test_area_panel_markup_and_js():
                  "compartment-add-number","outline-style-dash","outline-style-preview",
                  "compartment-pick","compartment-isolate","tool-compartments","compartment-chip",
                  "compartment-a1-number","compartment-a1-preserve","compartment-a1-preview",
-                 "compartment-a1-apply","compartment-literowanie","compartment-edit-number",
-                 "compartment-name","compartment-rename"):
+                 "compartment-a1-apply","compartment-literowanie","compartment-edit-number"):
         assert f'id="{name}"' in html
     assert '>Oddziały</button>' in html
+    assert 'Odśwież oddziały</button>' in html
+    assert 'Edycja numeru oddziału</button>' in html
+    assert 'id="compartment-name"' not in html
+    assert 'id="compartment-rename"' not in html
     node=shutil.which("node")
     if not node:
         pytest.skip("Node.js is required")
@@ -30,7 +33,8 @@ const part=text.slice(text.indexOf("  // 5214 network areas are derived previews
 const nodes=new Map();
 const element=()=>({value:"",checked:true,hidden:false,textContent:"",style:{},children:[],
  append(...a){this.children.push(...a);},replaceChildren(){this.children=[];},
- setAttribute(k,v){this[k]=v;},addEventListener(k,f){this[k]=f;}});
+ setAttribute(k,v){this[k]=v;},addEventListener(k,f){this[k]=f;},
+ focus(){this.focused=true;},select(){this.selected=true;}});
 const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
 const first={id:"area-1",areaM2:5000,bounds:[0,-50,100,0],geometry:[[[0,0],[0,-50],[100,-50],[100,0],[0,0]]],
  numbers:[],numberCount:0,suggestions:["70"],divisionIds:["f1"],crossingIds:["f3"],
@@ -59,6 +63,24 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  pending[1].resolve({documentToken:"doc",revision:2,areas:[first,second],invalidDivisions:0});await latest;
  assert.equal(ui.compartmentCurrent(),true);
  assert.equal($("compartment-rows").children.length,2);
+ // A native double-click must hit the same button after both selection clicks.
+ const firstRow=$("compartment-rows").children[0];
+ firstRow.click();
+ assert.equal($("compartment-rows").children[0],firstRow);
+ firstRow.click();
+ assert.equal($("compartment-rows").children[0],firstRow);
+ firstRow.dblclick({preventDefault(){}});
+ const editor=$("compartment-rows").children[0].children[0];
+ assert.equal(editor.className,"compartment-inline-name");
+ assert.equal(editor.value,"Obszar 1");
+ assert.equal(editor.focused,true);
+ assert.equal(editor.selected,true);
+ editor.value="Nie zapisywać";
+ editor.keydown({key:"Escape",preventDefault(){},stopPropagation(){}});
+ assert.equal(state.compartmentNameEdit,null);
+ editor.blur();
+ assert.equal(pending.length,2);
+ assert.equal($("compartment-rows").children[0].children[0].textContent,"Obszar 1");
  ui.focusCompartmentArea(first);
  assert.equal($("compartment-number").value,"70");
  assert.equal($("compartment-a1-number").value,"70");

@@ -464,17 +464,16 @@
             <h3>Oddziały wyznaczone przez 5214</h3>
             <p class="registry-note">Sieć granic zewnętrznych i wewnętrznych tworzy osobne zamknięte obszary. Nie zmienia geometrii wydzieleń 5310.</p>
             <label class="recon-switch"><input id="compartment-overlay" type="checkbox" role="switch" checked><span class="recon-switch-track" aria-hidden="true"></span><span>Kolory obszarów na mapie</span></label>
-            <button type="button" id="compartment-refresh" class="button primary">Przelicz podział 5214</button>
+            <button type="button" id="compartment-refresh" class="button primary" title="Ponownie rozpoznaj oddziały z aktualnego przebiegu granic 5214">Odśwież oddziały</button>
             <button type="button" id="compartment-pick" class="button ghost" aria-pressed="false" disabled>Wybierz obszar na mapie</button>
             <p id="compartment-status" class="registry-note" role="status" aria-live="polite"></p>
             <p class="registry-note">Esc odznacza wybrany obszar i przywraca pełny widok wydzieleń.</p>
           </div>
           <div id="compartment-results" class="inspector-section recon-side-results" hidden>
             <div id="compartment-rows" class="recon-side-rows"></div>
+            <p class="registry-note compartment-rename-hint">Dwuklik nazwy oddziału — edycja. Enter zapisuje, Esc anuluje.</p>
             <div id="compartment-detail" class="compartment-detail" hidden>
               <h3 id="compartment-title"></h3>
-              <label class="recon-side-label">Własna nazwa oddziału <input id="compartment-name" maxlength="120" placeholder="Nazwa domyślna" autocomplete="off"></label>
-              <button type="button" id="compartment-rename" class="button ghost">Zapisz nazwę</button>
               <p id="compartment-description" class="registry-note"></p>
               <button type="button" id="compartment-select-divisions" class="button primary">Zaznacz wydzielenia 5310</button>
               <label class="recon-switch"><input id="compartment-isolate" type="checkbox" role="switch"><span class="recon-switch-track" aria-hidden="true"></span><span>Pokaż tylko wydzielenia tego obszaru</span></label>
@@ -495,7 +494,7 @@
                   <div id="compartment-a1-samples" class="compartment-a1-samples"></div>
                 </div>
               </div>
-              <button type="button" id="compartment-edit-number" class="button ghost" hidden>Edytuj numer 6900 i wielkość</button>
+              <button type="button" id="compartment-edit-number" class="button ghost" hidden>Edycja numeru oddziału</button>
               <div id="compartment-number-form" class="compartment-number-form" hidden>
                 <label class="recon-side-label">Numer oddziału 6900 <input id="compartment-number" maxlength="24" placeholder="np. 70 lub 2a" autocomplete="off"></label>
                 <button type="button" id="compartment-add-number" class="button ghost">Wstaw numer wewnątrz obszaru</button>
@@ -594,31 +593,44 @@
             </div>
           </div>
           <div id="inspector-pane-object" class="inspector-tab-pane" role="tabpanel" aria-labelledby="inspector-tab-object">
-          <div class="inspector-section" id="inspector-line-code-section" hidden>
-            <div class="inspector-section-heading"><h3>Kod linii</h3></div>
-            <form id="inspector-line-code-form">
-              <label class="inspector-select-row" for="inspector-line-code">Nowy kod
+          <div class="inspector-section inspector-line-card" id="inspector-line-code-section" hidden>
+            <div class="inspector-line-heading">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7H4v10h4M16 7h4v10h-4M13 5l-2 14"/></svg>
+              <h3>Kod linii</h3>
+            </div>
+            <form id="inspector-line-code-form" class="inspector-line-form">
+              <label class="inspector-line-label" for="inspector-line-code">Kod GEO-MAP</label>
+              <div class="inspector-line-code-row">
                 <input id="inspector-line-code" type="text" list="line-code-list"
                        inputmode="numeric" pattern="[0-9]{4}" maxlength="4"
                        autocomplete="off" required title="Czterocyfrowy kod GEO-MAP">
-              </label>
-              <button type="submit" class="button primary" id="inspector-line-code-apply"
-                      title="Zmień kod bez zmiany węzłów i atrybutów">Zmień kod linii</button>
+                <button type="submit" class="button primary inspector-line-apply" id="inspector-line-code-apply"
+                        title="Zmień kod bez zmiany węzłów i atrybutów">Zastosuj</button>
+              </div>
             </form>
-            <p class="registry-note">Węzły i atrybuty pozostaną bez zmian. Ctrl+Z cofa.</p>
+            <p class="inspector-line-note">Geometria i atrybuty bez zmian.</p>
           </div>
-          <div class="inspector-section" id="inspector-line-style-section" hidden>
-            <div class="inspector-section-heading"><h3>Rodzaj linii</h3></div>
-            <label class="inspector-select-row">
-              <select id="inspector-line-style" aria-label="Rodzaj linii">
-                <option value="">ciągła</option>
-                <option value="8,4">przerywana</option>
-                <option value="2,3">kropkowana</option>
-                <option value="10,3,2,3">kreska–kropka</option>
-                <option value="10,3,2,3,2,3">kreska–kropka–kropka</option>
-                <option value="16,5">długa kreska</option>
-              </select>
-            </label>
+          <div class="inspector-section inspector-line-card" id="inspector-line-style-section" hidden>
+            <div class="inspector-line-heading">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 7h18M3 12h5m4 0h3m4 0h2M3 17h1m4 0h1m4 0h1m4 0h1"/></svg>
+              <h3>Rodzaj linii</h3>
+            </div>
+            <label class="inspector-line-label" for="inspector-line-style">Wzór</label>
+            <select id="inspector-line-style" aria-label="Rodzaj linii">
+              <option value="">Ciągła</option>
+              <option value="8,4">Przerywana</option>
+              <option value="2,3">Kropkowana</option>
+              <option value="10,3,2,3">Kreska–kropka</option>
+              <option value="10,3,2,3,2,3">Kreska–kropka–kropka</option>
+              <option value="16,5">Długa kreska</option>
+              <option id="inspector-line-custom-style" value="__custom__" hidden disabled>Własny wzór</option>
+            </select>
+            <div class="inspector-line-swatch" aria-label="Podgląd wzoru linii">
+              <svg viewBox="0 0 180 24" preserveAspectRatio="none" aria-hidden="true">
+                <line id="inspector-line-style-sample" x1="8" y1="12" x2="172" y2="12" stroke="currentColor" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <p class="inspector-line-note" id="inspector-line-style-note">Wzór zmienia się od razu na mapie.</p>
           </div>
           <div class="inspector-section" id="inspector-link-size-section" hidden>
             <div class="inspector-section-heading"><h3>Rozmiar łącznika · 4100</h3></div>
@@ -1584,7 +1596,7 @@
   </dialog>
 <dialog id="sheet-number-dialog" class="advanced-select-dialog bulk-dialog"><form method="dialog">
 <div class="dialog-head"><h2>Numer oddziału · 6900</h2></div>
-<label>Numer <input id="sheet-number" maxlength="24" required autocomplete="off"></label><label>Wysokość tekstu <input id="sheet-number-size" type="number" min="0.001" step="any" value="12" required></label>
+<label>Numer <input id="sheet-number" maxlength="24" required autocomplete="off"></label><label>Wysokość tekstu <input id="sheet-number-size" type="number" min="0.001" step="any" value="90" required></label>
 <div class="dialog-actions"><button type="button" id="sheet-number-cancel" class="button ghost">Anuluj</button><button value="save" class="button primary" id="sheet-number-ok">Dalej — wskaż miejsce</button></div></form></dialog>
 <dialog id="sheet-text-dialog" class="advanced-select-dialog"><form method="dialog"><label>Tekst na mapie<br><textarea id="sheet-lines" rows="10" cols="46" maxlength="1500"></textarea></label><p>Formatowanie obejmie zaznaczony tekst. Bez zaznaczenia obejmie cały element.</p>
 <div class="tool-row"><label>Krój <select id="sheet-font"><option value="">Wybierz</option><option>Arial</option><option>Times New Roman</option><option>Georgia</option><option>Verdana</option><option>Courier New</option><option>Calibri</option><option>Cambria</option><option>Tahoma</option><option>Trebuchet MS</option><option>Palatino Linotype</option><option>Garamond</option><option>Century Gothic</option><option>Franklin Gothic Medium</option><option>Book Antiqua</option><option>Arial</option><option>Times New Roman</option><option>Georgia</option><option>Verdana</option><option>Courier New</option></select></label>

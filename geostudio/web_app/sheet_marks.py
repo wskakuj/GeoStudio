@@ -3,6 +3,7 @@ from math import cos, radians, sin
 
 KINDS = ("conifer","deciduous","clearcut","marsh","power","gas","boundary","path","shared")
 NUMBER = "compartment"
+DEFAULT_NUMBER_SIZE = 90
 # Każde oznaczenie z katalogu można ustawić zgodnie z kierunkiem na mapie.
 ROTATABLE = frozenset(KINDS)
 
