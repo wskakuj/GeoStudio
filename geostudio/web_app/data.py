@@ -2239,12 +2239,17 @@ class PreviewWorkspace:
             if plan["items"]:
                 self._validate_sheet_items(items)
             original=list(self._doc.lines)
+            original_count=len(self._doc.objects)
             with self._history.begin("Wklej obiekty ("+str(len(created))+")"):
-                if self._doc.lines and not self._doc.lines[-1].endswith(b"\\n"):
+                if self._doc.lines and not self._doc.lines[-1].endswith(b"\n"):
                     self._doc.lines[-1]+=plan["eol"]
                 self._doc.lines.extend(plan["lines"])
                 self._doc._parse()
-                if (b"".join(self._doc.lines).startswith(b"".join(original)) is False or
+                expected_prefix=list(original)
+                if expected_prefix and not expected_prefix[-1].endswith(b"\n"):
+                    expected_prefix[-1]+=plan["eol"]
+                if (self._doc.lines[:len(expected_prefix)]!=expected_prefix or
+                        len(self._doc.objects)!=original_count+len(created) or
                         any(uid not in self._doc.by_id for uid in created)):
                     raise ValueError("Nie można bezpiecznie zapisać kopii.")
                 self._styles.update(plan["styles"])

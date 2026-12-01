@@ -1141,8 +1141,12 @@ def _wmts_image(preset: str, layer: str, epsg: int, bounds,
                   (mosaic_north-bounds.max_x)/res,
                   (bounds.max_y-mosaic_east)/res,
                   (mosaic_north-bounds.min_x)/res)
-        out = mosaic.transform((width, height), Image.Transform.EXTENT, extent,
-                               Image.Resampling.BICUBIC)
+        if detail and 0<=extent[0]<extent[2]<=mosaic.width and 0<=extent[1]<extent[3]<=mosaic.height:
+            # Proper low-pass filtering when downsampling a finer mosaic.
+            out=mosaic.resize((width,height),Image.Resampling.LANCZOS,box=extent)
+        else:
+            out = mosaic.transform((width, height), Image.Transform.EXTENT, extent,
+                                   Image.Resampling.BICUBIC)
     else:
         # Sample native tiles directly into the map CRS. Reprojecting an
         # already resized JPEG would blur imagery and misalign its edges.

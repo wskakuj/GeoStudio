@@ -4077,8 +4077,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const density=Math.min(1/resolution,2048/w,2048/h,Math.sqrt(3000000/(w*h)));
     const width=Math.max(128,Math.min(2048,Math.floor(w*density)));
     const height=Math.max(128,Math.min(2048,Math.floor(h*density)));
-    if(width*height>3000000)return {width:size.width,height:size.height};
-    return {width:Math.max(width,size.width),height:Math.max(height,size.height)};
+    const candidate={width:Math.max(width,size.width),height:Math.max(height,size.height)};
+    return candidate.width*candidate.height<=3000000?candidate:{width:size.width,height:size.height};
   }
   function scheduleUnderlayRefresh(immediate=false){
     if(!state.meta||!underlays.some(item=>item.visible))return;
