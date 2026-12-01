@@ -234,6 +234,16 @@ def test_api_auth_partial_export_and_revision(tmp_path,monkeypatch):
         assert not w.editing_status()["dirty"]
         w.edit_fields("f6",{"A1":"5a"},document_token=req["documentToken"],revision=req["revision"])
         assert c.post(prepare,headers=auth,json=params).status_code==409
+        newer={**req,"revision":w.editing_status()["revision"],"source":"loaded",
+               "unit":"m2","settings":json.dumps(report["settings"])}
+        refreshed=c.post(url,headers=auth,params=newer)
+        assert refreshed.status_code==200,refreshed.text
+        latest=refreshed.json()
+        assert latest["revision"]==newer["revision"]
+        assert latest["settings"]==report["settings"]
+        assert latest["reportId"]!=report["reportId"]
+        assert latest["inventoryCount"]==report["inventoryCount"]
+        assert all("owner" not in row for row in latest["rows"])
 
 
 def test_ui_revision_filter_and_safe_markup():
@@ -266,26 +276,28 @@ const nodes=new Map();
 const $=id=>{if(!nodes.has(id))nodes.set(id,{value:"",hidden:false,checked:false});return nodes.get(id);};
 const state={edit:{documentToken:"doc",revision:4},
   reconciliation:{documentToken:"doc",revision:4,rows:[
-    {number:"1",scope:"S",status:"gain",differenceM2:150,canExport:true},
+    {number:"1",scope:"S",status:"gain",differenceM2:150,lsM2:1000,settledM2:1000,canExport:true},
     {number:"2",scope:"S",status:"unknown",differenceM2:null,canExport:false},
     {number:"3",scope:"S",status:"tiny",differenceM2:2,canExport:true},
-    {number:"4",scope:"S",status:"loss",differenceM2:-120,canExport:true},
-    {number:"5",scope:"S",status:"new",differenceM2:600,canExport:true},
-    {number:"6",scope:"S",status:"missing",differenceM2:-400,canExport:true,lsM2:400,geoM2:0,fids:["f6"],parts:[]},
-    {number:"7",scope:"S",status:"ok",differenceM2:3,canExport:true},
+    {number:"4",scope:"S",status:"loss",differenceM2:-120,lsM2:1000,settledM2:880,canExport:true},
+    {number:"5",scope:"S",status:"new",differenceM2:600,lsM2:0,settledM2:600,canExport:true},
+    {number:"6",scope:"S",status:"missing",differenceM2:-400,canExport:true,lsM2:400,settledM2:0,geoM2:0,fids:["f6"],parts:[]},
+    {number:"7",scope:"S",status:"ok",differenceM2:3,lsM2:1000,settledM2:1001,canExport:true},
     {number:"8",scope:"S",status:"outside",differenceM2:null,canExport:false},
-    {number:"9",scope:"S",status:"review",differenceM2:200,canExport:false}]},
+    {number:"9",scope:"S",status:"review",differenceM2:200,lsM2:1000,settledM2:1200,canExport:false}]},
   reconByFid:new Map([["f1",{}]]),reconOverlay:true,reconPage:1};
 const ui=new Function("$","state","requestDraw",part+";return {reconCurrent,reconFiltered,invalidateReconciliation,reconHa,reconMissingStats};")($,state,()=>{});
 $("recon-filter").value="all";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","2","4","5","6","7","8","9"]);
 $("recon-filter").value="plus";
-assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1","5"]);
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["5","7"]);
 $("recon-search").value="5";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["5"]);
 $("recon-search").value="";
 $("recon-filter").value="minus";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["4","6"]);
+$("recon-filter").value="ok";
+assert.deepEqual(ui.reconFiltered().map(r=>r.number),["1"]);
 $("recon-filter").value="new";
 assert.deepEqual(ui.reconFiltered().map(r=>r.number),["5"]);
 $("recon-filter").value="missing";
@@ -359,8 +371,9 @@ const element=()=>({value:"",hidden:false,checked:false,style:{},children:[],
  append(...a){this.children.push(...a);},replaceChildren(){this.children=[];}});
 const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
 const row=(status,i,extra={})=>({status,number:String(i),scope:"S",canExport:true,
- fids:["f"+i],differenceM2:["gain","new"].includes(status)?100:-100,...extra});
-const rows=[row("gain",1),row("new",2),row("loss",3),row("missing",4,{lsM2:100,geoM2:0,parts:[]}),
+ fids:["f"+i],differenceM2:["gain","new"].includes(status)?100:-100,
+ lsM2:status==="new"?0:1000,settledM2:status==="new"?100:status==="gain"?1100:900,...extra});
+const rows=[row("gain",1),row("new",2),row("loss",3),row("missing",4,{lsM2:100,settledM2:0,geoM2:0,parts:[]}),
  row("review",5,{canExport:false}),row("outside",6,{canExport:false,fids:[]})];
 const state={edit:{documentToken:"doc",revision:1},reconciliation:{documentToken:"doc",revision:1,rows},
  reconOverlay:true,reconByFid:new Map()};
@@ -429,9 +442,13 @@ assert.equal($("recon-inventory-pending").hidden,false);
 const select={code:"5216",id:"f0"},list=$("inspector-reconciliation-rows");
 ui.updateReconciliationInspector(select);
 assert.equal(list.children[0].children[1].textContent,"0,0980 ha");
+assert.equal(list.children[3].dataset.sign,"zero");
+assert.equal(list.children[3].children[1].textContent,"0,0000 ha");
+assert.equal(list.children[5].children[1].textContent,"+0,0100 ha");
+row.settledM2=800;ui.updateReconciliationInspector(select);
 assert.equal(list.children[3].dataset.sign,"plus");
 assert.equal(list.children[3].children[1].textContent,"+0,0100 ha");
-row.differenceM2=-100;ui.updateReconciliationInspector(select);
+row.settledM2=600;ui.updateReconciliationInspector(select);
 assert.equal(list.children[3].dataset.sign,"minus");
 assert.equal(list.children[3].children[1].textContent,"-0,0100 ha");
 row.differenceM2=null;row.status="unknown";row.canExport=false;ui.updateReconciliationInspector(select);
@@ -440,6 +457,98 @@ assert.equal(list.children[3].children[1].textContent,"—");
 assert.equal(list.children[3].children[2].textContent,"Brak ewidencji");
 assert.deepEqual(ui.reconLegendItems([row]),[{color:"#9c5ed5",label:"Brak ewidencji"}]);
 ui.updateReconciliationInspector(null);assert.equal($("inspector-reconciliation").hidden,true);
+"""
+    result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
+
+
+
+def test_reconciliation_auto_refresh_keeps_filter_and_rejects_stale_results():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    js=Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  // Revision-bound forest reconciliation."),
+                      text.indexOf("  // One click prepares and saves"));
+const nodes=new Map();
+const $=id=>{if(!nodes.has(id))nodes.set(id,{value:"",hidden:false,checked:false,textContent:"",disabled:false});return nodes.get(id);};
+const missing=(id,number)=>({fids:[id],number,scope:"S",status:"missing",canExport:true,
+ lsM2:100,settledM2:0,geoM2:0,parts:[],differenceM2:-100});
+const rows=[missing("f1","1"),missing("f2","2")];
+const config={documentToken:"doc",settings:{minimum:10,small:40,tolerance:10,excess:1000,force:true}};
+const geom=[[[0,0],[10,0],[10,10],[0,0]]],otherGeom=[[[20,0],[30,0],[30,10],[20,0]]];
+const feature=(id,geometry,bbox)=>({id,code:"5216",closed:true,geometry,bbox});
+const state={edit:{documentToken:"doc",revision:1},reconciliation:{documentToken:"doc",revision:1,rows},
+ reconAutoConfig:config,reconAutoTimer:null,reconAutoRunning:null,reconAutoError:null,
+ reconByFid:new Map(rows.map(r=>[r.fids[0],r])),reconOverlay:true,reconBusy:false,editBusy:false,
+ reconViewportToken:"doc",reconViewportRevision:1,
+ reconPainted:[],reconStalePaint:[],features:[feature("f1",geom,[0,0,10,10]),feature("f2",otherGeom,[20,0,30,10])]};
+const timers=new Map();let seq=0,renders=0,painted=[];
+const pending=[];
+const api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));
+const ctx={save(){},restore(){},fill(){},stroke(){}};
+const ui=new Function("$","state","api","editRequestBody","setTimeout","clearTimeout","requestDraw","ctx","addPath","boundsFromViewport","isInView","renderSpy",
+ part+`;renderReconciliation=()=>renderSpy();updateReconciliationInspector=()=>{};
+ return {markReconForRefresh,scheduleReconAuto,runReconAuto,reconCurrent,reconFiltered,invalidateReconciliation,drawReconciliation};`)(
+ $,state,api,()=>({...state.edit}),fn=>{timers.set(++seq,fn);return seq;},id=>timers.delete(id),
+ ()=>{},ctx,g=>painted.push(g),()=>[-100,-100,100,100],()=>true,()=>renders++);
+const takeTimer=()=>{timers.clear();state.reconAutoTimer=null;};
+const report=(revision,rows)=>({documentToken:"doc",revision,rows,inventoryName:"Test.xlsx",inventoryCount:2});
+(async()=>{
+ $("recon-filter").value="missing";$("recon-search").value="";
+ ui.markReconForRefresh();state.edit.revision=2;
+ assert.equal(ui.reconCurrent(),false);
+ assert.equal(state.reconStalePaint.length,2);
+ assert.equal($("recon-save").disabled,true);
+ assert.equal($("recon-map-legend").hidden,false);
+ assert.equal($("recon-map-legend-refresh").hidden,false);
+ geom[0][0][0]=999;
+ ui.drawReconciliation([feature("f1",[[[999,999]]],[999,999,999,999])]);
+ assert.equal(painted.length,2);
+ assert.equal(painted[0][0][0][0],0);
+ ui.scheduleReconAuto();ui.scheduleReconAuto();
+ assert.equal(timers.size,1);
+ takeTimer();state.editBusy=true;await ui.runReconAuto();
+ assert.equal(pending.length,0);assert.equal(timers.size,1);
+ takeTimer();state.editBusy=false;
+ const first=ui.runReconAuto();
+ assert.equal(state.editBusy,false);
+ const q=new URL(pending[0].url,"http://local").searchParams;
+ assert.equal(q.get("source"),"loaded");assert.equal(q.get("revision"),"2");
+ assert.deepEqual(JSON.parse(q.get("settings")),config.settings);
+ assert.equal(pending[0].options.body.byteLength,0);
+ ui.markReconForRefresh();state.edit.revision=3;
+ pending[0].resolve(report(2,[]));await first;
+ assert.equal(state.reconciliation.revision,1);
+ assert.equal(state.reconStalePaint.length,2);assert.equal(timers.size,1);
+ takeTimer();
+ const second=ui.runReconAuto();
+ const remaining=missing("f99","2");
+ pending[1].resolve(report(3,[remaining]));await second;
+ assert.equal(ui.reconCurrent(),true);
+ assert.equal(state.reconciliation.revision,3);
+ assert.deepEqual(ui.reconFiltered().map(r=>r.number),["2"]);
+ assert.equal(state.reconOverlay,true);assert.equal($("recon-overlay").checked,true);
+ assert.equal($("recon-filter").value,"missing");assert.equal($("recon-search").value,"");
+ assert.equal(state.reconByFid.has("f1"),false);assert.equal(state.reconByFid.get("f99"),remaining);
+ assert.equal(state.reconStalePaint.length,0);assert.equal(renders,1);assert.equal(timers.size,0);
+ ui.markReconForRefresh();state.edit.revision=4;
+ const third=ui.runReconAuto();pending[2].reject(Error("test"));await third;
+ assert.equal(state.reconAutoError,4);assert.equal(timers.size,0);
+ assert.equal(state.reconOverlay,true);assert.match($("recon-status").textContent,/Nie udało się/);
+ ui.markReconForRefresh();state.edit.revision=5;
+ const fourth=ui.runReconAuto();
+ ui.invalidateReconciliation("Nowa mapa");state.edit={documentToken:"other",revision:1};
+ pending[3].resolve(report(5,[]));await fourth;
+ assert.equal(state.reconciliation,null);assert.equal(state.reconAutoConfig,null);
+ assert.equal(state.reconOverlay,false);assert.equal(state.reconStalePaint.length,0);
+ assert.equal(timers.size,0);assert.equal($("recon-map-legend").hidden,true);
+})().catch(err=>{console.error(err);process.exitCode=1;});
 """
     result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
