@@ -69,6 +69,7 @@
     reconciliation:null,reconByFid:new Map(),reconOverlay:false,reconBusy:false,reconPage:0,reconSelected:null,
     reconAutoConfig:null,reconAutoTimer:null,reconAutoRunning:null,reconAutoError:null,reconSidePage:0,
     reconPainted:[],reconStalePaint:[],reconViewportRevision:null,reconViewportToken:null,
+    reconViewportSync:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
     compartmentReport:null,compartmentSelected:null,compartmentRequest:0,compartmentLoading:false,compartmentTimer:null,compartmentFailed:null,compartmentCustomDash:null,
     compartmentEnabled:false,compartmentIsolation:null,compartmentPicking:false,
@@ -190,6 +191,7 @@
     if(state.edit&&(state.edit.revision!==status.revision||
        state.edit.documentToken!==status.documentToken)){
       state.viewportFeatureCache.clear();
+      state.localMapReady=false;
       state.inspectorCache?.clear();
       if(typeof invalidateCompartmentAreas==="function")invalidateCompartmentAreas();
       const parcelSummary=$("inspector-parcel-settlement");
@@ -1796,7 +1798,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const had=!!state.reconciliation;
     if(state.reconAutoTimer!=null)clearTimeout(state.reconAutoTimer);
     state.reconAutoTimer=null;state.reconAutoConfig=null;state.reconAutoError=null;
-    state.reconPainted=[];state.reconStalePaint=[];
+    state.reconPainted=[];state.reconStalePaint=[];state.reconViewportSync=null;
     if($("recon-map-legend-refresh"))$("recon-map-legend-refresh").hidden=true;
     state.reconciliation=null;state.reconByFid?.clear();state.reconSelected=null;
     state.reconPage=0;state.reconSidePage=0;state.reconOverlay=false;
@@ -1818,13 +1820,35 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(panel)panel.hidden=!state.reconOverlay;
     if(state.inspectorTab==="reconciliation")renderReconSidebar(true);
   }
+  function reconViewportCurrent(){
+    return !!state.edit&&state.reconViewportToken===state.edit.documentToken&&
+      state.reconViewportRevision===state.edit.revision;
+  }
+  function syncReconViewport(force=false){
+    if(!state.reconOverlay||!reconCurrent()||reconViewportCurrent()||
+       !state.meta||typeof refreshViewport!=="function")return;
+    const key=state.edit.documentToken+":"+state.edit.revision;
+    if(state.reconViewportSync===key&&!force)return;
+    state.reconViewportSync=key;state.localMapReady=false;
+    // Do not fetch on every frame. A manual toggle/filter change can retry.
+    const notice=$("recon-map-legend-refresh");
+    if(notice){notice.hidden=false;notice.textContent="Aktualizowanie geometrii działek…";}
+    Promise.resolve(refreshViewport()).then(()=>{
+      if(state.reconViewportSync!==key||!state.reconOverlay||!reconCurrent())return;
+      if(reconViewportCurrent()){
+        state.reconStalePaint=[];renderReconMapLegend();requestDraw();
+      }else if(notice){
+        notice.hidden=false;
+        notice.textContent="Nie odświeżono geometrii. Zmień filtr lub ponownie włącz kolory kontrolne.";
+      }
+    }).catch(()=>{});
+  }
   function markReconForRefresh(){
     // Freeze verified geometry, not feature IDs: fIDs can be reassigned
     // by a structural edit. Keep the known parcels available while panning.
     if(reconCurrent()){
       let paint=state.reconPainted||[];
-      if(state.reconOverlay&&state.reconViewportToken===state.edit.documentToken&&
-         state.reconViewportRevision===state.edit.revision&&Array.isArray(state.features)){
+      if(state.reconOverlay&&reconViewportCurrent()&&Array.isArray(state.features)){
         const visible=new Set(reconFiltered());
         paint=state.features.flatMap(f=>{
           const row=state.reconByFid.get(f.id);
@@ -1832,6 +1856,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
             [{geometry:f.geometry,bbox:f.bbox,color:reconColors[reconColorKey(row)]}]:[];
         });
       }
+      // Keep the last verified snapshot across multiple rapid edits.
+      if(!paint.length&&!reconViewportCurrent())paint=state.reconStalePaint||[];
       state.reconStalePaint=state.reconOverlay?paint.map(p=>({
         color:p.color,bbox:p.bbox.slice(),geometry:p.geometry.map(ring=>ring.map(point=>point.slice()))
       })):[];
@@ -1893,12 +1919,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.inventoryCount=report.inventoryCount??state.inventoryCount;
     state.reconByFid.clear();
     for(const row of report.rows)for(const id of row.fids)state.reconByFid.set(id,row);
-    state.reconPainted=[];state.reconStalePaint=[];
+    state.reconPainted=[];
+    if(reconViewportCurrent()||!state.reconOverlay)state.reconStalePaint=[];
     state.reconSelected=null;state.reconPage=0;state.reconSidePage=0;
     $("recon-detail").hidden=true;
     if(resetFilter){$("recon-filter").value="all";$("recon-search").value="";}
     $("recon-overlay").checked=state.reconOverlay;
     renderReconciliation();
+    syncReconViewport();
     const detail=state.detail?.documentToken===report.documentToken&&state.detail?.revision===report.revision?state.detail:null;
     updateReconciliationInspector(detail);
     if(detail&&state.inspectorTab==="inventory")refreshInspectorInventory();
@@ -2129,12 +2157,16 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function reconViewChanged(){
     state.reconPage=0;state.reconSidePage=0;state.reconSelected=null;
     $("recon-detail").hidden=true;renderReconciliation();
+    syncReconViewport(true);
   }
   function setReconOverlay(enabled){
     state.reconOverlay=!!enabled&&reconCurrent();
     $("recon-overlay").checked=state.reconOverlay;
     if($("recon-side-overlay"))$("recon-side-overlay").checked=state.reconOverlay;
-    state.reconPainted=[];renderReconMapLegend();renderReconSidebar();requestDraw();
+    state.reconPainted=[];
+    if(!state.reconOverlay)state.reconStalePaint=[];
+    renderReconMapLegend();renderReconSidebar();requestDraw();
+    if(state.reconOverlay)syncReconViewport(true);
   }
   function renderReconciliation(){
     if(!reconCurrent())return;
@@ -2226,20 +2258,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.exporting||!state.reconOverlay)return;
     const current=reconCurrent();
     let paint;
-    if(current){
-      if(state.reconViewportToken!==state.edit?.documentToken||
-         state.reconViewportRevision!==state.edit?.revision)return;
+    if(current&&reconViewportCurrent()){
       const visible=new Set(reconFiltered());
       paint=[];
-      for(const f of features){
+      // Control colours are an independent overlay. Use current verified
+      // cadastral geometry even if the ordinary parcels layer is hidden.
+      const box=boundsFromViewport(.05);
+      for(const f of (state.features||features)){
+        if(f.bbox&&!isInView(f.bbox,box))continue;
         const r=state.reconByFid.get(f.id);
         if(!r||f.code!=="5216"||!f.closed||!visible.has(r))continue;
         paint.push({geometry:f.geometry,bbox:f.bbox,color:reconColors[reconColorKey(r)]});
       }
-      state.reconPainted=paint;
+      state.reconPainted=paint;state.reconStalePaint=[];
     }else{
-      if(state.reconAutoConfig?.documentToken!==state.edit?.documentToken)return;
-      if(state.visibleLayers&&!state.visibleLayers.has("Działki"))return;
+      if(!state.reconAutoConfig||state.reconAutoConfig.documentToken!==state.edit?.documentToken)return;
       const box=boundsFromViewport(.05);
       paint=(state.reconStalePaint||[]).filter(p=>isInView(p.bbox,box));
     }
@@ -6699,7 +6732,23 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("compartment-number-form").hidden=area.numberCount>0;
     $("compartment-number").disabled=!!busy;
     $("compartment-add-number").disabled=!!busy;
+    const numberItem=managedCompartmentNumber(area);
+    $("compartment-edit-number").hidden=!numberItem;
+    $("compartment-edit-number").disabled=!!busy||!numberItem;
     renderCompartmentA1(area,busy);
+  }
+  function managedCompartmentNumber(area){
+    if(!area||area.numberCount!==1||!Array.isArray(area.numberUids)||area.numberUids.length!==1)return null;
+    const uid=area.numberUids[0],groups=state.edit?.sheetGroups||{};
+    return (state.edit?.sheetItems||[]).find(item=>item.kind==="compartment"&&
+      Array.isArray(groups[item.id])&&groups[item.id].includes(uid))||null;
+  }
+  function editCompartmentNumber(){
+    if(state.editBusy||sheetSaving)return;
+    const item=managedCompartmentNumber(compartmentArea());
+    if(!item)return;
+    selectedSheet=item.id;pendingSheet=null;pendingNumber=null;
+    openNumberDialog(item);requestDraw();
   }
   function compartmentA1Suggestion(area){
     // 6900 takes precedence. Do not truncate a label like 2a to 2:
@@ -6991,6 +7040,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       }
       state.previewActive=false;state.previewCamera=null;
       renderCartographyMatches();
+      if(state.reconOverlay&&reconCurrent()){
+        state.reconStalePaint=[];renderReconMapLegend();
+      }
       requestDraw();
     }catch(err){
       if(err.name!=="AbortError"){
@@ -7014,7 +7066,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     clearTimeout(state.refreshTimer);
     // Once the complete MAP is local, zoom/pan never needs HTTP or a
     // deferred frame: labels and vectors are recomputed at native precision.
-    if(state.localMapReady){requestDraw();return;}
+    if(state.localMapReady&&reconViewportCurrent()){requestDraw();return;}
     // For large maps retain sharp known geometry while fetching a
     // spacious surrounding viewport so quick panning rarely hits edges.
     requestDraw();
@@ -8991,7 +9043,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return {x:ev.clientX-box.left,y:ev.clientY-box.top};
   }
   let pendingSheet=null,selectedSheet=null,sheetDrag=null,sheetSaving=false,sheetSize=1,sheetCursor=null;
-  let pendingNumber=null,numberEdit=null,lastNumberSize=12,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
+  let pendingNumber=null,numberEdit=null,numberEditGuard=null,lastNumberSize=12,numberPreferenceWrite=Promise.resolve(),numberDialogSerial=0;
   function rememberNumberSize(size){
     lastNumberSize=size;
     numberPreferenceWrite=numberPreferenceWrite.catch(()=>{}).then(()=>api("/api/preferences/number-size",{
@@ -9084,8 +9136,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   $("sheet-number-cancel").onclick=()=>$("sheet-number-dialog").close("cancel");
   $("sheet-number-dialog").addEventListener("close",()=>{
-    const editing=numberEdit;numberEdit=null;
+    const editing=numberEdit,guard=numberEditGuard;numberEdit=null;numberEditGuard=null;
     if($("sheet-number-dialog").returnValue!=="save")return;
+    if(!sheetContextCurrent(guard)){
+      inform("Mapa zmieniła się podczas edycji numeru. Otwórz edytor ponownie.",true);return;
+    }
     const text=$("sheet-number").value.trim();
     if(!text)return;
     const size=Number($("sheet-number-size").value);
@@ -9096,9 +9151,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(editing){
       // Edycja istniejącego numeru (dwuklik na mapie).
-      const item={...editing,text,fontSize:size,w:dimensions.w,h:dimensions.h};
-      saveSheet([...sheetItems().filter(i=>i.id!==item.id),item]).then(saved=>{if(saved)rememberNumberSize(size);});
-      inform("Zmieniono numer na "+text+".");
+      const live=sheetItems().find(i=>i.id===editing.id&&i.kind==="compartment");
+      if(!live||JSON.stringify(live)!==JSON.stringify(editing)){
+        inform("Numer zmienił się podczas edycji. Otwórz edytor ponownie.",true);return;
+      }
+      const item={...editing,text,fontSize:size,w:dimensions.w,h:dimensions.h,
+        x:editing.x+(editing.w-dimensions.w)/2,y:editing.y+(editing.h-dimensions.h)/2};
+      saveSheet(sheetItems().map(i=>i.id===item.id?item:i),guard).then(saved=>{
+        if(saved){rememberNumberSize(size);inform("Zmieniono numer na "+text+".");}
+      });
       return;
     }
     // Nowy numer: zapamiętujemy wybór i czekamy na kliknięcie na mapie.
@@ -9143,7 +9204,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   };
   // 6900: NAJPIERW pytamy o numer i wielkość, POTEM klikamy miejsce na mapie.
   async function openNumberDialog(editing){
-    const serial=++numberDialogSerial,token=state.edit?.documentToken;
+    const serial=++numberDialogSerial,token=state.edit?.documentToken,revision=state.edit?.revision;
     if(!editing){
       await numberPreferenceWrite;
       try{
@@ -9151,8 +9212,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
         if(Number.isFinite(stored.size)&&stored.size>0)lastNumberSize=stored.size;
       }catch(_error){ /* Keep the last value in this tab if settings are unavailable. */ }
     }
-    if(serial!==numberDialogSerial||state.edit?.documentToken!==token||state.editBusy)return;
-    numberEdit=editing||null;
+    if(serial!==numberDialogSerial||state.edit?.documentToken!==token||
+       state.edit?.revision!==revision||state.editBusy||sheetSaving||$("sheet-number-dialog").open)return;
+    numberEdit=editing||null;numberEditGuard={token,revision};
     const ok=$("sheet-number-ok");
     if(ok)ok.textContent=editing?"Zapisz zmianę":"Dalej — wskaż miejsce";
     $("sheet-number").value=editing?editing.text:"";
@@ -9225,7 +9287,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     selectedSheet=hit.id;
     const corner=GeoStudioSheet.frame(hit,worldToScreen,state.scale).corners[2];
     sheetDrag={id:ev.pointerId,token:state.edit.documentToken,revision:state.edit.revision,
-      start:world,base:hit,item:{...hit},resize:Math.hypot(corner.x-p.x,corner.y-p.y)<12};
+      start:world,startScreen:p,moved:false,base:hit,item:{...hit},
+      resize:Math.hypot(corner.x-p.x,corner.y-p.y)<12&&
+        (hit.kind!=="compartment"||Math.min(hit.w,hit.h)*state.scale>=24)};
     canvas.setPointerCapture(ev.pointerId);requestDraw();
   },true);
   // Przeciąganie punktu zaczepienia wysięgnika (tryb „Etykiety”).
@@ -9412,6 +9476,11 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(sheetDrag?.id!==ev.pointerId)return;
     ev.stopImmediatePropagation();
     const p=eventCoords(ev),w=screenToWorld(p.x,p.y),d=sheetDrag;
+    if(!sheetContextCurrent(d)||!sheetInteractionAllowed()){sheetDrag=null;requestDraw();return;}
+    // A tiny mouse movement between two clicks must not save a drag
+    // (and thereby suppress the double-click edit dialog).
+    if(!d.moved&&Math.hypot(p.x-d.startScreen.x,p.y-d.startScreen.y)<4)return;
+    d.moved=true;
     const dx=w.x-d.start.x,dy=w.y-d.start.y;
     if(d.resize)d.item=GeoStudioSheet.resize(d.base,w,8/state.scale);
     else{d.item.x=d.base.x+dx;d.item.y=d.base.y+dy;}
@@ -9420,7 +9489,8 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   for(const event of ["pointerup","pointercancel"])canvas.addEventListener(event,ev=>{
     if(sheetDrag?.id!==ev.pointerId)return;
     ev.stopImmediatePropagation();const d=sheetDrag;sheetDrag=null;
-    if(event==="pointerup"&&sheetContextCurrent(d)&&JSON.stringify(d.base)!==JSON.stringify(d.item))
+    try{canvas.releasePointerCapture(ev.pointerId);}catch(_){}
+    if(event==="pointerup"&&d.moved&&sheetContextCurrent(d)&&JSON.stringify(d.base)!==JSON.stringify(d.item))
       saveSheet(sheetItems().map(i=>i.id===d.item.id?d.item:i),d);
     requestDraw();
   },true);
@@ -9548,7 +9618,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     const p=eventCoords(ev),items=sheetItems();
     const item=items.slice().reverse().find(i=>GeoStudioSheet.hit(i,p,worldToScreen,state.scale));
     if(!item)return;
-    ev.preventDefault();ev.stopImmediatePropagation();selectedSheet=item.id;pendingSheet=null;
+    ev.preventDefault();ev.stopImmediatePropagation();selectedSheet=item.id;pendingSheet=null;pendingNumber=null;
     if(item.kind==="compartment"){
       // Dwuklik na numerze 6900 = edycja numeru i wielkości.
       openNumberDialog(item);
@@ -10418,6 +10488,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("compartment-isolate").addEventListener("change",()=>setCompartmentIsolation($("compartment-isolate").checked));
   link("compartment-select-divisions",selectCompartmentDivisions);
   link("compartment-add-number",addNumberInCompartment);
+  link("compartment-edit-number",editCompartmentNumber);
   link("compartment-a1-preview",previewCompartmentA1);
   link("compartment-a1-apply",applyCompartmentA1);
   link("compartment-literowanie",openLiterowanie);

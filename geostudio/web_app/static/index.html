@@ -452,7 +452,7 @@
             <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
             <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
             <button type="button" id="inspector-tab-reconciliation" role="tab" aria-selected="false" aria-controls="inspector-pane-reconciliation" tabindex="-1" hidden>Rozliczanie</button>
-            <button type="button" id="inspector-tab-compartments" role="tab" aria-selected="false" aria-controls="inspector-pane-compartments" tabindex="-1" hidden>Obszary 5214</button>
+            <button type="button" id="inspector-tab-compartments" role="tab" aria-selected="false" aria-controls="inspector-pane-compartments" tabindex="-1" hidden>Oddziały</button>
           </div>
         <div id="inspector-empty" class="inspector-empty">
           <div class="inspector-symbol">⌖</div>
@@ -461,7 +461,7 @@
         </div>
         <div id="inspector-pane-compartments" class="inspector-tab-pane inspector-recon-panel" role="tabpanel" aria-labelledby="inspector-tab-compartments" hidden>
           <div class="inspector-section recon-side-top">
-            <h3>Obszary wyznaczone przez 5214</h3>
+            <h3>Oddziały wyznaczone przez 5214</h3>
             <p class="registry-note">Sieć granic zewnętrznych i wewnętrznych tworzy osobne zamknięte obszary. Nie zmienia geometrii wydzieleń 5310.</p>
             <label class="recon-switch"><input id="compartment-overlay" type="checkbox" role="switch" checked><span class="recon-switch-track" aria-hidden="true"></span><span>Kolory obszarów na mapie</span></label>
             <button type="button" id="compartment-refresh" class="button primary">Przelicz podział 5214</button>
@@ -493,6 +493,7 @@
                   <button type="button" id="compartment-a1-apply" class="button primary" disabled>Zastosuj numer w A1</button>
                 </div>
               </div>
+              <button type="button" id="compartment-edit-number" class="button ghost" hidden>Edytuj numer 6900 i wielkość</button>
               <div id="compartment-number-form" class="compartment-number-form" hidden>
                 <label class="recon-side-label">Numer oddziału 6900 <input id="compartment-number" maxlength="24" placeholder="np. 70 lub 2a" autocomplete="off"></label>
                 <button type="button" id="compartment-add-number" class="button ghost">Wstaw numer wewnątrz obszaru</button>

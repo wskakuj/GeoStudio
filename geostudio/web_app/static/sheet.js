@@ -34,7 +34,8 @@ window.GeoStudioSheet = (() => {
       ((point.x-a.x)*dx+(point.y-a.y)*dy)/(dx*dx+dy*dy));
     const w=item.w*factor,h=item.h*factor;
     const centre={x:a.x+dx*factor/2,y:a.y+dy*factor/2};
-    return {...item,x:centre.x-w/2,y:centre.y-h/2,w,h};
+    return {...item,x:centre.x-w/2,y:centre.y-h/2,w,h,
+      ...(item.kind==="compartment"?{fontSize:Number(item.fontSize||12)*factor}:{})};
   }
   function paintSelection(g,item,project,zoom){
     const box=frame(item,project,zoom);
