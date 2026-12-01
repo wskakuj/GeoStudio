@@ -1,0 +1,420 @@
+"""Read-only forest reconciliation: inventory + active 5216/5310 geometry.
+
+Use integer square metres for allocation, preserving unrounded intersections
+for comparison. Missing data is distinct from a known zero.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from io import BytesIO
+from math import fsum
+import re
+import unicodedata
+from zipfile import ZipFile
+
+from openpyxl import load_workbook
+from shapely.ops import unary_union
+from shapely.errors import GEOSException
+from .val_export import _parcel
+
+MAX_INVENTORY_BYTES = 16 * 1024 * 1024
+MAX_INVENTORY_ROWS = 50000
+MAX_REPORT_ROWS = 20000
+MAX_UNPACKED = 96 * 1024 * 1024
+SCOPE = r"\d{6,7}_\d\.\d{4}(?:\.AR_[^.]+)?"
+PARCEL_ID = re.compile(r"^("+SCOPE+r")\.(\d+(?:/\d+)?[a-z]?)$", re.I)
+SCOPE_ID = re.compile(r"^"+SCOPE+r"$", re.I)
+LS = re.compile(r"^Ls(?:[IVX]+[a-z]?)?(?:-Ls[IVX]+[a-z]?)?$", re.I)
+
+
+def text(value):
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def norm(value):
+    s=unicodedata.normalize("NFKD", text(value).lower().replace("ł","l"))
+    return re.sub(r"[^a-z0-9]", "", "".join(c for c in s if not unicodedata.combining(c)))
+
+
+def number(value):
+    return _parcel(text(value)).lower()
+
+
+def m2(value):
+    return int(Decimal(str(value)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def area(value, unit):
+    s=re.sub(r"\s+", "", text(value)).replace(",", ".")
+    try:
+        d=Decimal(s)
+        if not d.is_finite() or not 0<=d<=10000000000:
+            raise ValueError("Nieprawidłowa powierzchnia.")
+        d*=10000 if unit=="ha" else 1
+        if d>10000000000:
+            raise ValueError("Za duża powierzchnia.")
+        return int(d.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    except InvalidOperation as exc:
+        raise ValueError("Brak lub błędna powierzchnia.") from exc
+
+
+def jr(value):
+    s=text(value)
+    return s.rsplit(".G",1)[-1] if ".G" in s else re.sub(r"^G(?=\d)","",s)
+
+
+def record(nr, scope, field, ls, register="", owner="", source="Excel", issue=""):
+    return dict(number=nr,scope=scope,field=field,ls=ls,register=register,
+                owner=owner,source=source,issue=issue)
+
+
+def inventory(raw, unit):
+    """Recognize one header, split multiline uses, retain missing/ambiguous data."""
+    if unit not in {"m2","ha"}:
+        raise ValueError("Wybierz jednostkę powierzchni ewidencyjnej.")
+    if not 0<len(raw)<=MAX_INVENTORY_BYTES:
+        raise ValueError("Wybierz XLSX do 16 MB.")
+    try:
+        with ZipFile(BytesIO(raw)) as z:
+            members=z.infolist()
+            if (len(members)>4000 or sum(i.file_size for i in members)>MAX_UNPACKED
+                    or any(i.flag_bits&1 for i in members)):
+                raise ValueError("Przekroczono limit rozpakowania XLSX.")
+        book=load_workbook(BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Nie można odczytać XLSX. Zapisz ewidencję jako zwykły .xlsx.") from exc
+    try:
+        aliases={
+            "number":{"numerdzialki","nrdzialki","nrdz","dzialka","a2"},
+            "id":{"identyfikator","identyfikatordz","identyfikatordzialki","iddzialki"},
+            "field":{"powdzialki","powierzchniadzialki","powdz","powdzialkim2","powdzialkiha"},
+            "classes":{"klasouzytek","uzytek","klasouzytki"},
+            "classarea":{"powklasouz","powklasouzytku","powierzchniaklasouzytku","powklasouzm2","powklasouzha","powuzytku"},
+            "ls":{"powls","ls","powierzchnials","powlsha","powlsm2","powierzchnialsha"},
+            "register":{"jrej","jednostkarejestrowa","nrrej"},
+            "owner":{"wlasciciel","wlasciciele"},
+            "km":{"km","arkuszmapy"},
+        }
+        matches=[]
+        for ws in book:
+            ws.reset_dimensions()
+            for rowno,cells in enumerate(ws.iter_rows(min_row=1,max_row=20,max_col=80,values_only=True),1):
+                headers=[norm(c) for c in cells]
+                cols={k:next((i for i,h in enumerate(headers) if h in opts),None)
+                      for k,opts in aliases.items()}
+                if cols["number"] is not None and cols["field"] is not None and (
+                    cols["ls"] is not None or cols["classes"] is not None and cols["classarea"] is not None):
+                    matches.append((ws,rowno,cols))
+                    break
+        if len(matches)!=1:
+            raise ValueError("Potrzebny jeden arkusz z numerem i powierzchnią działki oraz Ls lub klasoużytkami i ich polami.")
+        ws,header,cols=matches[0]
+        result={}
+        current=None
+
+        def finish(block):
+            if block is None:
+                return
+            rec,uses=block
+            key=(rec["scope"],rec["number"])
+            if rec["ls"] is None and uses:
+                rec["ls"]=sum(a for k,a in uses if LS.fullmatch(k))
+            if rec["field"] is None or rec["ls"] is None:
+                rec["issue"]=rec["issue"] or "Niepełne powierzchnie ewidencyjne."
+            elif rec["ls"]>rec["field"]:
+                rec["issue"]="Ls przekracza powierzchnię działki."
+            prev=result.get(key)
+            if prev is None:
+                result[key]=rec
+            elif (prev["ls"],prev["field"],prev["register"])!=(rec["ls"],rec["field"],rec["register"]):
+                prev["issue"]="Sprzeczne lub wielokrotne rekordy ewidencji."
+            else:
+                if rec["issue"]:
+                    prev["issue"]=rec["issue"]
+                if rec["owner"] and rec["owner"]!=prev["owner"]:
+                    prev["owner"]="\n".join(dict.fromkeys(filter(None,(prev["owner"],rec["owner"]))))[:16000]
+
+        for rowno,cells in enumerate(ws.iter_rows(min_row=header+1,
+                max_col=max(i for i in cols.values() if i is not None)+1,values_only=True),header+1):
+            if rowno-header>MAX_INVENTORY_ROWS:
+                raise ValueError("Ewidencja przekracza limit 50 000 wierszy.")
+            def val(k):
+                i=cols[k]
+                return cells[i] if i is not None and i<len(cells) else None
+            raw_nr,raw_id=text(val("number")),text(val("id"))
+            classes,areas,forest=text(val("classes")),text(val("classarea")),text(val("ls"))
+            if not any((raw_nr,raw_id,classes,areas,forest)):
+                continue
+            if raw_nr or raw_id:
+                finish(current)
+                nr=number(raw_nr)
+                match=PARCEL_ID.fullmatch(raw_id) if raw_id else None
+                if match:
+                    scope,id_nr=match.groups()
+                    if nr and nr!=number(id_nr):
+                        raise ValueError(f"Wiersz {rowno}: numer niezgodny z identyfikatorem działki.")
+                    scope,nr=scope.lower(),number(id_nr)
+                else:
+                    if raw_id or text(val("km")):
+                        raise ValueError(f"Wiersz {rowno}: potrzebny poprawny pełny identyfikator działki.")
+                    scope=""
+                if not nr:
+                    raise ValueError(f"Wiersz {rowno}: nierozpoznany numer działki.")
+                issue=""
+                try:
+                    field=area(val("field"),unit)
+                except ValueError:
+                    field,issue=None,"Brak lub błędna powierzchnia działki."
+                try:
+                    ls=area(forest,unit) if forest else None
+                except ValueError:
+                    ls,issue=None,"Błędna powierzchnia Ls."
+                current=(record(nr,scope,field,ls,jr(val("register")),
+                         text(val("owner"))[:16000],issue=issue),[])
+            elif current is None:
+                raise ValueError(f"Wiersz {rowno}: klasoużytki bez działki.")
+            rec,uses=current
+            if classes or areas:
+                ks,vs=classes.splitlines(),areas.splitlines()
+                if len(ks)!=len(vs) or not all(k.strip() for k in ks):
+                    rec["issue"]="Niezgodna liczba klasoużytków i powierzchni."
+                else:
+                    try:
+                        uses.extend((k.strip(),area(v,unit)) for k,v in zip(ks,vs))
+                    except ValueError:
+                        rec["issue"]="Błędna powierzchnia klasoużytku."
+            if not raw_nr and not raw_id and forest:
+                rec["issue"]="Powtórzona powierzchnia Ls w kontynuacji."
+        finish(current)
+        if not result:
+            raise ValueError("Nie znaleziono działek w ewidencji.")
+        return result
+    finally:
+        book.close()
+
+
+def map_inventory(obj,nr,scope):
+    raw=obj.fields.get("A6","")
+    if not raw:
+        return None
+    try:
+        pairs=[part.split("=",1) for part in raw.split(";") if part.strip()]
+        values={k.strip():v.strip() for k,v in pairs}
+        field=area(values["#POLE"],"ha")
+        uses=[(k.strip(),area(v,"ha")) for k,v in pairs if not k.startswith("#")]
+        if len(uses)!=int(values["#UZ"]):
+            raise ValueError("Niepełny wykaz użytków.")
+        ls=sum(v for k,v in uses if LS.fullmatch(k))
+        if ls>field:
+            raise ValueError("Ls przekracza pole działki.")
+        return record(nr,scope,field,ls,source="A6")
+    except (ValueError,KeyError,TypeError):
+        return record(nr,scope,None,None,source="A6",issue="Niepełny lub błędny zapis A6.")
+
+
+def options(values):
+    defaults={"minimum":10,"small":40,"tolerance":10,"excess":1000}
+    if not isinstance(values,dict) or set(values)-set(defaults)-{"fallback","force"}:
+        raise ValueError("Nieprawidłowe ustawienia rozliczenia.")
+    out={}
+    for k,d in defaults.items():
+        n=values.get(k,d)
+        if type(n) is not int or not 0<=n<=1000000:
+            raise ValueError("Progi muszą odpowiadać całym m² (0,0001 ha).")
+        out[k]=n
+    for k in ("fallback","force"):
+        v=values.get(k,False)
+        if type(v) is not bool:
+            raise ValueError("Nieprawidłowe ustawienia rozliczenia.")
+        out[k]=v
+    return out
+
+
+def allocate(weights,total):
+    """Largest remainder allocation, stable, exactly preserves target."""
+    denom=sum(weights)
+    if denom<=0 or total<0:
+        raise ValueError("Nie można rozdzielić powierzchni.")
+    values=[w*total//denom for w in weights]
+    order=sorted(range(len(weights)),key=lambda i:(-(weights[i]*total%denom),i))
+    for i in order[:total-sum(values)]:
+        values[i]+=1
+    return values
+
+
+def proposal(detail,rec,cfg,warnings):
+    if warnings or rec is None or rec["field"] is None or rec["ls"] is None:
+        return None
+    if not detail:
+        return 0
+    eligible=[x for x in detail if x["eligibleM2"]>0 and x["eligibleM2"]>=cfg["minimum"]]
+    for x in detail:
+        if x not in eligible:
+            x["reason"]="Poniżej minimum przecięcia"
+            x["settledM2"]=0
+    geo=sum(x["eligibleM2"] for x in eligible)
+    if not geo:
+        warnings.append("Wszystkie przecięcia poniżej minimum — sprawdź.")
+        return None
+    ls=rec["ls"]
+    target=geo if ls==0 or (not cfg["force"] and geo>ls+cfg["excess"]) else ls
+    target=min(target,rec["field"])
+    amounts=allocate([x["eligibleM2"] for x in eligible],target)
+    kept=[i for i,v in enumerate(amounts) if v>cfg["small"]]
+    if not kept and target>0:
+        warnings.append("Cała powierzchnia poniżej progu rozliczenia.")
+        return None
+    removed=sum(v for i,v in enumerate(amounts) if i not in kept)
+    if kept:
+        amounts[max(kept,key=lambda i:amounts[i])]+=removed
+    for i,(x,v) in enumerate(zip(eligible,amounts)):
+        x["settledM2"]=v if i in kept else 0
+        if i not in kept:
+            x["reason"]="Małe wydzielenie — przeniesiono powierzchnię" if v>0 else "Zerowa powierzchnia rozliczona"
+            x["removedM2"]=v
+    return sum(x["settledM2"] or 0 for x in detail)
+
+
+def reconcile(doc,index,entries,settings,source):
+    cfg=options(settings)
+    by_parcel=defaultdict(list)
+    outside_divisions=0
+    outside_area=0.0
+    for d,pairs in index.division_reports():
+        covered=fsum(a for _,a in pairs)
+        if d.area is not None and d.area-covered>.5:
+            outside_divisions+=1
+            outside_area+=d.area-covered
+        for p,a in pairs:
+            by_parcel[p.fid].append((d,a))
+    groups=defaultdict(list)
+    scopes=set()
+    for p in index.parcels:
+        obj=doc.objects[int(p.fid[1:])]
+        nr=number(obj.fields.get("A2",""))
+        scope=text(obj.fields.get("A3","")).lower()
+        if not SCOPE_ID.fullmatch(scope):
+            scope=""
+        scopes.add(scope)
+        groups[(scope,nr or "@"+p.fid)].append((p,obj))
+    source_scopes={k[0] for k in entries if k[0]}
+    allow_short=len(scopes)==1 and len(source_scopes)<=1
+    taken=set()
+    rows=[]
+    for key,group in groups.items():
+        scope,nr=key
+        nr="" if nr.startswith("@") else nr
+        rec=entries.get(key)
+        used=key
+        if rec is None and allow_short and nr:
+            short=("",nr)
+            if short in entries and (not source_scopes or scope in source_scopes):
+                rec,used=entries[short],short
+            elif not scope and len(source_scopes)==1:
+                possible=(next(iter(source_scopes)),nr)
+                if possible in entries:
+                    rec,used=entries[possible],possible
+        if rec is not None:
+            taken.add(used)
+        elif source=="A6" or cfg["fallback"]:
+            rec=map_inventory(group[0][1],nr,scope)
+        parts=[]
+        warnings=[]
+        if len(group)>1:
+            warnings.append("Powtarzający się identyfikator działki na mapie.")
+        if not nr:
+            warnings.append("Brak poprawnego A2.")
+        geometry_ok=all(p.shape is not None for p,_ in group)
+        if not geometry_ok:
+            warnings.append("Brak poprawnej geometrii działki.")
+        for p,_ in group:
+            parts.extend(by_parcel.get(p.fid,()))
+        raw=fsum(a for _,a in parts) if geometry_ok else None
+        ls=rec["ls"] if rec else None
+        if not parts and not (ls is not None and ls>0) and not (rec and rec["issue"]):
+            continue
+        if rec and rec["issue"]:
+            warnings.append(rec["issue"])
+        if not rec:
+            warnings.append("Brak działki w wybranej ewidencji.")
+        match_note="Dopasowano po numerze działki." if rec and used!=key and rec["source"]=="Excel" else ""
+        if geometry_ok and len(group)==1 and len(parts)>1:
+            try:
+                union=unary_union([group[0][0].shape.intersection(d.shape) for d,_ in parts])
+                if raw-union.area>.01:
+                    warnings.append("Nakładające się wydzielenia na działce.")
+            except (GEOSException,ValueError):
+                warnings.append("Nie można sprawdzić nakładania wydzieleń.")
+        labels=defaultdict(list)
+        for d,a in parts:
+            label=d.label.strip()
+            if not re.fullmatch(r"\d+[a-z][a-z0-9]*",label,re.I):
+                warnings.append("Brak poprawnego A1 w wydzieleniu.")
+            labels[label].append((d,a))
+        detail=[]
+        for label,items in labels.items():
+            raw_part=fsum(a for _,a in items)
+            detail.append(dict(a1=label,geoM2=raw_part,eligibleM2=m2(raw_part),
+                               settledM2=None,reason="",ids=[d.fid for d,_ in items]))
+        diff=None if raw is None or ls is None else raw-ls
+        if ls is None:
+            status="unknown"
+        elif not geometry_ok or warnings:
+            status="review"
+        elif ls>0 and not parts:
+            status="missing"
+        elif ls==0 and parts:
+            status="new"
+        elif abs(diff)<=cfg["tolerance"]:
+            status="ok"
+        elif diff>0:
+            status="gain"
+        else:
+            status="loss"
+        if index.invalid_divisions and ls and not parts:
+            warnings.append("Nieprawidłowe wydzielenia na mapie — nie można potwierdzić ubytku.")
+        if rec and rec["field"] is None:
+            warnings.append("Brak powierzchni ewidencyjnej działki.")
+        settled=proposal(detail,rec,cfg,warnings)
+        # A6 can provide an honest area comparison, not a register number.
+        can_export=settled is not None and not warnings and (settled==0 or bool(rec and rec["register"]))
+        if settled and not (rec and rec["register"]):
+            warnings.append("Brak J. rej. — uzupełnij ewidencję przed eksportem krzyżówek.")
+        rows.append(dict(number=nr,scope=scope,fids=[p.fid for p,_ in group],
+                         bounds=list(group[0][0].shape.bounds) if geometry_ok else None,
+                         fieldM2=rec["field"] if rec else None,lsM2=ls,geoM2=raw,
+                         differenceM2=diff,settledM2=settled,status=status,
+                         source=rec["source"] if rec else "—",register=rec["register"] if rec else "",
+                         owner=rec["owner"] if rec else "",warnings=list(dict.fromkeys(warnings)),
+                         matchNote=match_note,canExport=can_export,parts=detail))
+    for key,rec in entries.items():
+        if key in taken or not (rec["ls"] or rec["issue"]):
+            continue
+        rows.append(dict(number=rec["number"],scope=rec["scope"],fids=[],bounds=None,
+                         fieldM2=rec["field"],lsM2=rec["ls"],geoM2=None,differenceM2=None,
+                         settledM2=None,status="outside",source=rec["source"],register=rec["register"],
+                         owner=rec["owner"],warnings=["Brak odpowiadającej działki na mapie."]+
+                         ([rec["issue"]] if rec["issue"] else []),matchNote="",canExport=False,parts=[]))
+    if len(rows)>MAX_REPORT_ROWS:
+        raise ValueError("Zbyt wiele działek w rozliczeniu (maks. 20 000).")
+    rows.sort(key=lambda r:(r["scope"],tuple(int(x) if x.isdecimal() else x
+              for x in re.split(r"(\d+)",r["number"]))))
+    counts=defaultdict(int)
+    for r in rows:
+        counts[r["status"]]+=1
+    ready=[r for r in rows if r["canExport"]]
+    return dict(rows=rows,counts=dict(counts),settings=cfg,
+                summary=dict(parcels=len(rows),mapParcels=len(index.parcels),
+                    inventoryM2=sum(r["lsM2"] or 0 for r in rows if r["fids"]),
+                    geoM2=fsum(r["geoM2"] or 0 for r in rows),
+                    settledM2=sum(r["settledM2"] or 0 for r in ready),
+                    review=len(rows)-len(ready),outsideDivisions=outside_divisions,
+                    outsideAreaM2=outside_area,invalidDivisions=index.invalid_divisions,
+                    invalidParcels=index.invalid_parcels,ready=len(ready)))
