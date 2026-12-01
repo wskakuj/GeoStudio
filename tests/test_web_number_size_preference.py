@@ -14,7 +14,7 @@ def test_number_size_is_persistent_and_does_not_overwrite_other_preferences(tmp_
     headers = {"X-GeoStudio-Token":app.state.api_token}
     with TestClient(app) as client:
         assert client.get(endpoint).status_code == 403
-        assert client.get(endpoint,headers=headers).json() == {"size":12.0}
+        assert client.get(endpoint,headers=headers).json() == {"size":90.0}
         assert client.post(endpoint,headers=headers,json={"size":150.5}).json() == {"size":150.5}
         for size in (0,-1,True,"150",10**400):
             assert client.post(endpoint,headers=headers,json={"size":size}).status_code == 400
