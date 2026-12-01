@@ -418,6 +418,7 @@
         <aside id="recon-map-legend" class="recon-map-legend" aria-label="Legenda kolorów kontrolnych" hidden>
           <strong>Kolory kontrolne</strong>
           <span id="recon-map-legend-filter" class="recon-map-legend-filter"></span>
+          <div id="recon-map-legend-refresh" class="recon-map-legend-refresh" role="status" hidden></div>
           <div id="recon-map-legend-items"></div>
         </aside>
         <div class="geometry-help" id="geometry-help" hidden>Tryb P: kliknij węzeł, następnie Delete, aby go usunąć; przeciągnij, żeby przesunąć; dwuklik na krawędzi dodaje punkt.</div>
@@ -657,6 +658,7 @@
           <button type="button" class="button primary" id="recon-calculate">Rozlicz mapę</button>
         </div>
       </section>
+      <label class="recon-switch recon-force-switch"><input id="recon-force" type="checkbox" role="switch"><span class="recon-switch-track" aria-hidden="true"></span><span>Wymuś proporcjonalne wyrównanie istniejących Ls do ewidencji</span></label>
       <details class="recon-settings">
         <summary>Zaawansowane zasady rozliczenia (ha) — opcjonalne</summary>
         <div class="recon-inputs">
@@ -665,7 +667,6 @@
           <label title="Różnica w granicach tolerancji jest oznaczana jako zgodna.">Tolerancja porównania <input id="recon-tolerance" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
           <label title="Powyżej tego nadmiaru program nie wymusza wyrównania do Ls.">Próg nadmiaru <input id="recon-excess" type="number" min="0" max="100" step="0.0001" value="0.1000"></label>
         </div>
-        <label class="recon-check"><input id="recon-force" type="checkbox"> Wymuś proporcjonalne wyrównanie istniejących Ls do ewidencji</label>
         <p class="select-explain">Domyślnie: minimum 0,0010 ha (10 m²), małe pozycje do 0,0040 ha (40 m²), tolerancja różnic 0,0010 ha, próg nadmiaru 0,1000 ha. Nie trzeba zmieniać ustawień. Surowa geometria pozostaje bez zmian. Rozliczenie dzieli powierzchnię proporcjonalnie, z dokładnością 0,0001 ha. Małe pozycje przenoszone są do największej zachowanej pozycji tej samej działki.</p>
       </details>
       <p id="recon-status" class="select-preview" role="status" aria-live="polite">Wybierz ewidencję i rozlicz aktywną mapę.</p>
@@ -675,18 +676,18 @@
         <div class="recon-filters">
           <label>Filtr <select id="recon-filter">
             <option value="all">Wszystkie istotne działki</option>
-            <option value="plus">Na plus (+) — więcej lasu</option><option value="minus">Na minus (−) — mniej lasu</option>
+            <option value="plus">Na plus (+) — po rozliczeniu</option><option value="minus">Na minus (−) — po rozliczeniu</option>
             <option value="new">Nowe lasy (Ls = 0)</option><option value="missing">Las bez 5310 (nieotaksowane)</option>
             <option value="review">Do sprawdzenia / brak ewidencji</option><option value="outside">Poza mapą</option>
             <option value="ok">Zgodne</option><option value="tiny">Drobne przecięcia poniżej minimum</option>
           </select></label>
           <label>Szukaj działki <input id="recon-search" type="search" placeholder="np. 156/7"></label>
-          <label class="recon-check"><input id="recon-overlay" type="checkbox"> Kolory kontrolne na mapie</label>
+          <label class="recon-switch"><input id="recon-overlay" type="checkbox" role="switch"><span class="recon-switch-track" aria-hidden="true"></span><span>Kolory kontrolne na mapie</span></label>
         </div>
-        <div class="recon-legend">Zielony — więcej lasu · czerwony — mniej lasu · żółty — nieotaksowane · fioletowy — do sprawdzenia / brak ewidencji · szary — zgodne</div>
+        <div class="recon-legend">Bilans po rozliczeniu = rozliczone − Ls ewidencyjne. Zielony — przybyło · czerwony — ubyło · żółty — las bez 5310 · fioletowy — do sprawdzenia / brak ewidencji · szary — zgodne po rozliczeniu</div>
         <div class="recon-table-scroll">
           <table class="recon-table"><thead><tr>
-            <th>Działka</th><th>Źródło</th><th class="recon-number">Ls ewid. [ha]</th><th class="recon-number">Mapa [ha]</th><th class="recon-number">Różnica [ha]</th><th class="recon-number">Rozliczone [ha]</th><th>Status</th>
+            <th>Działka</th><th>Źródło</th><th class="recon-number">Ls ewid. [ha]</th><th class="recon-number">Mapa [ha]</th><th class="recon-number">Rozliczone [ha]</th><th class="recon-number" title="Powierzchnia rozliczona minus Ls ewidencyjne">Bilans [ha]</th><th>Status</th>
           </tr></thead><tbody id="recon-rows"></tbody></table>
         </div>
         <div class="recon-pager">

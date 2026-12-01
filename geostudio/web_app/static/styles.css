@@ -2848,3 +2848,15 @@ body[data-theme="dark"] .inspector-recon-delta[data-sign="plus"]>strong {color:#
 body[data-theme="dark"] .inspector-recon-delta[data-sign="minus"]>strong {color:#ff8589;}
 .inspector-recon-delta .inspector-recon-status {font-weight:650;color:var(--ui-ink);}
 .inspector-recon-settled {border-bottom:0;}
+
+/* Native, keyboard-accessible switches matching the GeoStudio theme. */
+.recon-switch {position:relative;display:flex!important;align-items:center;gap:9px;font-size:12px;color:var(--ui-ink);cursor:pointer;min-width:0;line-height:1.35;}
+.recon-switch input {position:absolute;width:1px;height:1px;opacity:0;}
+.recon-switch-track {display:block;position:relative;width:38px;height:22px;border-radius:20px;flex:0 0 38px;background:var(--ui-surface-2);border:1px solid var(--ui-edge);transition:background .15s,border-color .15s;}
+.recon-switch-track::after {content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;background:var(--ui-muted);border-radius:50%;transition:transform .15s;}
+.recon-switch input:checked+.recon-switch-track {background:#087f79;border-color:#087f79;}
+.recon-switch input:checked+.recon-switch-track::after {transform:translateX(16px);background:#fff;}
+.recon-switch input:focus-visible+.recon-switch-track {outline:2px solid var(--ui-accent);outline-offset:3px;}
+.recon-switch input:disabled~span {opacity:.55;cursor:not-allowed;}
+.recon-force-switch {padding:10px 12px;border:1px solid var(--ui-edge);border-radius:8px;background:var(--ui-panel);font-weight:600;}
+.recon-map-legend-refresh {border-left:3px solid #d4a20d;padding-left:7px;font-size:11px;color:var(--ui-ink);overflow-wrap:anywhere;}

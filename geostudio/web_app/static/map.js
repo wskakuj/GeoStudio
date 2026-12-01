@@ -67,6 +67,8 @@
     geometryPreview:null,cutIds:[],lineEditId:null,
     auditReport:null, auditBusy:false, auditActiveIssue:null,
     reconciliation:null,reconByFid:new Map(),reconOverlay:false,reconBusy:false,reconPage:0,reconSelected:null,
+    reconAutoConfig:null,reconAutoTimer:null,reconAutoRunning:null,reconAutoError:null,
+    reconPainted:[],reconStalePaint:[],reconViewportRevision:null,reconViewportToken:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:"",
@@ -189,7 +191,10 @@
       if(parcelSummary)parcelSummary.hidden=true;
       // Do not display registry details for a previous revision or reused fID.
       if(typeof state.inventoryRequest==="number")clearInventoryView();
-      invalidateReconciliation("Mapa została zmieniona. Przelicz rozliczenie ponownie.");
+      if(state.reconAutoConfig?.documentToken===status.documentToken&&
+         state.edit.documentToken===status.documentToken){
+        markReconForRefresh();
+      }else invalidateReconciliation("Mapa została zmieniona. Przelicz rozliczenie ponownie.");
     }
     if(state.edit&&state.edit.documentToken!==status.documentToken){
       if(state.blockRectPicking)cancelBlockRectangle();
@@ -248,6 +253,7 @@
     marker.classList.toggle("unsaved",state.edit.dirty);
     notifyHost();
     scheduleRecovery();
+    if(state.reconAutoConfig&&!reconCurrent())scheduleReconAuto();
   }
   function scheduleRecovery() {
     clearTimeout(recoveryTimer);
@@ -1737,7 +1743,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   // Revision-bound forest reconciliation. The local server retains the
   // authoritative report and owner data; the browser renders a safe view.
-  const reconLabels={ok:"Zgodne",gain:"Więcej lasu",loss:"Mniej lasu",new:"Nowy las",
+  const reconLabels={ok:"Zgodne po rozliczeniu",gain:"Przybyło lasu",loss:"Ubyło lasu",new:"Nowy las",
     missing:"Nieotaksowane – brak 5310",unknown:"Brak ewidencji",review:"Do sprawdzenia",outside:"Poza mapą",tiny:"Drobne przecięcie"};
   const reconColors={ok:"#8997a4",gain:"#249f55",loss:"#d94848",new:"#249f55",
     missing:"#d4a20d",unknown:"#9c5ed5",review:"#9c5ed5",outside:"#9c5ed5",tiny:"#8997a4"};
@@ -1748,6 +1754,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function invalidateReconciliation(message){
     const had=!!state.reconciliation;
+    if(state.reconAutoTimer!=null)clearTimeout(state.reconAutoTimer);
+    state.reconAutoTimer=null;state.reconAutoConfig=null;state.reconAutoError=null;
+    state.reconPainted=[];state.reconStalePaint=[];
+    if($("recon-map-legend-refresh"))$("recon-map-legend-refresh").hidden=true;
     state.reconciliation=null;state.reconByFid?.clear();state.reconSelected=null;
     state.reconPage=0;state.reconOverlay=false;
     const el=$("recon-results");
@@ -1759,6 +1769,96 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if($("inspector-reconciliation"))$("inspector-reconciliation").hidden=true;
     if($("recon-status")&&message)$("recon-status").textContent=message;
     if(had)requestDraw();
+  }
+  function setReconRefreshNotice(message){
+    const status=$("recon-status"),notice=$("recon-map-legend-refresh"),panel=$("recon-map-legend");
+    if(status)status.textContent=message;
+    if(notice){notice.textContent=message;notice.hidden=!state.reconOverlay;}
+    if(panel)panel.hidden=!state.reconOverlay;
+  }
+  function markReconForRefresh(){
+    // Freeze verified geometry, not feature IDs: fIDs can be reassigned
+    // by a structural edit. Keep the known parcels available while panning.
+    if(reconCurrent()){
+      let paint=state.reconPainted||[];
+      if(state.reconOverlay&&state.reconViewportToken===state.edit.documentToken&&
+         state.reconViewportRevision===state.edit.revision&&Array.isArray(state.features)){
+        const visible=new Set(reconFiltered());
+        paint=state.features.flatMap(f=>{
+          const row=state.reconByFid.get(f.id);
+          return f.code==="5216"&&f.closed&&row&&visible.has(row)?
+            [{geometry:f.geometry,bbox:f.bbox,color:reconColors[reconColorKey(row)]}]:[];
+        });
+      }
+      state.reconStalePaint=state.reconOverlay?paint.map(p=>({
+        color:p.color,bbox:p.bbox.slice(),geometry:p.geometry.map(ring=>ring.map(point=>point.slice()))
+      })):[];
+    }
+    state.reconPainted=[];state.reconAutoError=null;state.reconSelected=null;
+    if($("recon-results"))$("recon-results").hidden=true;
+    if($("recon-detail"))$("recon-detail").hidden=true;
+    if($("recon-save"))$("recon-save").disabled=true;
+    if($("inspector-reconciliation"))$("inspector-reconciliation").hidden=true;
+    setReconRefreshNotice("Odświeżanie rozliczenia…"+(state.reconOverlay?" Ostatnie kolory są podglądem.":""));
+    requestDraw();
+  }
+  function scheduleReconAuto(){
+    const config=state.reconAutoConfig;
+    if(!config||config.documentToken!==state.edit?.documentToken||reconCurrent()||
+       state.reconAutoRunning||state.reconAutoTimer!=null||
+       state.reconAutoError===state.edit.revision)return;
+    state.reconAutoTimer=setTimeout(()=>{
+      state.reconAutoTimer=null;
+      runReconAuto();
+    },650);
+  }
+  async function runReconAuto(){
+    const config=state.reconAutoConfig;
+    if(!config||config.documentToken!==state.edit?.documentToken||reconCurrent()||
+       state.reconAutoRunning||state.reconAutoError===state.edit.revision)return;
+    if(state.editBusy||state.reconBusy||state.inventoryBusy){scheduleReconAuto();return;}
+    const request=editRequestBody();
+    const job={config,request};
+    state.reconAutoRunning=job;
+    $("recon-calculate").disabled=true;
+    const relevant=()=>state.reconAutoConfig===config&&
+      state.edit?.documentToken===request.documentToken&&state.edit?.revision===request.revision;
+    try{
+      const params=new URLSearchParams({...request,source:"loaded",unit:"m2",
+        filename:"",settings:JSON.stringify(config.settings)});
+      const report=await api("/api/settlement/reconcile?"+params,{method:"POST",
+        headers:{"Content-Type":"application/octet-stream"},body:new Uint8Array()});
+      if(!relevant())return;
+      if(!reconCurrent(report))throw Error("Serwer zwrócił nieaktualne rozliczenie.");
+      installReconReport(report,false);
+    }catch(error){
+      if(relevant()){
+        state.reconAutoError=request.revision;
+        setReconRefreshNotice("Nie udało się odświeżyć: "+error.message+
+          (state.reconOverlay?". Ostatnie kolory są podglądem.":".")+" Użyj Rozlicz mapę.");
+      }
+    }finally{
+      if(state.reconAutoRunning===job)state.reconAutoRunning=null;
+      $("recon-calculate").disabled=!!state.reconBusy;
+      scheduleReconAuto();
+    }
+  }
+  function installReconReport(report,resetFilter){
+    state.reconciliation=report;state.reconAutoError=null;
+    state.inventoryName=report.inventoryName||state.inventoryName;
+    state.inventoryCount=report.inventoryCount??state.inventoryCount;
+    state.reconByFid.clear();
+    for(const row of report.rows)for(const id of row.fids)state.reconByFid.set(id,row);
+    state.reconPainted=[];state.reconStalePaint=[];
+    state.reconSelected=null;state.reconPage=0;
+    $("recon-detail").hidden=true;
+    if(resetFilter){$("recon-filter").value="all";$("recon-search").value="";}
+    $("recon-overlay").checked=state.reconOverlay;
+    renderReconciliation();
+    const detail=state.detail?.documentToken===report.documentToken&&state.detail?.revision===report.revision?state.detail:null;
+    updateReconciliationInspector(detail);
+    if(detail&&state.inspectorTab==="inventory")refreshInspectorInventory();
+    requestDraw();
   }
   function reconSourceUI(){
     const file=$("recon-file").files[0],loaded=!!state.inventoryName;
@@ -1778,8 +1878,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!state.meta||!state.edit){inform("Najpierw otwórz mapę.",true);return;}
     $("recon-map").textContent="Aktywna mapa: "+state.meta.name+" · dane lokalne, bez modyfikowania MAP.";
     reconSourceUI();
-    if(!reconCurrent())invalidateReconciliation("Wybierz ewidencję i rozlicz aktywną mapę.");
-    else renderReconciliation();
+    if(!reconCurrent()){
+      if(state.reconAutoConfig)scheduleReconAuto();
+      else invalidateReconciliation("Wybierz ewidencję i rozlicz aktywną mapę.");
+    }else renderReconciliation();
     $("reconciliation-dialog").showModal();notifyHost();
   }
   function reconSetBusy(value){
@@ -1802,7 +1904,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return cfg;
   }
   async function calculateReconciliation(){
-    if(state.reconBusy||state.editBusy||!state.edit)return;
+    if(state.reconBusy||state.editBusy||state.reconAutoRunning||!state.edit)return;
     const file=$("recon-file").files[0],source=file?"Excel":"loaded";
     if((!file&&!state.inventoryName)||(file&&!/\.xlsx?$/i.test(file.name))){
       $("recon-status").textContent="Wybierz plik ewidencji .xls lub .xlsx.";return;
@@ -1813,6 +1915,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const request=editRequestBody();
     let cfg;
     try{cfg=reconSettings();}catch(e){$("recon-status").textContent=e.message;return;}
+    const keepFilter=!!state.reconAutoConfig,keepOverlay=keepFilter&&state.reconOverlay;
     invalidateReconciliation("Obliczanie przecięć i porównanie ewidencji…");
     reconSetBusy(true);
     try{
@@ -1822,15 +1925,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         headers:{"Content-Type":"application/octet-stream"},body:source==="Excel"?file:new Uint8Array()});
       if(!reconCurrent(report)||!$("reconciliation-dialog").open)
         throw Error("Mapa zmieniła się podczas rozliczenia.");
-      state.reconciliation=report;
-      state.inventoryName=report.inventoryName||state.inventoryName;
-      state.inventoryCount=report.inventoryCount??state.inventoryCount;
+      state.reconAutoConfig={documentToken:report.documentToken,settings:{...cfg}};
+      state.reconOverlay=!!keepOverlay;
+      installReconReport(report,!keepFilter);
       $("recon-file").value="";reconSourceUI();
-      state.reconByFid.clear();
-      for(const row of report.rows)for(const id of row.fids)state.reconByFid.set(id,row);
-      state.reconPage=0;$("recon-filter").value="all";$("recon-search").value="";
-      renderReconciliation();updateReconciliationInspector(state.detail);
-      if(state.inspectorTab==="inventory")refreshInspectorInventory();requestDraw();
     }catch(error){invalidateReconciliation("Nie udało się rozliczyć: "+error.message);}
     finally{reconSetBusy(false);if(reconCurrent())renderReconciliation();}
   }
@@ -1860,21 +1958,29 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const filter=$("recon-filter").value,q=$("recon-search").value.trim().toLowerCase();
     return state.reconciliation.rows.filter(r=>{
       if(q&&!(r.number+" "+r.scope).toLowerCase().includes(q))return false;
-      // Split the existing significant geometric differences by sign.
-      // Keep new forests and unassessed registered forests in their
-      // respective groups, but never treat unknown inventory as zero.
-      const positive=["gain","new"].includes(r.status)&&r.differenceM2>0;
-      const negative=["loss","missing"].includes(r.status)&&r.differenceM2<0;
-      if(filter==="plus")return positive;
-      if(filter==="minus")return negative;
+      // Same rule as PRZYBYLO / UBYLO in the exported workbook.
+      const delta=reconSettledDelta(r);
+      if(filter==="plus")return delta!=null&&delta>0;
+      if(filter==="minus")return delta!=null&&delta<0;
+      if(filter==="ok"||filter==="new")return reconColorKey(r)===filter;
       if(filter==="all")return r.status!=="tiny";
       if(filter==="review")return !r.canExport||r.status==="review";
       if(filter==="missing")return reconMissing5310(r);
       return r.status===filter;
     });
   }
+  function reconSettledDelta(row){
+    return row.canExport&&Number.isFinite(row.settledM2)&&Number.isFinite(row.lsM2)?
+      row.settledM2-row.lsM2:null;
+  }
   function reconColorKey(row){
-    return row.status==="unknown"?"unknown":row.canExport?row.status:"review";
+    if(row.status==="unknown"||row.status==="outside")return row.status;
+    if(!row.canExport)return "review";
+    if(row.status==="tiny")return "tiny";
+    if(row.status==="missing"||reconMissing5310(row))return "missing";
+    const delta=reconSettledDelta(row);
+    if(delta==null)return "review";
+    return delta>0?(row.lsM2===0?"new":"gain"):delta<0?"loss":"ok";
   }
   function reconLegendItems(rows){
     const keys=new Set(rows.filter(r=>r.fids?.length).map(reconColorKey));
@@ -1890,7 +1996,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function renderReconMapLegend(rows){
     const panel=$("recon-map-legend");
     if(!panel)return;
+    if(!reconCurrent()&&state.reconAutoConfig?.documentToken===state.edit?.documentToken&&state.reconOverlay){panel.hidden=false;return;}
     panel.hidden=!state.reconOverlay||!reconCurrent();
+    if($("recon-map-legend-refresh"))$("recon-map-legend-refresh").hidden=true;
     if(panel.hidden)return;
     const select=$("recon-filter");
     $("recon-map-legend-filter").textContent=select.selectedOptions?.[0]?.textContent||"";
@@ -1926,7 +2034,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(s.outsideDivisions)notes.push(display(s.outsideDivisions)+" wydzieleń poza działkami: "+reconHa(s.outsideAreaM2)+" ha.");
     if(s.invalidDivisions||s.invalidParcels)notes.push("Nieprawidłowa geometria: "+display(s.invalidParcels)+" działek i "+display(s.invalidDivisions)+" wydzieleń.");
     $("recon-status").textContent="Rozliczono podgląd "+display(s.parcels-(s.tiny||0))+" istotnych działek. Na mapie: "+display(s.mapParcels)+". "+
-      (notes.length?notes.join(" "):"Brak pozycji wymagających dodatkowej kontroli.");
+      (notes.length?notes.join(" "):"Brak pozycji wymagających dodatkowej kontroli.")+
+      " Automatyczne odświeżanie po edycji mapy aktywne.";
     const kpis=$("recon-kpis");kpis.replaceChildren();
     for(const [label,value] of [["Ls na mapowanych działkach",reconHa(s.inventoryM2)+" ha"],
        ["Geometria 5310",reconHa(s.geoM2)+" ha"],["Gotowe rozliczenie",reconHa(s.settledM2)+" ha"],
@@ -1940,7 +2049,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     shortcut.disabled=state.reconBusy;
     const shown=reconFiltered(),size=80,pages=Math.max(1,Math.ceil(shown.length/size));
     renderReconMapLegend(shown);
-    if(state.reconOverlay)requestDraw();
+    if(state.reconOverlay){state.reconPainted=[];requestDraw();}
     state.reconPage=Math.min(state.reconPage,pages-1);
     const tbody=$("recon-rows");tbody.replaceChildren();
     for(const r of shown.slice(state.reconPage*size,(state.reconPage+1)*size)){
@@ -1949,10 +2058,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const n=reconCell(tr,r.number||"(brak A2)");n.title=r.scope;
       reconCell(tr,r.source);reconCell(tr,reconHa(r.lsM2),"recon-number");
       reconCell(tr,reconHa(r.geoM2),"recon-number");
-      const d=reconCell(tr,(r.differenceM2>0?"+":"")+reconHa(r.differenceM2),"recon-number");
-      if(r.differenceM2!=null)d.style.color=r.differenceM2>0?"#269d58":r.differenceM2<0?"#d95b5b":"";
       reconCell(tr,reconHa(r.settledM2),"recon-number");
-      const status=reconCell(tr,(reconLabels[r.status]||r.status)+(r.canExport||r.status==="unknown"?"":" · sprawdź"));
+      const delta=reconSettledDelta(r);
+      const d=reconCell(tr,(delta>0?"+":"")+reconHa(delta),"recon-number");
+      if(delta!=null)d.style.color=delta>0?"#269d58":delta<0?"#d95b5b":"";
+      const status=reconCell(tr,reconLabels[reconColorKey(r)]);
       status.style.borderLeft="3px solid "+reconColors[reconColorKey(r)];
       tr.title=r.warnings.join(" ");
       tr.addEventListener("click",()=>selectReconRow(r));
@@ -1969,7 +2079,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.reconBusy||!reconCurrent()||!state.reconciliation.rows.includes(row))return;
     state.reconSelected=row;
     $("recon-detail").hidden=false;
-    $("recon-detail-title").textContent="Działka "+(row.number||"(brak A2)")+" · "+(reconLabels[row.status]||row.status);
+    $("recon-detail-title").textContent="Działka "+(row.number||"(brak A2)")+" · "+reconLabels[reconColorKey(row)];
     $("recon-detail-note").textContent=[row.method,row.matchNote,...row.warnings].filter(Boolean).join(" ")||"Powierzchnie przed i po rozliczeniu.";
     const body=$("recon-parts");body.replaceChildren();
     for(const part of row.parts){
@@ -1998,14 +2108,30 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     requestDraw();scheduleViewport();canvas.focus({preventScroll:true});
   }
   function drawReconciliation(features){
-    if(state.exporting||!state.reconOverlay||!reconCurrent())return;
+    if(state.exporting||!state.reconOverlay)return;
+    const current=reconCurrent();
+    let paint;
+    if(current){
+      if(state.reconViewportToken!==state.edit?.documentToken||
+         state.reconViewportRevision!==state.edit?.revision)return;
+      const visible=new Set(reconFiltered());
+      paint=[];
+      for(const f of features){
+        const r=state.reconByFid.get(f.id);
+        if(!r||f.code!=="5216"||!f.closed||!visible.has(r))continue;
+        paint.push({geometry:f.geometry,bbox:f.bbox,color:reconColors[reconColorKey(r)]});
+      }
+      state.reconPainted=paint;
+    }else{
+      if(state.reconAutoConfig?.documentToken!==state.edit?.documentToken)return;
+      if(state.visibleLayers&&!state.visibleLayers.has("Działki"))return;
+      const box=boundsFromViewport(.05);
+      paint=(state.reconStalePaint||[]).filter(p=>isInView(p.bbox,box));
+    }
     ctx.save();ctx.lineWidth=2;ctx.lineJoin="round";
-    const visible=new Set(reconFiltered());
-    for(const f of features){
-      const r=state.reconByFid.get(f.id);if(!r||!f.closed||!visible.has(r))continue;
-      const color=reconColors[reconColorKey(r)];
-      addPath(f.geometry);ctx.globalAlpha=.23;ctx.fillStyle=color;ctx.fill("evenodd");
-      ctx.globalAlpha=.92;ctx.strokeStyle=color;ctx.stroke();
+    for(const p of paint){
+      addPath(p.geometry);ctx.globalAlpha=.23;ctx.fillStyle=p.color;ctx.fill("evenodd");
+      ctx.globalAlpha=.92;ctx.strokeStyle=p.color;ctx.stroke();
     }
     ctx.restore();
   }
@@ -2015,10 +2141,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const r=detail?.code==="5216"&&reconCurrent()?state.reconByFid.get(detail.id):null;
     section.hidden=!r;if(!r)return;
     const list=$("inspector-reconciliation-rows");list.replaceChildren();
-    function areaLine(label,value,cls=""){
+    function areaLine(label,value,cls="",signed=false){
       const line=document.createElement("div"),a=document.createElement("span"),b=document.createElement("strong");
       line.className="inspector-recon-line"+(cls?" "+cls:"");a.textContent=label;
-      b.textContent=value==null?"—":reconHa(value)+" ha";
+      b.textContent=value==null?"—":(signed&&value>0?"+":"")+reconHa(value)+" ha";
       line.append(a,b);list.append(line);
     }
     areaLine("Pow. ewidencyjna działki",r.fieldM2);
@@ -2026,15 +2152,16 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     areaLine("Las na mapie (5310)",r.geoM2);
     const delta=document.createElement("div"),label=document.createElement("span"),
       value=document.createElement("strong"),status=document.createElement("span");
-    const diff=r.differenceM2;
+    const diff=reconSettledDelta(r);
     delta.className="inspector-recon-delta";
     delta.dataset.sign=diff==null?"unknown":diff>0?"plus":diff<0?"minus":"zero";
-    label.textContent="Różnica Ls (mapa − ewidencja)";
+    label.textContent="Bilans Ls (rozliczone − ewidencja)";
     value.textContent=diff==null?"—":(diff>0?"+":"")+reconHa(diff)+" ha";
     status.className="inspector-recon-status";
-    status.textContent=reconLabels[r.status]||r.status;
+    status.textContent=reconLabels[reconColorKey(r)];
     delta.append(label,value,status);list.append(delta);
-    areaLine("Powierzchnia rozliczona",r.settledM2,"inspector-recon-settled");
+    areaLine("Powierzchnia rozliczona",r.settledM2);
+    areaLine("Różnica geometryczna",r.differenceM2,"inspector-recon-settled",true);
     const note=$("inspector-reconciliation-note");
     note.textContent=(r.warnings||[]).filter(Boolean).join(" · ");note.hidden=!note.textContent;
   }
@@ -6274,6 +6401,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   async function refreshViewport() {
     if(!state.meta) return;
+    const viewportToken=state.edit?.documentToken,viewportRevision=state.edit?.revision;
     const ticket=++state.queryCounter;
     if(state.queryAbort) state.queryAbort.abort();
     const controller=new AbortController();state.queryAbort=controller;
@@ -6297,7 +6425,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     });
     try {
       const res=await api("/api/viewport?"+params.toString(),{signal:controller.signal});
-      if(ticket!==state.queryCounter)return;
+      if(ticket!==state.queryCounter||viewportToken!==state.edit?.documentToken||viewportRevision!==state.edit?.revision)return;
+      state.reconViewportToken=viewportToken;state.reconViewportRevision=viewportRevision;
       state.limited=res.limited;
       state.localMapReady=state.localMapCandidate&&!res.limited&&
         res.total<=50000;
@@ -9467,7 +9596,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     $(id).addEventListener("change",()=>{reconSourceUI();invalidateReconciliation("Zmieniono ewidencję lub zasady. Przelicz mapę ponownie.");});
   for(const id of ["recon-filter","recon-search"])
     $(id).addEventListener("input",()=>{state.reconPage=0;state.reconSelected=null;$("recon-detail").hidden=true;renderReconciliation();});
-  $("recon-overlay").addEventListener("change",()=>{state.reconOverlay=$("recon-overlay").checked&&reconCurrent();renderReconMapLegend();requestDraw();});
+  $("recon-overlay").addEventListener("change",()=>{state.reconOverlay=$("recon-overlay").checked&&reconCurrent();state.reconPainted=[];renderReconMapLegend();requestDraw();});
   link("val-close",()=>{if(!valBusy)$("val-dialog").close();});
   $("val-form").addEventListener("submit",saveVal);
   $("val-dialog").addEventListener("cancel",ev=>{if(valBusy)ev.preventDefault();});
