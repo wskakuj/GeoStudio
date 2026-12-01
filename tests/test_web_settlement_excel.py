@@ -37,8 +37,8 @@ def test_parcel_inspector_all_real_intersections_without_aggregation():
     r=index.parcel_report("f0")
     assert r["areaM2"]==100
     assert [(x["id"],x["a1"],x["areaM2"]) for x in r["rows"]]==[
-        ("f2","1a",50),("f3","1a",4),("f4","",1),("f7","1d",.25),("f8","=1+1",1)]
-    assert r["totalIntersectionM2"]==56.25
+        ("f2","1a",50),("f3","1a",4),("f4","",1),("f8","=1+1",1)]
+    assert r["totalIntersectionM2"]==56
     assert "Powtórzone A1" in r["rows"][0]["warnings"]
     r=index.parcel_report("f1")
     assert [(x["id"],x["areaM2"]) for x in r["rows"]]==[("f2",50)]
@@ -250,14 +250,12 @@ render({code:"5216",parcelSettlement:{parcel:"101",count:2,totalIntersectionM2:1
   differenceM2:98.75,rows:[{a1:"1a",areaM2:1,id:"f1",uid:"UID1"},
                           {a1:"",areaM2:.25,id:"f2",warnings:"Brak A1"}]}});
 assert.equal(section.hidden,false);
-assert.equal($("inspector-parcel-heading").textContent,"Wydzielenia na działce 101 (2)");
-assert.equal(rows.children.length,2);
+assert.equal($("inspector-parcel-heading").textContent,"Wydzielenia na działce 101 (1)");
+assert.equal(rows.children.length,1);
 assert.equal(rows.children[0].children[0].textContent,"1a");
-assert.equal(rows.children[1].children[0].textContent,"(brak A1)");
 assert.equal(rows.children[0].children[1].textContent,"0,0001 ha");
-assert.equal(rows.children[1].children[1].textContent,"0,0000 ha");
 assert.equal($("inspector-parcel-total").textContent,"Suma: 0,0001 ha");
-assert.equal($("inspector-parcel-warning").hidden,false);
+assert.equal($("inspector-parcel-warning").hidden,true);
 render({code:"5216",parcelSettlement:{parcel:"102",count:2,totalIntersectionM2:12445.6789,
   differenceM2:5,rows:[{a1:"2a",areaM2:12345.6789},{a1:"2b",areaM2:100}]}});
 assert.equal(rows.children[0].children[1].textContent,"1,2346 ha");

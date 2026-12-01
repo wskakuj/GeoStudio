@@ -90,7 +90,8 @@ def test_import_multiline_continuation_repeated_rows_and_units():
     assert not e[(SCOPE,"1")]["issue"]
     assert e[(SCOPE,"2")]["ls"]==0
     raw=xlsx([["12/3",1.25,0.0501,"10"]],["Numer działki","Pow. działki","pow ls","J. rej."])
-    assert inventory(raw,"ha")[("","12/3")]["ls"]==501
+    with pytest.raises(ValueError):
+        inventory(raw,"ha")
     with pytest.raises(ValueError):
         inventory(b"not an xlsx","m2")
     with pytest.raises(ValueError):
@@ -242,7 +243,8 @@ def test_ui_revision_filter_and_safe_markup():
     html=(static/"index.html").read_text("utf-8")
     js=(static/"map.js").read_text("utf-8")
     for elem in ("tool-reconciliation","reconciliation-dialog","recon-file","recon-rows",
-                 "recon-overlay","recon-save","inspector-reconciliation","recon-missing-shortcut"):
+                 "recon-overlay","recon-save","inspector-reconciliation","recon-missing-shortcut",
+                 "recon-map-legend","recon-map-legend-filter","recon-map-legend-items"):
         assert f'id="{elem}"' in html
     assert 'link("tool-reconciliation",openReconciliation)' in js
     assert 'link("recon-missing-shortcut",showReconMissing5310)' in js
@@ -321,4 +323,65 @@ assert.equal($("recon-save").disabled,true);
 """
     result=subprocess.run([node,"-e",script,str(static/"map.js")],
                           capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_legacy_xls_inventory_square_metres():
+    import xlwt
+    from io import BytesIO
+    book=xlwt.Workbook()
+    sheet=book.add_sheet("Ewidencja")
+    for i,row in enumerate([["Numer działki","Pow. działki","pow ls","J. rej."],["431",980,700,"1"]]):
+        for j,value in enumerate(row):
+            sheet.write(i,j,value)
+    buf=BytesIO()
+    book.save(buf)
+    rec=inventory(buf.getvalue(),"m2")[("","431")]
+    assert rec["field"]==980 and rec["ls"]==700
+
+
+def test_control_legend_matches_filter_and_visibility():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    js=Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  // Revision-bound forest reconciliation."),
+                      text.indexOf("  // One click prepares and saves"));
+const nodes=new Map();
+const element=()=>({value:"",hidden:false,checked:false,style:{},children:[],
+ append(...a){this.children.push(...a);},replaceChildren(){this.children=[];}});
+const $=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+const row=(status,i,extra={})=>({status,number:String(i),scope:"S",canExport:true,
+ fids:["f"+i],differenceM2:["gain","new"].includes(status)?100:-100,...extra});
+const rows=[row("gain",1),row("new",2),row("loss",3),row("missing",4,{lsM2:100,geoM2:0,parts:[]}),
+ row("review",5,{canExport:false}),row("outside",6,{canExport:false,fids:[]})];
+const state={edit:{documentToken:"doc",revision:1},reconciliation:{documentToken:"doc",revision:1,rows},
+ reconOverlay:true,reconByFid:new Map()};
+const ui=new Function("$","state","document","requestDraw",
+ part+";return {reconLegendItems,renderReconMapLegend,invalidateReconciliation};")(
+ $,state,{createElement:element},()=>{});
+const panel=$("recon-map-legend"),list=$("recon-map-legend-items");
+$("recon-filter").value="plus";ui.renderReconMapLegend();
+assert.equal(panel.hidden,false);
+assert.equal(list.children.length,1);
+assert.equal(list.children[0].children[0].style.backgroundColor,"#249f55");
+$("recon-filter").value="minus";ui.renderReconMapLegend();
+assert.deepEqual(list.children.map(x=>x.children[0].style.backgroundColor),["#d94848","#d4a20d"]);
+$("recon-filter").value="review";ui.renderReconMapLegend();
+assert.equal(list.children.length,1);
+assert.equal(list.children[0].children[0].style.backgroundColor,"#9c5ed5");
+$("recon-filter").value="outside";ui.renderReconMapLegend();
+assert.match(list.children[0].textContent,/Brak działek/);
+state.reconOverlay=false;ui.renderReconMapLegend();assert.equal(panel.hidden,true);
+state.reconOverlay=true;ui.renderReconMapLegend();assert.equal(panel.hidden,false);
+state.edit.revision=2;ui.renderReconMapLegend();assert.equal(panel.hidden,true);
+state.edit.revision=1;ui.renderReconMapLegend();ui.invalidateReconciliation("Zmieniono mapę.");
+assert.equal(panel.hidden,true);
+"""
+    result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr

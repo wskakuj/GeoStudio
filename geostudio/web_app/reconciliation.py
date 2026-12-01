@@ -14,6 +14,7 @@ import unicodedata
 from zipfile import ZipFile
 
 from openpyxl import load_workbook
+import xlrd
 from shapely.ops import unary_union
 from shapely.errors import GEOSException
 from .val_export import _parcel
@@ -122,23 +123,55 @@ def record(nr, scope, field, ls, register="", owner="", source="Excel", issue=""
                 owner=owner,source=source,issue=issue,owners=[],holders=[],uses=[])
 
 
-def inventory(raw, unit):
-    """Recognize one header, split multiline uses, retain missing/ambiguous data."""
-    if unit not in {"m2","ha"}:
-        raise ValueError("Wybierz jednostkę powierzchni ewidencyjnej.")
+class _LegacySheet:
+    """Expose the same value-only iterator for a binary Excel XLS sheet."""
+    def __init__(self, sheet):
+        self.sheet=sheet
+
+    def reset_dimensions(self):
+        pass
+
+    def iter_rows(self, *, min_row=1, max_row=None, max_col, values_only=True):
+        if self.sheet.nrows>MAX_INVENTORY_ROWS+20:
+            raise ValueError("Ewidencja przekracza limit 50 000 wierszy.")
+        end=min(self.sheet.nrows,max_row) if max_row is not None else self.sheet.nrows
+        for row in range(min_row-1,end):
+            yield tuple(self.sheet.row_values(row,0,min(max_col,self.sheet.ncols)))
+
+
+class _LegacyBook:
+    def __init__(self, raw):
+        self.book=xlrd.open_workbook(file_contents=raw,on_demand=True)
+        self.sheetnames=self.book.sheet_names()
+
+    def __iter__(self):
+        for i in range(len(self.sheetnames)):
+            yield _LegacySheet(self.book.sheet_by_index(i))
+
+    def close(self):
+        self.book.release_resources()
+
+
+def inventory(raw, unit="m2"):
+    """Read XLS/XLSX in square metres only, never infer hectares."""
+    if unit!="m2":
+        raise ValueError("Powierzchnie ewidencji muszą być podane w m².")
     if not 0<len(raw)<=MAX_INVENTORY_BYTES:
-        raise ValueError("Wybierz XLSX do 16 MB.")
+        raise ValueError("Wybierz plik XLS lub XLSX do 16 MB.")
     try:
-        with ZipFile(BytesIO(raw)) as z:
-            members=z.infolist()
-            if (len(members)>4000 or sum(i.file_size for i in members)>MAX_UNPACKED
-                    or any(i.flag_bits&1 for i in members)):
-                raise ValueError("Przekroczono limit rozpakowania XLSX.")
-        book=load_workbook(BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+        if raw.startswith(b"PK"):
+            with ZipFile(BytesIO(raw)) as z:
+                members=z.infolist()
+                if (len(members)>4000 or sum(i.file_size for i in members)>MAX_UNPACKED
+                        or any(i.flag_bits&1 for i in members)):
+                    raise ValueError("Przekroczono limit rozpakowania XLSX.")
+            book=load_workbook(BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+        else:
+            book=_LegacyBook(raw)
     except ValueError:
         raise
     except Exception as exc:
-        raise ValueError("Nie można odczytać XLSX. Zapisz ewidencję jako zwykły .xlsx.") from exc
+        raise ValueError("Nie można odczytać ewidencji. Wybierz poprawny plik XLS lub XLSX.") from exc
     try:
         aliases={
             "number":{"numerdzialki","nrdzialki","nrdz","dzialka","a2"},
@@ -166,6 +199,9 @@ def inventory(raw, unit):
                       for k,opts in aliases.items()}
                 if cols["number"] is not None and cols["field"] is not None and (
                     cols["ls"] is not None or cols["classes"] is not None and cols["classarea"] is not None):
+                    if any(cols[k] is not None and headers[cols[k]].endswith("ha")
+                           for k in ("field","classarea","ls")):
+                        raise ValueError("Nagłówek wskazuje hektary. Ewidencja musi zawierać powierzchnie w m².")
                     matches.append((ws,rowno,cols))
                     break
         if len(matches)!=1:
@@ -348,7 +384,7 @@ def inventory_match(key, entries, map_scopes, source_scopes):
 
 
 def parcel_inventory(doc, obj, entries):
-    """Only this selected parcel's information, from Excel first, then A6."""
+    """Only this selected parcel's information from the imported Excel registry."""
     key=map_key(obj)
     keys=[map_key(o) for o in doc.objects if o.code=="5216"]
     scopes={k[0] for k in keys}
@@ -364,10 +400,6 @@ def parcel_inventory(doc, obj, entries):
         note=""
     if rec is not None and used!=key:
         note="Dopasowano po numerze działki w jednym obrębie."
-    if rec is None:
-        rec=map_inventory(obj,key[1],key[0])
-        if rec is not None:
-            note=" ".join(filter(None,(note,"Dane A6 z mapy mogą być nieaktualne. Brak jednoznacznych danych właścicieli z XLSX.")))
     if rec is None:
         return dict(number=key[1],scope=key[0],source=None,fieldM2=None,lsM2=None,
                     register="",owners=[],holders=[],uses=[],note=" ".join(filter(None,(note,"Brak danych ewidencyjnych tej działki."))))

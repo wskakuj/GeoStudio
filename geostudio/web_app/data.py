@@ -3274,18 +3274,23 @@ class PreviewWorkspace:
 
     def reconcile_inventory(self, document_token, revision, raw, source, unit, settings, filename=""):
         from .reconciliation import inventory, reconcile
-        if source not in {"Excel","A6","loaded"} or (source!="Excel" and raw):
+        if source not in {"Excel","loaded"} or (source!="Excel" and raw):
             raise ValueError("Nieprawidłowe źródło ewidencji.")
+        if unit!="m2":
+            raise ValueError("Powierzchnie ewidencji muszą być podane w m².")
+        if not isinstance(settings,dict):
+            raise ValueError("Nieprawidłowe ustawienia rozliczenia.")
+        settings={**settings,"fallback":False}
         entries=inventory(raw,unit) if source=="Excel" else {}
         with self._lock:
             self._require_edit(document_token,revision)
             if source=="loaded":
                 if not self._parcel_inventory_entries:
-                    raise ValueError("Najpierw wczytaj ewidencję XLSX w inspektorze lub wskaż plik.")
+                    raise ValueError("Najpierw wczytaj ewidencję XLS lub XLSX w inspektorze lub wskaż plik.")
                 entries=self._parcel_inventory_entries
             self._reconciliation=None
             self._generated_export=None
-            report=reconcile(self._doc,self._settlement_index(),entries,settings,"Excel" if source=="loaded" else source)
+            report=reconcile(self._doc,self._settlement_index(),entries,settings,"Excel")
             if source=="Excel":
                 self._parcel_inventory_entries=entries
                 self._parcel_inventory_name=_display_name(filename)[:140] if filename else "Ewidencja z rozliczania"
@@ -3297,6 +3302,7 @@ class PreviewWorkspace:
             # reconciliation result or browser storage.
             rows=[{k:v for k,v in r.items() if k!="owner"} for r in report["rows"]]
             return {**report,"rows":rows,"reportId":report_id,
+                    "inventoryName":self._parcel_inventory_name,"inventoryCount":len(self._parcel_inventory_entries),
                     "documentToken":document_token,"revision":revision}
 
     def prepare_reconciled(self, document_token, revision, report_id, partial):

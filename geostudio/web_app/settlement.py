@@ -128,6 +128,10 @@ class SettlementIndex:
             raise ValueError("Działka nie ma geometrii umożliwiającej rozliczenie.")
         pairs = self._pairs(obj, self.division_tree, self.valid_divisions, [0],
                             parcel_first=True)
+        # The Inspector displays four decimal places in hectares. Omit
+        # only positions that would display as 0.0000 ha; VAL and the
+        # reconciliation/export paths retain their unrounded intersections.
+        pairs = [(d,a) for d,a in pairs if a >= .5]
         total = fsum(a for _, a in pairs)
         return {
             "parcel": obj.label, "areaM2": obj.area,
