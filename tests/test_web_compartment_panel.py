@@ -15,8 +15,9 @@ def test_area_panel_markup_and_js():
                  "compartment-add-number","outline-style-dash","outline-style-preview",
                  "compartment-pick","compartment-isolate","tool-compartments","compartment-chip",
                  "compartment-a1-number","compartment-a1-preserve","compartment-a1-preview",
-                 "compartment-a1-apply","compartment-literowanie"):
+                 "compartment-a1-apply","compartment-literowanie","compartment-edit-number"):
         assert f'id="{name}"' in html
+    assert '>Oddziały</button>' in html
     node=shutil.which("node")
     if not node:
         pytest.skip("Node.js is required")

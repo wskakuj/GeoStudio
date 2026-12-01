@@ -536,7 +536,17 @@ const report=(revision,rows)=>({documentToken:"doc",revision,rows,inventoryName:
  assert.equal(state.reconOverlay,true);assert.equal($("recon-overlay").checked,true);
  assert.equal($("recon-filter").value,"missing");assert.equal($("recon-search").value,"");
  assert.equal(state.reconByFid.has("f1"),false);assert.equal(state.reconByFid.get("f99"),remaining);
- assert.equal(state.reconStalePaint.length,0);assert.equal(renders,1);assert.equal(timers.size,0);
+ assert.equal(state.reconStalePaint.length,2);assert.equal(renders,1);assert.equal(timers.size,0);
+ // A report may arrive before the viewport. Never use reused fIDs from
+ // the old viewport; hold verified geometry until the new viewport arrives.
+ painted=[];ui.drawReconciliation([]);assert.equal(painted.length,2);
+ const currentGeometry=[[[40,0],[50,0],[50,10],[40,0]]];
+ state.features=[feature("f99",currentGeometry,[40,0,50,10])];
+ state.reconViewportRevision=3;
+ state.visibleLayers=new Set(); // ordinary 5216 layer is hidden
+ painted=[];ui.drawReconciliation([]);
+ assert.deepEqual(painted,[currentGeometry]);
+ assert.equal(state.reconStalePaint.length,0);
  ui.markReconForRefresh();state.edit.revision=4;
  const third=ui.runReconAuto();pending[2].reject(Error("test"));await third;
  assert.equal(state.reconAutoError,4);assert.equal(timers.size,0);
@@ -605,6 +615,57 @@ state.edit.revision=2;ui.renderReconSidebar();
 assert.equal($("recon-side-results").hidden,true);
 assert.equal($("recon-side-save").disabled,true);
 assert.equal($("recon-side-rows").children.length,0);
+"""
+    result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_control_colors_refresh_viewport_and_do_not_mix_filters():
+    import shutil
+    import subprocess
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    js=Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js"
+    script=r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const part=text.slice(text.indexOf("  // Revision-bound forest reconciliation."),
+                      text.indexOf("  // One click prepares and saves"));
+const nodes=new Map();
+const $=id=>{if(!nodes.has(id))nodes.set(id,{value:"",hidden:false,checked:false,textContent:"",disabled:false});return nodes.get(id);};
+const geometry=[[[0,0],[10,0],[10,10],[0,0]]];
+const row={number:"1",scope:"S",status:"missing",canExport:true,lsM2:100,
+ settledM2:0,geoM2:0,parts:[],fids:["f9"]};
+const state={meta:{},edit:{documentToken:"doc",revision:2},reconciliation:{documentToken:"doc",revision:2,rows:[row]},
+ reconAutoConfig:{documentToken:"doc"},reconByFid:new Map([["f9",row]]),reconOverlay:false,
+ reconViewportToken:"doc",reconViewportRevision:1,reconViewportSync:null,
+ localMapReady:true,reconStalePaint:[],features:[],visibleLayers:new Set()};
+const pending=[],painted=[],ctx={save(){},restore(){},fill(){},stroke(){}};
+const ui=new Function("$","state","refreshViewport","requestDraw","ctx","addPath","boundsFromViewport","isInView",
+ part+`;renderReconciliation=()=>{};renderReconMapLegend=()=>{};renderReconSidebar=()=>{};
+ return {setReconOverlay,syncReconViewport,reconViewChanged,drawReconciliation};`)(
+ $,state,()=>new Promise(resolve=>pending.push(resolve)),()=>{},ctx,g=>painted.push(g),()=>[-100,-100,100,100],()=>true);
+(async()=>{
+ $("recon-filter").value="missing";
+ ui.setReconOverlay(true);
+ assert.equal(state.localMapReady,false);assert.equal(pending.length,1);
+ ui.syncReconViewport();assert.equal(pending.length,1);
+ ui.drawReconciliation([]);assert.equal(painted.length,0);
+ state.reconStalePaint=[{geometry,bbox:[0,0,10,10],color:"yellow"}];
+ ui.drawReconciliation([]);assert.equal(painted.length,1);
+ $("recon-filter").value="plus";ui.reconViewChanged();
+ assert.equal(state.reconStalePaint.length,0);
+ assert.equal(pending.length,2);
+ state.reconViewportRevision=2;
+ state.features=[{id:"f9",code:"5216",closed:true,bbox:[0,0,10,10],geometry}];
+ pending[0]();pending[1]();await Promise.resolve();await Promise.resolve();
+ ui.drawReconciliation([]);assert.equal(painted.length,1);
+ $("recon-filter").value="missing";ui.reconViewChanged();
+ ui.drawReconciliation([]);assert.equal(painted.length,2);
+ assert.equal(painted[1],geometry);
+ state.exporting=true;ui.drawReconciliation([]);assert.equal(painted.length,2);
+})().catch(err=>{console.error(err);process.exitCode=1;});
 """
     result=subprocess.run([node,"-e",script,str(js)],capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr

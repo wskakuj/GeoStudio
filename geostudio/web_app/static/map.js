@@ -2024,8 +2024,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function showReconMissing5310(){
     if(state.reconBusy||!reconCurrent())return;
     $("recon-filter").value="missing";$("recon-search").value="";
-    state.reconPage=0;state.reconSidePage=0;state.reconSelected=null;$("recon-detail").hidden=true;
-    renderReconciliation();
+    reconViewChanged();
   }
   function reconFiltered(){
     if(!reconCurrent())return [];
@@ -2156,6 +2155,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function reconViewChanged(){
     state.reconPage=0;state.reconSidePage=0;state.reconSelected=null;
+    // A changed filter must never show the previous filter's stale snapshot.
+    state.reconStalePaint=[];
     $("recon-detail").hidden=true;renderReconciliation();
     syncReconViewport(true);
   }
@@ -7066,7 +7067,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     clearTimeout(state.refreshTimer);
     // Once the complete MAP is local, zoom/pan never needs HTTP or a
     // deferred frame: labels and vectors are recomputed at native precision.
-    if(state.localMapReady&&reconViewportCurrent()){requestDraw();return;}
+    if(state.localMapReady){requestDraw();return;}
     // For large maps retain sharp known geometry while fetching a
     // spacious surrounding viewport so quick panning rarely hits edges.
     requestDraw();
