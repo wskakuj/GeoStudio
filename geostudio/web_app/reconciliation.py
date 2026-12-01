@@ -103,6 +103,8 @@ def inventory(raw, unit):
             "km":{"km","arkuszmapy"},
         }
         matches=[]
+        if len(book.sheetnames)>32:
+            raise ValueError("Za wiele arkuszy w ewidencji.")
         for ws in book:
             ws.reset_dimensions()
             for rowno,cells in enumerate(ws.iter_rows(min_row=1,max_row=20,max_col=80,values_only=True),1):
@@ -117,6 +119,7 @@ def inventory(raw, unit):
             raise ValueError("Potrzebny jeden arkusz z numerem i powierzchnią działki oraz Ls lub klasoużytkami i ich polami.")
         ws,header,cols=matches[0]
         result={}
+        use_blocks={}
         current=None
 
         def finish(block):
@@ -124,8 +127,13 @@ def inventory(raw, unit):
                 return
             rec,uses=block
             key=(rec["scope"],rec["number"])
-            if rec["ls"] is None and uses:
-                rec["ls"]=sum(a for k,a in uses if LS.fullmatch(k))
+            explicit=rec["ls"] is not None
+            if uses:
+                derived=sum(a for k,a in uses if LS.fullmatch(k))
+                if explicit and rec["ls"]!=derived:
+                    rec["issue"]="Rozbieżne Ls i suma klasoużytków."
+                elif not explicit:
+                    rec["ls"]=derived
             if rec["field"] is None or rec["ls"] is None:
                 rec["issue"]=rec["issue"] or "Niepełne powierzchnie ewidencyjne."
             elif rec["ls"]>rec["field"]:
@@ -133,13 +141,32 @@ def inventory(raw, unit):
             prev=result.get(key)
             if prev is None:
                 result[key]=rec
-            elif (prev["ls"],prev["field"],prev["register"])!=(rec["ls"],rec["field"],rec["register"]):
-                prev["issue"]="Sprzeczne lub wielokrotne rekordy ewidencji."
-            else:
-                if rec["issue"]:
-                    prev["issue"]=rec["issue"]
-                if rec["owner"] and rec["owner"]!=prev["owner"]:
-                    prev["owner"]="\n".join(dict.fromkeys(filter(None,(prev["owner"],rec["owner"]))))[:16000]
+                use_blocks[key]=list(uses) if not explicit else None
+                return
+            old_uses=use_blocks[key]
+            if (prev["field"],prev["register"])!=(rec["field"],rec["register"]):
+                prev["issue"]="Sprzeczne rekordy ewidencji (pole lub J. rej.)."
+            elif not explicit and old_uses and uses:
+                # Row-per-use exports repeat the number. Merge disjoint
+                # class blocks, deduplicate identical owner copies,
+                # and refuse ambiguous overlapping class blocks.
+                old_classes={k.casefold() for k,_ in old_uses}
+                new_classes={k.casefold() for k,_ in uses}
+                if sorted(old_uses)==sorted(uses):
+                    pass
+                elif old_classes.isdisjoint(new_classes):
+                    old_uses.extend(uses)
+                    prev["ls"]=sum(v for k,v in old_uses if LS.fullmatch(k))
+                else:
+                    prev["issue"]="Powtórzone, niejednoznaczne klasoużytki."
+            elif prev["ls"]!=rec["ls"]:
+                prev["issue"]="Sprzeczne powierzchnie Ls."
+            if prev["ls"] is not None and prev["field"] is not None and prev["ls"]>prev["field"]:
+                prev["issue"]="Ls przekracza powierzchnię działki."
+            if rec["issue"]:
+                prev["issue"]=rec["issue"]
+            if rec["owner"] and rec["owner"]!=prev["owner"]:
+                prev["owner"]="\n".join(dict.fromkeys(filter(None,(prev["owner"],rec["owner"]))))[:16000]
 
         for rowno,cells in enumerate(ws.iter_rows(min_row=header+1,
                 max_col=max(i for i in cols.values() if i is not None)+1,values_only=True),header+1):
@@ -176,7 +203,10 @@ def inventory(raw, unit):
                     ls=area(forest,unit) if forest else None
                 except ValueError:
                     ls,issue=None,"Błędna powierzchnia Ls."
-                current=(record(nr,scope,field,ls,jr(val("register")),
+                register=jr(val("register"))
+                if register and not re.fullmatch(r"\d+",register):
+                    issue="Niejednoznaczna jednostka rejestrowa."
+                current=(record(nr,scope,field,ls,register,
                          text(val("owner"))[:16000],issue=issue),[])
             elif current is None:
                 raise ValueError(f"Wiersz {rowno}: klasoużytki bez działki.")
@@ -256,7 +286,7 @@ def proposal(detail,rec,cfg,warnings):
         return 0
     eligible=[x for x in detail if x["eligibleM2"]>0 and x["eligibleM2"]>=cfg["minimum"]]
     for x in detail:
-        if x not in eligible:
+        if x["eligibleM2"]<=0 or x["eligibleM2"]<cfg["minimum"]:
             x["reason"]="Poniżej minimum przecięcia"
             x["settledM2"]=0
     geo=sum(x["eligibleM2"] for x in eligible)
@@ -287,11 +317,25 @@ def reconcile(doc,index,entries,settings,source):
     by_parcel=defaultdict(list)
     outside_divisions=0
     outside_area=0.0
+    tiny_outside_area=0.0
+    overlap_parcels=set()
     for d,pairs in index.division_reports():
         covered=fsum(a for _,a in pairs)
+        if len(pairs)>1:
+            try:
+                union=unary_union([d.shape.intersection(p.shape) for p,_ in pairs])
+                if covered-union.area>1.0:
+                    overlap_parcels.update(p.fid for p,_ in pairs)
+                covered=union.area
+            except (GEOSException, ValueError):
+                overlap_parcels.update(p.fid for p,_ in pairs)
         if d.area is not None and d.area-covered>.5:
-            outside_divisions+=1
-            outside_area+=d.area-covered
+            remainder=d.area-covered
+            if m2(remainder)>=max(1,cfg["minimum"]):
+                outside_divisions+=1
+                outside_area+=remainder
+            else:
+                tiny_outside_area+=remainder
         for p,a in pairs:
             by_parcel[p.fid].append((d,a))
     groups=defaultdict(list)
@@ -334,6 +378,8 @@ def reconcile(doc,index,entries,settings,source):
         geometry_ok=all(p.shape is not None for p,_ in group)
         if not geometry_ok:
             warnings.append("Brak poprawnej geometrii działki.")
+        if any(p.fid in overlap_parcels for p,_ in group):
+            warnings.append("Nakładanie działek na obszarze wydzielenia (powyżej 1 m²).")
         for p,_ in group:
             parts.extend(by_parcel.get(p.fid,()))
         raw=fsum(a for _,a in parts) if geometry_ok else None
@@ -342,14 +388,18 @@ def reconcile(doc,index,entries,settings,source):
             continue
         if rec and rec["issue"]:
             warnings.append(rec["issue"])
+        if geometry_ok and rec and rec["field"] is not None:
+            measured=fsum(p.area for p,_ in group)
+            if rec["field"]<=0 or measured>20*rec["field"] or rec["field"]>20*measured:
+                warnings.append("Duża rozbieżność pola działki — sprawdź jednostkę ewidencji.")
         if not rec:
             warnings.append("Brak działki w wybranej ewidencji.")
         match_note="Dopasowano po numerze działki." if rec and used!=key and rec["source"]=="Excel" else ""
         if geometry_ok and len(group)==1 and len(parts)>1:
             try:
                 union=unary_union([group[0][0].shape.intersection(d.shape) for d,_ in parts])
-                if raw-union.area>.01:
-                    warnings.append("Nakładające się wydzielenia na działce.")
+                if raw-union.area>1.0:
+                    warnings.append("Nakładające się wydzielenia na działce (powyżej 1 m²).")
             except (GEOSException,ValueError):
                 warnings.append("Nie można sprawdzić nakładania wydzieleń.")
         labels=defaultdict(list)
@@ -382,9 +432,21 @@ def reconcile(doc,index,entries,settings,source):
             warnings.append("Nieprawidłowe wydzielenia na mapie — nie można potwierdzić ubytku.")
         if rec and rec["field"] is None:
             warnings.append("Brak powierzchni ewidencyjnej działki.")
-        settled=proposal(detail,rec,cfg,warnings)
+        # A microscopic sliver without registered forest is not evidence
+        # of newly drawn forest. Keep it inspectable in a separate category.
+        tiny=bool(parts and (ls is None or ls==0) and
+                  not any(x["eligibleM2"]>=max(1,cfg["minimum"]) for x in detail)
+                  and all(w=="Brak działki w wybranej ewidencji." for w in warnings))
+        if tiny:
+            status="tiny"
+            settled=0
+            for x in detail:
+                x["settledM2"]=0
+                x["reason"]="Poniżej minimum przecięcia"
+        else:
+            settled=proposal(detail,rec,cfg,warnings)
         # A6 can provide an honest area comparison, not a register number.
-        can_export=settled is not None and not warnings and (settled==0 or bool(rec and rec["register"]))
+        can_export=tiny or (settled is not None and not warnings and (settled==0 or bool(rec and rec["register"])))
         if settled and not (rec and rec["register"]):
             warnings.append("Brak J. rej. — uzupełnij ewidencję przed eksportem krzyżówek.")
         rows.append(dict(number=nr,scope=scope,fids=[p.fid for p,_ in group],
@@ -415,6 +477,7 @@ def reconcile(doc,index,entries,settings,source):
                     inventoryM2=sum(r["lsM2"] or 0 for r in rows if r["fids"]),
                     geoM2=fsum(r["geoM2"] or 0 for r in rows),
                     settledM2=sum(r["settledM2"] or 0 for r in ready),
-                    review=len(rows)-len(ready),outsideDivisions=outside_divisions,
-                    outsideAreaM2=outside_area,invalidDivisions=index.invalid_divisions,
+                    review=len(rows)-len(ready),tiny=counts.get("tiny",0),
+                    outsideDivisions=outside_divisions,outsideAreaM2=outside_area,
+                    tinyOutsideAreaM2=tiny_outside_area,invalidDivisions=index.invalid_divisions,
                     invalidParcels=index.invalid_parcels,ready=len(ready)))

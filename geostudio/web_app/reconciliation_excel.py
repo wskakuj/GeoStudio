@@ -66,6 +66,13 @@ def generate_reconciled(report):
     cols=["J. rej.","nr działki","aktualna pow ls","ls ewidenca"]
     sheet("PRZYBYLO",cols+["ile przybyło","pow dz","właściciel"],{3,4,5,6},gain,title="PRZYBYŁO")
     sheet("UBYLO",cols+["ile ubyło","pow dz","właściciel"],{3,4,5,6},loss,title="UBYŁO")
+    summary=report["summary"]
+    if summary["outsideDivisions"]:
+        review.append(["","","","MAP",None,_ha(summary["outsideAreaM2"]),None,
+                       f'{summary["outsideDivisions"]} wydzieleń poza działkami — sprawdź zakres mapy.'])
+    if summary["invalidDivisions"] or summary["invalidParcels"]:
+        review.append(["","","","MAP",None,None,None,
+                       f'Nieprawidłowa geometria: {summary["invalidParcels"]} działek, {summary["invalidDivisions"]} wydzieleń.'])
     if review:
         sheet("Do_sprawdzenia",["Obręb ID","nr działki","J. rej.","Źródło","Ls [ha]",
               "Mapa [ha]","Propozycja [ha]","Uwagi"],{5,6,7},review,
