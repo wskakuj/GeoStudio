@@ -154,6 +154,17 @@ def _selftest(workspace) -> int:
         with ZipFile(BytesIO(export_archive([("f0", point)], epsg=2180))) as archive:
             if not {"punkty.shp", "punkty.shx", "punkty.dbf", "punkty.prj", "punkty.cpg"} <= set(archive.namelist()):
                 return 1
+        # Exercise the actual XLSX writer in the frozen installer.
+        from geostudio.geomap import GeoMap
+        from .settlement import SettlementIndex
+        from .settlement_excel import generate_xlsx
+        sample_map = GeoMap(b"*5216 0 0 0\n:A2[1]\nP 1 0 0\nP 1 10 0\nP 1 10 10\nP 1 0 10\nP 1 0 0\n"
+                            b"*5310 0 0 0\n:A1[1a]\nP 1 0 0\nP 1 5 0\nP 1 5 5\nP 1 0 5\nP 1 0 0\n")
+        xlsx, settlement = generate_xlsx(SettlementIndex(sample_map), "selftest.MAP")
+        with ZipFile(BytesIO(xlsx)) as archive:
+            if (settlement["intersectionAreaM2"] != 25 or
+                    "xl/worksheets/sheet2.xml" not in archive.namelist()):
+                return 1
         # Verify the bundled ONNX DLLs, both local models and real OCR, using
         # a generated number/circle fixture. No user raster or network is used.
         from .raster_a1 import selftest_raster_a1

@@ -255,6 +255,7 @@ class PreviewWorkspace:
         self._trace_batch_preview = None
         self._geometry_preview_key = ""
         self._generated_export = None
+        self._settlement_cache = None
 
     def load_map(self, content: bytes, filename: str, *, epsg=None) -> dict:
         if not content or len(content) > MAX_MAP_BYTES:
@@ -350,6 +351,7 @@ class PreviewWorkspace:
         }
         with self._lock:
             self._doc = doc
+            self._settlement_cache = None
             self._uid_counts = Counter(obj.uid for obj in doc.objects if obj.uid)
             self._entries = tuple(entries)
             self._lookup = {entry.fid: entry for entry in entries}
@@ -3206,6 +3208,46 @@ class PreviewWorkspace:
 
 
 
+    def _settlement_index(self):
+        """Under the workspace lock; identical native cutouts to full VAL."""
+        from .settlement import SettlementIndex
+        if self._doc is None:
+            raise ValueError("Najpierw otwórz mapę.")
+        overlays = tuple(self._overlay_uids())
+        key = (self._document_token, self._revision, overlays)
+        cached = self._settlement_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        doc = self._doc
+        if overlays:
+            _, raw, _ = self.export_native_cutouts(self._document_token)
+            doc = GeoMap(raw, filename=self._doc.filename)
+            if (len(doc.objects) != len(self._doc.objects) or
+                    any((a.code, a.uid) != (b.code, b.uid)
+                        for a, b in zip(doc.objects, self._doc.objects))):
+                raise ValueError("Wycięcia zmieniły identyfikację obiektów rozliczenia.")
+        index = SettlementIndex(doc)
+        self._settlement_cache = (key, index)
+        return index
+
+    def prepare_excel(self, document_token: str, revision: int) -> dict:
+        from .settlement_excel import generate_xlsx
+        with self._lock:
+            self._require_edit(document_token, revision)
+            name = Path(_display_name(self._doc.filename)).stem[:118] + "_rozliczenie.xlsx"
+            content, report = generate_xlsx(self._settlement_index(), self._doc.filename)
+            ticket = self.store_generated_export(document_token, revision, name, "xlsx", content)
+            return {"documentToken": document_token, "revision": revision,
+                    "filename": name, "ticket": ticket, "bytes": len(content), **report}
+
+    def download_excel(self, document_token: str, revision: int, ticket: str):
+        with self._lock:
+            self._require_edit(document_token, revision)
+            name, extension, content = self.generated_export(ticket)
+            if extension != "xlsx":
+                raise ValueError("Przygotowany Excel wygasł. Zapisz Excel ponownie.")
+            return name, content
+
     def preview_val(self, document_token: str, revision: int) -> dict:
         from .val_export import generate_val
         with self._lock:
@@ -3234,7 +3276,7 @@ class PreviewWorkspace:
                                filename: str, extension: str,
                                content: bytes) -> str:
         """One-use, bounded browser-generated image buffer for native Save As."""
-        valid={"png","jpg","tif","dxf","pdf","zip","csv","val"}
+        valid={"png","jpg","tif","dxf","pdf","zip","csv","val","xlsx"}
         if (extension not in valid or not isinstance(filename,str)
                 or len(filename)>140 or filename in {".",".."}
                 or any(ch in filename for ch in "/\\\0\r\n")
@@ -3257,8 +3299,8 @@ class PreviewWorkspace:
             if (not isinstance(ticket,str) or not item or
                     item[0]!=ticket):
                 raise LookupError("Eksport wygasł. Utwórz go ponownie.")
-            if item[2] == "val" and item[4:] != (self._document_token, self._revision):
-                raise RuntimeError("Mapa zmieniła się. Zapisz VAL ponownie.")
+            if item[2] in {"val", "xlsx"} and item[4:] != (self._document_token, self._revision):
+                raise RuntimeError("Mapa zmieniła się. Przygotuj rozliczenie ponownie.")
             if consume:
                 self._generated_export=None
             return item[1:4]
@@ -4148,7 +4190,14 @@ class PreviewWorkspace:
                 raise LookupError("Nie znaleziono obiektu.") from exc
             obj = entry.obj
             fields = _inspector_fields(obj)
+            settlement = {}
+            if obj.code == "5216":
+                try:
+                    settlement["parcelSettlement"] = self._settlement_index().parcel_report(fid)
+                except ValueError as exc:
+                    settlement["parcelSettlement"] = {"error": str(exc)}
             return {
+                **settlement,
                 "id": fid, "sourceUid": obj.uid, "code": obj.code,
                 "layer": entry.layer, "grade": entry.grade,
                 "fields": fields,
