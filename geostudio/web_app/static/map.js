@@ -71,6 +71,7 @@
     reconPainted:[],reconStalePaint:[],reconViewportRevision:null,reconViewportToken:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
     compartmentReport:null,compartmentSelected:null,compartmentRequest:0,compartmentLoading:false,compartmentTimer:null,compartmentFailed:null,compartmentCustomDash:null,
+    compartmentEnabled:false,compartmentIsolation:null,compartmentPicking:false,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:"",
     blockRectPicking:false,blockRectDrag:null
@@ -204,7 +205,10 @@
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
       state.inventoryName="";state.inventoryCount=0;
-      state.inspectorTab="object";
+      state.inspectorTab="object";state.compartmentEnabled=false;
+      state.compartmentIsolation=null;state.compartmentPicking=false;
+      if($("compartment-overlay"))$("compartment-overlay").checked=true;
+      if($("compartment-chip"))$("compartment-chip").hidden=true;
       state.exportAreaBounds=null;state.exportAreaPicking=false;
       state.exportAreaDrag=null;
     }
@@ -258,7 +262,7 @@
     scheduleRecovery();
     if(state.reconAutoConfig&&!reconCurrent())scheduleReconAuto();
     if(state.inspectorTab==="reconciliation")renderReconSidebar();
-    if(state.inspectorTab==="compartments")scheduleCompartmentAreas();
+    if(state.inspectorTab==="compartments"||state.compartmentEnabled)scheduleCompartmentAreas();
   }
   function scheduleRecovery() {
     clearTimeout(recoveryTimer);
@@ -5613,11 +5617,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       :"Wspólne węzły: wyłączone";
     $("geometry-help").textContent="P · Aktywny kod: "+code+
       ". Środkowy przycisk myszy lub Delete usuwa węzeł; przeciągnij, żeby przesunąć; "+
-      "dwuklik na krawędzi dodaje węzeł. Pusty trójkątny otwór zniknie po usunięciu węzła; gdy zaznaczona enklawa ma trzy węzły, kolejne usunięcie węzła usuwa ją i wypełnia otwór. "+link+". Inne kody bez zmian.";
+      "dwuklik na krawędzi dodaje węzeł. "+
+      (state.detail?.lineNodeEditable?"Linia musi zachować co najmniej dwa węzły; wspólne węzły zachowują połączenia tego samego kodu. ":
+        "Pusty trójkątny otwór zniknie po usunięciu węzła; gdy zaznaczona enklawa ma trzy węzły, kolejne usunięcie węzła usuwa ją i wypełnia otwór. ")+link+". Inne kody bez zmian.";
   }
   function updateDeleteNodeButton() {
-    const enabled=state.tool==="nodes"&&state.meta&&state.detail?.closed&&
-      state.selectedVertex!==null&&!state.editBusy;
+    const enabled=state.tool==="nodes"&&state.meta&&(state.detail?.closed||state.detail?.lineNodeEditable)&&
+      !state.detail?.geometryTruncated&&state.selectedVertex!==null&&!state.editBusy;
     $("tool-delete-node").disabled=!enabled;
     $("tool-delete-node").title=enabled
       ?"Usuń węzeł nr "+(state.selectedVertex+1)+" (Delete)"
@@ -5631,6 +5637,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       closeDrawingAttributes(null,true);state.drawPoints=[];state.lineEditId=null;
     }
     state.tool=tool;
+    if(tool!=="select"&&state.compartmentPicking){
+      state.compartmentPicking=false;
+      if($("compartment-pick"))$("compartment-pick").setAttribute("aria-pressed","false");
+    }
     state.hoverInsert=null;
     if(tool!=="nodes")state.selectedVertex=null;
     if(tool!=="labels")state.labelSelected=null;
@@ -5656,8 +5666,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       ["link","float-link"]
     ])$(id).classList.toggle("active",name===tool||
       (name==="line"&&tool==="line-edit"));
-    if(tool==="nodes"&&(!state.detail||!state.detail.closed))
-      inform("Tryb P: wybierz zamknięty poligon i przeciągnij jego węzeł.");
+    if(tool==="nodes"&&(!state.detail||(!state.detail.closed&&!state.detail.lineNodeEditable)))
+      inform("Tryb P: wybierz poligon lub linię (np. 5214) i przeciągnij węzeł.");
     else if(tool==="nodes")
       inform("Tryb P: przeciągnij węzeł lub kliknij go kółkiem myszy, aby usunąć. Ctrl+Z cofa zmianę.");
     else if(tool==="link")
@@ -5781,6 +5791,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function isVisible(feature) {
     return state.visibleLayers.has(feature.layer) &&
+           !(feature.code==="5310"&&state.compartmentIsolation&&!state.compartmentIsolation.has(feature.id)) &&
            !(feature.grade && state.hiddenGrades.has(feature.grade)) &&
            !(feature.layer==="Użytki" &&
              state.hiddenLandUses.has(feature.landUse||""));
@@ -5941,10 +5952,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return {x:point.y,y:-point.x};
   }
   function editableVertices() {
-    if(!state.detail||!state.detail.closed||state.detail.geometryTruncated)
+    if(!state.detail||(!state.detail.closed&&!state.detail.lineNodeEditable)||state.detail.geometryTruncated)
       return [];
     const pts=state.detail.points||[];
-    return pts.length>1?pts.slice(0,-1):[];
+    return pts.length>1?(state.detail.lineNodeEditable?pts:pts.slice(0,-1)):[];
   }
   function editableVertexParts(){
     const pts=editableVertices();
@@ -5966,11 +5977,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function closestEditableSegment(screen, radius=9) {
     // Use native, full-precision P order from the selected object, NEVER
     // visually-overlapping features from another code. Closing edge included.
-    if(!state.detail?.closed||state.detail.geometryTruncated)return null;
+    if((!state.detail?.closed&&!state.detail?.lineNodeEditable)||state.detail.geometryTruncated)return null;
     const pts=state.detail.points||[];
     let best=null;
-    for(const i of editableVertexParts().flat()){
-      if(pts[i].type===0)continue; // no hidden P0 component connector
+    const segments=Array.isArray(state.detail.segmentIndices)?state.detail.segmentIndices:
+      editableVertexParts().flat();
+    for(const i of segments){
+      if(!pts[i]||!pts[i+1]||pts[i].type===0)continue; // no hidden P0 component connector
       const a=nativeWorldPoint(pts[i]),b=nativeWorldPoint(pts[i+1]);
       const pa=worldToScreen(a.x,a.y),pb=worldToScreen(b.x,b.y);
       const dx=pb.x-pa.x,dy=pb.y-pa.y;
@@ -6056,6 +6069,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function linkedNodeFeature(feature,enclaveOnly=false){
     if(feature.code!==state.detail?.code||feature.id===state.active)return false;
     if(state.sharedNodes&&!enclaveOnly)return true;
+    if(state.detail?.lineNodeEditable)return false;
     const parts=editableVertexParts(),drag=state.vertexDrag;
     if(!drag||(parts.length<2&&feature.geometry.length<2))return false;
     const ring=parts.find(part=>part.includes(drag.index));
@@ -6124,7 +6138,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const drag=state.vertexDrag;
     if(!drag)return;
     drag.follow=null;
-    if(ev.altKey||!state.snapEnabled||editableVertexParts().length!==1||
+    if(state.detail?.lineNodeEditable||ev.altKey||!state.snapEnabled||editableVertexParts().length!==1||
        state.features.some(f=>f.id!==drag.fid&&f.geometry.length>1&&linkedNodeFeature(f,true)))return;
     boundaryTimer=setTimeout(()=>{
       if(state.vertexDrag!==drag||state.active!==drag.fid||state.tool!=="nodes"||!state.snapEnabled)return;
@@ -6138,7 +6152,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     },650);
   }
   function drawVertexTool() {
-    if(state.tool!=="nodes"||!state.detail?.closed)return;
+    if(state.tool!=="nodes"||(!state.detail?.closed&&!state.detail?.lineNodeEditable))return;
     const points=editableVertices();
     if(!points.length)return;
     const drag=state.vertexDrag;
@@ -6163,13 +6177,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(drag){
       ctx.beginPath();
-      for(const part of editableVertexParts()){
+      for(const [partIndex,part] of editableVertexParts().entries()){
         part.forEach((i,j)=>{
           const world=i===drag.index?drag.preview:nativeWorldPoint(points[i]);
           const p=worldToScreen(world.x,world.y);
           if(j===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);
         });
-        ctx.closePath();
+        if(state.detail.lineNodeEditable?state.detail.vertexPartClosed?.[partIndex]:state.detail.closed)
+          ctx.closePath();
       }
       ctx.strokeStyle="#0b958b";
       ctx.lineWidth=2.2;
@@ -6230,7 +6245,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
   }
   async function insertVertexAtSegment(segment) {
-    if(state.editBusy||!state.edit||!state.active||!state.detail?.closed)
+    if(state.editBusy||!state.edit||!state.active||
+       (!state.detail?.closed&&!state.detail?.lineNodeEditable)||state.detail?.geometryTruncated)
       return;
     const fid=state.active,code=state.detail.code;
     state.hoverInsert=null;
@@ -6261,7 +6277,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       inform("Dodano wierzchołek "+code+
         (response.insertedSameCodeVertices
           ?" oraz "+response.insertedSameCodeVertices+
-            " w sąsiednich poligonach "+code:"")+
+            " w sąsiednich obiektach "+code:"")+
         ". Ctrl+Z — cofnięcie.");
     }catch(error){
       inform("Nie można dodać wierzchołka: "+error.message,true);
@@ -6273,11 +6289,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
   }
   async function deleteSelectedVertex() {
-    if(state.tool!=="nodes"||!state.detail?.closed||!state.edit||
-       state.editBusy)return;
+    if(state.tool!=="nodes"||(!state.detail?.closed&&!state.detail?.lineNodeEditable)||!state.edit||
+       state.detail?.geometryTruncated||state.editBusy)return;
     const index=state.selectedVertex;
     if(index===null||!Number.isInteger(index)){
-      inform("Najpierw kliknij konkretny węzeł poligonu w trybie P.");
+      inform("Najpierw kliknij konkretny węzeł obiektu w trybie P.");
       return;
     }
     const fid=state.active,code=state.detail.code;
@@ -6323,11 +6339,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   async function commitVertexDrag(drag) {
     if(state.editBusy||!state.edit||!state.active)return;
     if(state.detail?.code!==drag.code||state.active!==drag.fid){
-      inform("Zmienił się aktywny obiekt. Ponownie wybierz poligon przed edycją.",true);
+      inform("Zmienił się aktywny obiekt. Ponownie wybierz obiekt przed edycją.",true);
       return;
     }
-    const before=nativeWorldPoint(editableVertices()[drag.index]);
-    if(!before)return;
+    const original=editableVertices()[drag.index];
+    if(!original)return;
+    const before=nativeWorldPoint(original);
     if(!drag.follow&&Math.hypot(drag.preview.x-before.x,drag.preview.y-before.y)*
        state.scale<.5){requestDraw();return;}
     state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
@@ -6562,12 +6579,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.compartmentTimer!=null)clearTimeout(state.compartmentTimer);
     state.compartmentTimer=null;state.compartmentRequest=(state.compartmentRequest||0)+1;
     state.compartmentReport=null;state.compartmentSelected=null;state.compartmentLoading=false;
-    state.compartmentFailed=null;
-    if(state.inspectorTab==="compartments")renderCompartmentAreas();
+    state.compartmentFailed=null;state.compartmentIsolation=null;state.compartmentPicking=false;
+    if($("compartment-isolate"))$("compartment-isolate").checked=false;
+    renderCompartmentAreas();
     requestDraw();
   }
   function scheduleCompartmentAreas(){
-    if(state.inspectorTab!=="compartments"||!state.meta||!state.edit||state.editBusy||
+    if((state.inspectorTab!=="compartments"&&!state.compartmentEnabled)||!state.meta||!state.edit||state.editBusy||
        state.compartmentLoading||state.compartmentTimer!=null||compartmentCurrent()||
        state.compartmentFailed===state.edit.revision)return;
     state.compartmentTimer=setTimeout(()=>{
@@ -6582,11 +6600,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.compartmentTimer=null;
     const token=state.edit.documentToken,revision=state.edit.revision;
     const ticket=++state.compartmentRequest;
+    state.compartmentEnabled=true;
     state.compartmentFailed=null;state.compartmentLoading=true;
     renderCompartmentAreas();
     try{
       const report=await api("/api/compartments?"+new URLSearchParams({documentToken:token,revision}));
-      if(ticket!==state.compartmentRequest||!compartmentCurrent(report))return;
+      if(ticket!==state.compartmentRequest)return;
+      if(!compartmentCurrent(report))throw Error("Nieaktualne dane podziału 5214.");
       state.compartmentReport=report;
       if(!report.areas.some(a=>a.id===state.compartmentSelected))state.compartmentSelected=null;
     }catch(error){
@@ -6606,8 +6626,17 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return area.numbers.length?"Oddział "+area.numbers.join(" / "):"Obszar "+(index+1);
   }
   function renderCompartmentAreas(){
-    if(state.inspectorTab!=="compartments"||!$("compartment-results"))return;
     const report=compartmentCurrent()?state.compartmentReport:null,busy=state.editBusy||state.compartmentLoading;
+    const chip=$("compartment-chip");
+    if(chip){
+      chip.hidden=!state.compartmentEnabled&&state.inspectorTab!=="compartments";
+      chip.textContent=report?"5214 · "+display(report.areas.length)+" obsz.":state.compartmentFailed===state.edit?.revision?"5214 · błąd":"5214 · odświeżanie…";
+      chip.title="Otwórz podział mapy liniami 5214";
+    }
+    if(state.inspectorTab!=="compartments"||!$("compartment-results"))return;
+    $("compartment-pick").disabled=!!busy||!report?.areas.length;
+    $("compartment-pick").setAttribute("aria-pressed",String(!!state.compartmentPicking));
+    $("compartment-pick").textContent=state.compartmentPicking?"Kliknij obszar na mapie…":"Wybierz obszar na mapie";
     $("compartment-refresh").disabled=!!busy;
     $("compartment-results").hidden=!report;
     if(!report){
@@ -6616,9 +6645,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       $("compartment-rows").replaceChildren();$("compartment-detail").hidden=true;
       return;
     }
+    const details=report.diagnostics||{};
     $("compartment-status").textContent=report.areas.length?
-      display(report.areas.length)+" zamkniętych obszarów · tolerancja połączeń 5 mm."+(report.invalidDivisions?" Nieprawidłowe wydzielenia: "+display(report.invalidDivisions)+".":""):
-      "Nie ma zamkniętych obszarów. Sprawdź połączenia linii 5214.";
+      display(report.areas.length)+" zamkniętych obszarów · "+display(details.boundaries||0)+" obiektów 5214 · tolerancja 5 mm."+
+      (details.danglingSegments?" Niedomknięte odcinki: "+display(details.danglingSegments)+".":"")+
+      (report.invalidDivisions?" Nieprawidłowe wydzielenia: "+display(report.invalidDivisions)+".":""):
+      "Nie ma zamkniętych obszarów. Sprawdź połączenia linii 5214."+
+      (details.danglingSegments?" Niedomknięte odcinki: "+display(details.danglingSegments)+".":"");
     const list=$("compartment-rows");list.replaceChildren();
     report.areas.forEach((area,i)=>{
       const button=document.createElement("button"),name=document.createElement("strong"),info=document.createElement("span");
@@ -6638,22 +6671,58 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("compartment-title").textContent=compartmentName(area,report.areas.indexOf(area));
     $("compartment-description").textContent=reconHa(area.areaM2)+" ha · "+display(area.divisionIds.length)+" wydzieleń w całości.";
     $("compartment-select-divisions").disabled=!!busy||!area.divisionIds.length;
+    $("compartment-isolate").checked=!!state.compartmentIsolation;
+    $("compartment-isolate").disabled=!!busy;
     $("compartment-crossing").textContent=area.crossingIds.length?
       display(area.crossingIds.length)+" wydzieleń przecina granicę. Nie zostały przecięte ani włączone do zaznaczenia.":"";
     $("compartment-number-form").hidden=area.numberCount>0;
     $("compartment-number").disabled=!!busy;
     $("compartment-add-number").disabled=!!busy;
   }
-  function focusCompartmentArea(area){
+  function focusCompartmentArea(area,zoom=true){
     if(!compartmentCurrent()||state.editBusy||!state.compartmentReport.areas.includes(area))return;
-    state.compartmentSelected=area.id;
+    state.compartmentSelected=area.id;state.compartmentPicking=false;
+    if(state.compartmentIsolation)state.compartmentIsolation=new Set([...area.divisionIds,...area.crossingIds]);
     $("compartment-number").value=area.suggestions.length===1?area.suggestions[0]:"";
-    const b=area.bounds,w=Math.max(.2,b[2]-b[0]),h=Math.max(.2,b[3]-b[1]);
-    state.center={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
-    state.scale=Math.max(.000001,Math.min(3500,Math.min(Math.max(100,state.width-120)/w,
-      Math.max(100,state.height-120)/h)*.82));
-    state.previewActive=false;state.previewCamera=null;
-    renderCompartmentAreas();requestDraw();scheduleViewport();
+    if(zoom){
+      const b=area.bounds,w=Math.max(.2,b[2]-b[0]),h=Math.max(.2,b[3]-b[1]);
+      state.center={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
+      state.scale=Math.max(.000001,Math.min(3500,Math.min(Math.max(100,state.width-120)/w,
+        Math.max(100,state.height-120)/h)*.82));
+      state.previewActive=false;state.previewCamera=null;
+      scheduleViewport();
+    }
+    renderCompartmentAreas();requestDraw();
+  }
+  function openCompartmentPanel(){
+    if(!state.meta||!state.edit){inform("Najpierw otwórz mapę.");return;}
+    if(document.body.classList.contains("right-collapsed")){
+      document.body.classList.remove("right-collapsed","focus-mode");applyPanelState();
+    }
+    state.compartmentEnabled=true;
+    setInspectorTab("compartments");
+    if(!compartmentCurrent())scheduleCompartmentAreas();
+  }
+  function pickCompartmentArea(world){
+    if(!state.compartmentPicking||!compartmentCurrent()||state.editBusy)return false;
+    const found=state.compartmentReport.areas.find(area=>
+      area.geometry.reduce((n,ring)=>n+(containsPoint(ring,world.x,world.y)?1:0),0)%2===1);
+    if(found)focusCompartmentArea(found,false);
+    else inform("Kliknij wewnątrz jednego z zamkniętych obszarów 5214.",true);
+    return true;
+  }
+  function toggleCompartmentPicking(){
+    if(!compartmentCurrent()||state.editBusy)return;
+    const next=!state.compartmentPicking;
+    if(next)setTool("select",true);
+    state.compartmentPicking=next;
+    renderCompartmentAreas();
+    if(next)inform("Kliknij wnętrze obszaru na mapie.");
+  }
+  function setCompartmentIsolation(enabled){
+    const area=compartmentArea();
+    state.compartmentIsolation=enabled&&area?new Set([...area.divisionIds,...area.crossingIds]):null;
+    renderCompartmentAreas();requestDraw();
   }
   async function selectCompartmentDivisions(){
     const area=compartmentArea();
@@ -6679,15 +6748,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
   }
   function drawCompartmentAreas(){
-    if(state.exporting||state.inspectorTab!=="compartments"||
+    if(state.exporting||(!state.compartmentEnabled&&state.inspectorTab!=="compartments")||
        !$("compartment-overlay")?.checked||!compartmentCurrent())return;
     const box=boundsFromViewport(.05);
     ctx.save();ctx.lineJoin="round";
     state.compartmentReport.areas.forEach((area,i)=>{
       if(!isInView(area.bounds,box))return;
       const selected=area.id===state.compartmentSelected,color=compartmentPalette[i%compartmentPalette.length];
-      addPath(area.geometry);ctx.globalAlpha=selected?.23:.12;ctx.fillStyle=color;ctx.fill("evenodd");
-      ctx.globalAlpha=selected?.94:.60;ctx.strokeStyle=color;ctx.lineWidth=selected?3:1.6;ctx.stroke();
+      addPath(area.geometry);ctx.globalAlpha=selected?.32:.20;ctx.fillStyle=color;ctx.fill("evenodd");
+      ctx.globalAlpha=selected?1:.85;ctx.strokeStyle=color;ctx.lineWidth=selected?3.5:2;ctx.stroke();
     });
     ctx.restore();
   }
@@ -8385,7 +8454,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(tab==="inventory"&&parcel&&refresh)refreshInspectorInventory();
     if(showRecon&&typeof renderReconSidebar==="function")renderReconSidebar();
-    if(showAreas&&typeof scheduleCompartmentAreas==="function"){renderCompartmentAreas();scheduleCompartmentAreas();}
+    if(showAreas&&typeof scheduleCompartmentAreas==="function"){
+      state.compartmentEnabled=true;renderCompartmentAreas();scheduleCompartmentAreas();
+    }
+    if(!showAreas&&state.compartmentPicking)state.compartmentPicking=false;
     if((previous==="compartments"||showAreas)&&typeof requestDraw==="function")requestDraw();
   }
   const registryHa=value=>value==null?"—":settlementAreaText(value);
@@ -8673,7 +8745,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(world.x<b[0]-radius||world.x>b[2]+radius||
          world.y<b[1]-radius||world.y>b[3]+radius)continue;
       const dist=Math.min(...f.geometry.map(p=>edgeDist(p,world.x,world.y)));
-      const inside=f.closed&&f.geometry.reduce((n,p)=>n+(p.length>=4&&containsPoint(p,world.x,world.y)?1:0),0)%2===1;
+      const inside=f.code!=="5214"&&f.closed&&f.geometry.reduce((n,p)=>n+(p.length>=4&&containsPoint(p,world.x,world.y)?1:0),0)%2===1;
       if(inside||dist<=radius){
         candidates.push({fid:f.id,code:f.code,dist,inside,
                          area:(b[2]-b[0])*(b[3]-b[1])});
@@ -8681,7 +8753,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     candidates.sort((a,b)=>{
       // Put visible buildings first; repeated clicks still cycle all hits.
-      const priority=p=>p.code==="5310"?0:p.code==="5230"?1:
+      const priority=p=>p.code==="5214"&&p.dist<=Math.min(radius,5/state.scale)?-1:p.code==="5310"?0:p.code==="5230"?1:
         p.code==="5220"?2:p.code==="5216"?3:4;
       return priority(a)-priority(b)||(a.inside?1:0)-(b.inside?1:0)||
              a.dist-b.dist||a.area-b.area;
@@ -9540,7 +9612,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     // Otherwise the second click in a double-click may cycle to a
     // visually overlapping 5220 before our dblclick handler can insert.
     if(state.tool==="nodes"&&closestEditableSegment(p))return;
-    const world=screenToWorld(p.x,p.y),hits=pick(world);
+    const world=screenToWorld(p.x,p.y);
+    if(state.tool==="select"&&state.compartmentPicking&&!ev.ctrlKey&&!ev.shiftKey&&pickCompartmentArea(world))return;
+    const hits=pick(world);
     if(!hits.length){clearAdvancedSelection();return;}
     let index=0;
     if(state.lastPick&&Math.hypot(state.lastPick.p.x-p.x,
@@ -10197,7 +10271,11 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("outline-style-code").addEventListener("change",refreshOutlineStyleEditor);
   for(const id of ["outline-style-color","outline-style-width","outline-style-dash"])
     $(id).addEventListener("input",refreshOutlineDashPreview);
+  link("tool-compartments",openCompartmentPanel);
+  link("compartment-chip",openCompartmentPanel);
+  link("compartment-pick",toggleCompartmentPicking);
   link("compartment-refresh",()=>refreshCompartmentAreas(true));
+  $("compartment-isolate").addEventListener("change",()=>setCompartmentIsolation($("compartment-isolate").checked));
   link("compartment-select-divisions",selectCompartmentDivisions);
   link("compartment-add-number",addNumberInCompartment);
   $("compartment-overlay").addEventListener("change",requestDraw);

@@ -35,6 +35,8 @@ from geostudio.web_app.geometry_6a import (polygon_of, geometry_of, visible_diff
 from geostudio.web_app.ring_nodes import (enclave_neighbors, enclave_collapse_target,
     edit_multipart, before_shapes, validate_added_area)
 from geostudio.interactions import find_snap, closest_point_on_edge, polygon_is_valid
+from .line_nodes import (is_line_node_object, node_info, source_position,
+                         line_plan, apply_line_plan, MAX_LINE_NODES)
 from geostudio.library_render import (native_fill_color,parse_cdf,
     cdf_for_object,parse_lay_pen_styles,lay_for_code,parse_sym_primitives,
     parse_sym_line_patterns,object_sym_line_pattern,simple_point_segments,
@@ -2816,6 +2818,51 @@ class PreviewWorkspace:
                 digest.update(raw)
         return digest.digest()
 
+    def _edit_line_node(self,fid,obj,action,index,shared,*,x=None,y=None,
+                        edge_radius=0,snap_radius=0,follow=None):
+        """One undoable line edit, including linked same-code junctions."""
+        if (not obj.uid or self._uid_counts.get(obj.uid)!=1 or
+                self._doc.by_id.get(obj.uid) is not obj):
+            raise ValueError("Niejednoznaczny lub brakujący :ID linii.")
+        if follow is not None:
+            raise ValueError("Dopasowanie obrysu poligonu nie dotyczy linii.")
+        origin=source_position(obj,action,index,x,y,edge_radius)
+        destination=(round(x,3),round(y,3)) if action=="move" else origin
+        plan=line_plan(self._doc,obj,action,index,origin,destination,shared)
+        snapped=None
+        if action=="move" and snap_radius:
+            candidates=self._index.nearby(x,y,snap_radius)
+            if shared:
+                candidates=[item for item in candidates if item.code==obj.code and item.uid not in plan]
+            snapped=find_snap(x,y,candidates,snap_radius,exclude_uid=obj.uid,hide_connectors=True)
+            if snapped:
+                destination=(round(snapped.x,3),round(snapped.y,3))
+                plan=line_plan(self._doc,obj,action,index,origin,destination,shared)
+        if action=="move" and hypot(destination[0]-origin[0],destination[1]-origin[1])<.0005:
+            return {**self._editing_status(),"changed":False,"affected":[],"object":self.details(fid)}
+        code=obj.code
+        before=self._foreign_code_digest(self._doc,code)
+        with self._history.begin({"move":"Przesunięcie węzła linii",
+                                  "insert":"Dodanie węzła linii",
+                                  "delete":"Usunięcie węzła linii"}[action]+" "+code,
+                                 selection_before=(obj.uid,)):
+            apply_line_plan(self._doc,plan,code,self._uid_counts)
+            if self._foreign_code_digest(self._doc,code)!=before:
+                raise ValueError("Wykryto zmianę innego kodu. Cofnięto operację.")
+        self._reindex(self._doc,self._doc.filename)
+        self._revision+=1
+        result={**self._editing_status(),"changed":True,"affected":list(plan),
+                "affectedObjects":[{"uid":uid,"code":code} for uid in plan],
+                "sourceCode":code,"foreignCodesProtected":True,
+                "insertedSameCodeVertices":sum(op[0]=="insert" for uid,op in plan.items() if uid!=obj.uid),
+                "removedSameCodeVertices":sum(op[0]=="delete" for uid,op in plan.items() if uid!=obj.uid),
+                "object":self.details(fid),
+                "snap":({"kind":snapped.kind,"code":snapped.code,"uid":snapped.uid,
+                         "x":destination[0],"y":destination[1]} if snapped else None)}
+        if action=="insert":
+            result.update(insertedVertexIndex=index+1,newVertex={"x":destination[0],"y":destination[1]})
+        return result
+
     def move_vertex(self, fid: str, index: int, x: float, y: float,
                     *, shared: bool, document_token: str, revision: int,
                     snap_radius: float = 0, follow=None) -> dict:
@@ -2848,8 +2895,14 @@ class PreviewWorkspace:
                 raise ValueError(
                     "Niejednoznaczny identyfikator :ID obiektu. "
                     "Edycja węzła została zablokowana, aby nie zmienić innego kodu.")
+            if is_line_node_object(obj):
+                if (type(snap_radius) not in (int,float) or not isfinite(snap_radius)
+                        or not 0<=snap_radius<=50):
+                    raise ValueError("Nieprawidłowy promień przyciągania.")
+                return self._edit_line_node(fid,obj,"move",index,shared,x=x,y=y,
+                                            snap_radius=snap_radius,follow=follow)
             if not obj.uid or not obj.is_closed or len(obj.points) < 4:
-                raise ValueError("Można przesuwać tylko węzły zamkniętych poligonów z ID.")
+                raise ValueError("Można przesuwać węzły zamkniętych poligonów lub obsługiwanych linii z ID.")
             if index not in obj.vertex_indices:
                 raise ValueError("Węzeł poza zakresem poligonu lub punkt domykający.")
             if (type(snap_radius) not in (int, float) or
@@ -3015,8 +3068,11 @@ class PreviewWorkspace:
             if (not obj.uid or self._uid_counts.get(obj.uid) != 1 or
                     self._doc.by_id.get(obj.uid) is not obj):
                 raise ValueError("Niejednoznaczny lub brakujący :ID poligonu.")
+            if is_line_node_object(obj):
+                return self._edit_line_node(fid,obj,"insert",segment_index,shared,x=x,y=y,
+                                            edge_radius=edge_radius)
             if not obj.is_closed or len(obj.points) < 4:
-                raise ValueError("Dwuklik działa tylko na zamkniętych poligonach.")
+                raise ValueError("Dwuklik działa na zamkniętych poligonach i obsługiwanych liniach.")
             if segment_index not in obj.vertex_indices:
                 raise ValueError("Wskazana krawędź nie należy do konturu poligonu.")
             a, b = obj.points[segment_index:segment_index + 2]
@@ -3158,6 +3214,8 @@ class PreviewWorkspace:
             if (not obj.uid or self._uid_counts.get(obj.uid) != 1 or
                     self._doc.by_id.get(obj.uid) is not obj):
                 raise ValueError("Niejednoznaczny identyfikator :ID obiektu.")
+            if is_line_node_object(obj):
+                return self._edit_line_node(fid,obj,"delete",index,shared)
             if not obj.is_closed or index not in obj.vertex_indices:
                 raise ValueError("Wskaż istniejący węzeł zamkniętego poligonu.")
             selected = obj.points[index]
@@ -4387,6 +4445,8 @@ class PreviewWorkspace:
                 raise LookupError("Nie znaleziono obiektu.") from exc
             obj = entry.obj
             fields = _inspector_fields(obj)
+            line_info=node_info(obj)
+            point_limit=MAX_LINE_NODES if line_info else 500
             settlement = {}
             if obj.code == "5216":
                 try:
@@ -4400,14 +4460,15 @@ class PreviewWorkspace:
                 "fields": fields,
                 "pointCount": len(obj.points),
                 "points": [{"x": p.x, "y": p.y, "type": p.point_type}
-                           for p in obj.points[:500]],
+                           for p in obj.points[:point_limit]],
                 "areaM2": obj.area_m2,
                 "closed": obj.is_closed,
                 "style": {"dash": self._style(entry).get("dash") or [],
                           "stroke": self._style(entry).get("stroke"),
                           "dashCodeOverride":isinstance(self._styles.get("code:"+obj.code,{}).get("dash"),list)},
-                "geometryTruncated": len(obj.points) > 500,
+                "geometryTruncated": len(obj.points) > point_limit,
                 "vertexParts":[ring[:-1] for ring in obj.ring_indices] if len(obj.points)<=500 else [],
+                **(line_info or {}),
                 "editableFields": [key for key in LABEL_FIELDS if key in fields]
                                   if obj.uid else [],
                 "revision": self._revision,

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from shapely.geometry import LineString, MultiPoint, Point
-from shapely.ops import polygonize, snap, unary_union
+from shapely.ops import polygonize_full, snap, unary_union
 from shapely.errors import GEOSException
 from shapely.strtree import STRtree
 from .geometry_6a import geometry_of
@@ -42,7 +42,7 @@ def _label_center(obj):
             LineString(points).interpolate(.5,normalized=True))
 
 
-def boundary_areas(doc):
+def boundary_areas(doc,*,with_diagnostics=False):
     """Return bounded faces, the derived lines, and the 6900 labels.
 
     Endpoint anchors may insert a nearly coincident vertex into a line,
@@ -63,7 +63,8 @@ def boundary_areas(doc):
             if not line.is_closed:
                 anchors.extend((line.coords[0],line.coords[-1]))
     if not lines:
-        return [],[],[]
+        result=([],[],[])
+        return (*result,{"boundaries":0,"danglingSegments":0,"cutSegments":0,"invalidRings":0}) if with_diagnostics else result
     if len(anchors)>10000:
         raise ValueError("Za dużo końców linii 5214 (limit 10 000).")
     if anchors:
@@ -71,7 +72,9 @@ def boundary_areas(doc):
         lines=[(obj,snap(line,reference,BOUNDARY_TOLERANCE)) for obj,line in lines]
     try:
         network=unary_union([line for _,line in lines])
-        faces=[face for face in polygonize(network)
+        parts=list(network.geoms) if hasattr(network,"geoms") else [network]
+        polygons,cuts,dangles,invalid=polygonize_full(parts)
+        faces=[face for face in polygons.geoms
                if face.is_valid and not face.is_empty and face.area>0.000001]
         if len(faces)>512 or sum(len(f.exterior.coords)+sum(len(r.coords) for r in f.interiors)
                                   for f in faces)>200000:
@@ -79,7 +82,11 @@ def boundary_areas(doc):
         faces.sort(key=lambda f:(f.bounds,-f.area,f.wkb))
         labels=[(obj,_label_center(obj)) for obj in doc.objects
                 if obj.code=="6900" and obj.points and obj.fields.get("TX","").strip()]
-        return faces,lines,labels
+        diagnostics={"boundaries":len({id(obj) for obj,_ in lines}),
+                     "danglingSegments":len(dangles.geoms),"cutSegments":len(cuts.geoms),
+                     "invalidRings":len(invalid.geoms)}
+        result=(faces,lines,labels)
+        return (*result,diagnostics) if with_diagnostics else result
     except GEOSException as exc:
         raise ValueError("Nie można odczytać geometrii sieci 5214.") from exc
 
@@ -136,7 +143,7 @@ def area_report(doc):
     Whole divisions are selectable; crossing ones are reported separately
     rather than silently split or selected in two regions.
     """
-    faces,lines,labels=boundary_areas(doc)
+    faces,lines,labels,diagnostics=boundary_areas(doc,with_diagnostics=True)
     shapes=[]
     fids=[]
     invalid=0
@@ -154,17 +161,33 @@ def area_report(doc):
             if len(shapes)>20000:
                 raise ValueError("Za dużo wydzieleń 5310 do przypisania (limit 20 000).")
     index=STRtree(shapes) if shapes else None
-    rows=[]
-    for i,face in enumerate(faces):
-        inside=[]
-        crossing=[]
-        if index is not None:
+    membership={}
+    # Imported lines and 5310 can differ by millimetres. Treat a tiny
+    # boundary sliver as belonging to the single region covering the
+    # polygon within the same 5 mm tolerance. Never assign to two regions.
+    if index is not None:
+        for i,face in enumerate(faces):
+            buffered=face.buffer(BOUNDARY_TOLERANCE)
             for j in sorted(map(int,index.query(face,predicate="intersects"))):
                 shape=shapes[j]
-                if face.covers(shape):
-                    inside.append(fids[j])
-                elif face.intersection(shape).area>1e-6:
-                    crossing.append(fids[j])
+                area=face.intersection(shape).area
+                if area<=1e-6:
+                    continue
+                rank=2 if face.covers(shape) else 1 if area>shape.area*.5 and buffered.covers(shape) else 0
+                membership.setdefault(j,[]).append((i,rank))
+    insides=[[] for _ in faces];crossings=[[] for _ in faces]
+    for j,candidates in membership.items():
+        best=max(rank for _,rank in candidates)
+        choices=[i for i,rank in candidates if rank==best]
+        if best and len(choices)==1:
+            insides[choices[0]].append(fids[j])
+        else:
+            for i,_ in candidates:
+                crossings[i].append(fids[j])
+    rows=[]
+    for i,face in enumerate(faces):
+        inside=insides[i]
+        crossing=crossings[i]
         matched=_face_labels(face,labels)
         numbers=sorted({obj.fields["TX"].strip() for obj,_ in matched})
         suggestions=_face_numbers(face,lines)
@@ -178,7 +201,7 @@ def area_report(doc):
                      "suggestions":suggestions,"divisionIds":inside,
                      "crossingIds":crossing})
     return {"areas":rows,"invalidDivisions":invalid,
-            "toleranceM":BOUNDARY_TOLERANCE}
+            "toleranceM":BOUNDARY_TOLERANCE,"diagnostics":diagnostics}
 
 
 def placement_in_area(doc,area_id,text):
