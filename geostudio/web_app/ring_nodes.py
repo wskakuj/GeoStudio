@@ -6,7 +6,7 @@ Called within the workspace's atomic history transaction.
 """
 from __future__ import annotations
 
-from math import isfinite
+from math import isfinite, hypot, gcd
 from shapely.geometry import Polygon
 from shapely.errors import GEOSException
 
@@ -37,6 +37,85 @@ def _relation(a,b):
 def _depth(shapes,i):
     return sum(_relation(other,shapes[i])=="contains"
                for j,other in enumerate(shapes) if j!=i)
+
+
+def shared_5310_insert_plan(obj,index,projected,candidates):
+    """Return one MAP-grid point and real coincident neighbor edges.
+
+    Test source geometry before rounding. A nearby parallel edge, a
+    transverse crossing, or a point-only contact isn't a shared border.
+    Never join a hidden P0 bridge. On partially shared diagonal edges a
+    rounded point must remain on the original straight line, otherwise
+    independently splitting differently sized segments creates a sliver.
+    """
+    eps=1e-6  # numeric tolerance, far below the native 1 mm grid
+    a,b=obj.points[index:index+2]
+    dx,dy=b.x-a.x,b.y-a.y
+    size=hypot(dx,dy)
+    if size<=eps:
+        raise ValueError("Nieprawidłowa krawędź poligonu.")
+    def along(x,y):
+        return ((x-a.x)*dx+(y-a.y)*dy)/size
+    def offset(x,y):
+        return abs((x-a.x)*dy-(y-a.y)*dx)/size
+    at=along(*projected)
+    matched=[]
+    for other in candidates:
+        if other is obj or other.code!="5310" or not other.is_closed:
+            continue
+        for i in other.vertex_indices:
+            c,d=other.points[i:i+2]
+            if c.point_type==0 or offset(c.x,c.y)>eps or offset(d.x,d.y)>eps:
+                continue
+            lo,hi=sorted((along(c.x,c.y),along(d.x,d.y)))
+            lo,hi=max(0.,lo),min(size,hi)
+            if hi-lo>eps and lo-.0015<=at<=hi+.0015:
+                matched.append((other,i,c,d,lo,hi))
+    px,py=(round(v,3) for v in projected)
+    if not matched:
+        return (px,py),[]
+    # Reuse an existing, truly coincident neighbor vertex instead of
+    # inserting a second point within millimetres of it.
+    existing={(p.x,p.y) for _,_,c,d,_,_ in matched for p in (c,d)
+              if hypot(p.x-projected[0],p.y-projected[1])<=.0015
+              and eps<along(p.x,p.y)<size-eps}
+    if len(existing)>1:
+        raise ValueError("Niejednoznaczne istniejące węzły na wspólnej granicy 5310.")
+    if existing:
+        px,py=next(iter(existing))
+        if (px,py)!=(round(px,3),round(py,3)):
+            raise ValueError("Wspólny węzeł ma dokładność większą niż zapis MAP.")
+    # Full coincident edges may both take the same rounded coordinate.
+    # For differently sized edges require an exactly collinear grid point.
+    full=all({(c.x,c.y),(d.x,d.y)}=={(a.x,a.y),(b.x,b.y)}
+             for _,_,c,d,_,_ in matched)
+    if not full and offset(px,py)>eps:
+        ax,ay,bx,by=(round(v*1000) for v in (a.x,a.y,b.x,b.y))
+        if (a.x,a.y,b.x,b.y)!=(ax/1000,ay/1000,bx/1000,by/1000):
+            raise ValueError("Nie można bezpiecznie zaokrąglić wspólnej granicy 5310.")
+        g=gcd(abs(bx-ax),abs(by-ay))
+        step=round(at/size*g)
+        qx=(ax+step*((bx-ax)//g))/1000
+        qy=(ay+step*((by-ay)//g))/1000
+        if not 0<step<g or hypot(qx-projected[0],qy-projected[1])>.006:
+            raise ValueError("Brak punktu siatki MAP na wspólnym odcinku. Wskaż istniejący węzeł lub inne miejsce.")
+        px,py=qx,qy
+    if min(hypot(px-a.x,py-a.y),hypot(px-b.x,py-b.y))<.006:
+        raise ValueError("Kliknięto zbyt blisko istniejącego węzła.")
+    plan={}
+    for other,i,c,d,lo,hi in matched:
+        t=along(px,py)
+        if not lo-eps<=t<=hi+eps and (px,py) not in ((c.x,c.y),(d.x,d.y)):
+            raise ValueError("Punkt poza rzeczywistą wspólną granicą 5310.")
+        if (px,py) in ((c.x,c.y),(d.x,d.y)):
+            continue
+        if min(hypot(px-c.x,py-c.y),hypot(px-d.x,py-d.y))<.006:
+            raise ValueError("Kliknięto zbyt blisko węzła sąsiedniego wydzielenia.")
+        key=id(other)
+        if key in plan:
+            raise ValueError("Niejednoznaczna krawędź wspólna kodu 5310.")
+        plan[key]=(other,i)
+    return (px,py),list(plan.values())
 
 
 def enclave_neighbors(doc,obj,index,candidates):

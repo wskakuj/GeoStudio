@@ -87,18 +87,88 @@ def test_doubleclick_insert_shared_5310_edges_but_never_5220():
     assert redone.by_id["A"].points[2].y == 4
 
 
-def test_when_shared_disabled_only_active_polygon_gains_a_vertex():
+def test_5310_insert_is_automatic_even_with_shared_switch_off():
     source = fixture_map()
     ws = get_ws(source)
     result = ws.insert_vertex(
         "f0", 1, 10, 4, shared=False, edge_radius=0, **auth(ws))
-    assert result["insertedSameCodeVertices"] == 0
-    assert result["affected"] == ["A"]
+    assert result["insertedSameCodeVertices"] == 1
+    assert result["affected"] == ["A", "B"]
     original = GeoMap(source)
     updated = GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
-    assert len(updated.by_id["A"].points) == len(original.by_id["A"].points) + 1
-    assert records(original, "B") == records(updated, "B")
+    for uid in ("A","B"):
+        assert len(updated.by_id[uid].points)==len(original.by_id[uid].points)+1
+        assert (10,4) in [(p.x,p.y) for p in updated.by_id[uid].points]
+        assert original.by_id[uid].fields==updated.by_id[uid].fields
+        assert original.by_id[uid].area_m2==updated.by_id[uid].area_m2
     assert records(original, "C") == records(updated, "C")
+    ws.step_history("undo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==source
+
+
+def test_other_codes_keep_explicit_shared_switch():
+    source=(MapBuilder()
+        .object("5216","A",{},[(0,0),(10,0),(10,10),(0,10)])
+        .object("5216","B",{},[(10,0),(20,0),(20,10),(10,10)]).build())
+    for shared in (False,True):
+        ws=get_ws(source)
+        result=ws.insert_vertex("f0",1,10,4,shared=shared,**auth(ws))
+        assert result["insertedSameCodeVertices"]==int(shared)
+        assert result["affected"]==(["A","B"] if shared else ["A"])
+
+
+def test_partial_shared_edge_ignores_close_parallel_and_crossing():
+    source=(MapBuilder()
+        .object("5310","A",{"A1":"70a"},[(0,0),(10,0),(10,20),(0,20)])
+        .object("5310","B",{"A1":"70b"},[(10,2),(20,2),(20,8),(10,8)])
+        # Only a one-millimetre gap: not a real shared edge.
+        .object("5310","GAP",{},[(10.001,2),(21,2),(21,8),(10.001,8)])
+        .object("5310","CROSS",{},[(5,5),(15,5),(15,6),(5,6)])
+        .object("5216","PARCEL",{},[(10,0),(30,0),(30,20),(10,20)])
+        .build())
+    from geostudio.web_app.geometry_6a import geometry_of
+    ws=get_ws(source)
+    report=ws.insert_vertex("f0",1,10,5,shared=False,**auth(ws))
+    assert report["affected"]==["A","B"]
+    before=GeoMap(source)
+    after=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
+    for uid in ("A","B"):
+        assert (10,5) in [(p.x,p.y) for p in after.by_id[uid].points]
+        assert geometry_of(after.by_id[uid]).equals(geometry_of(before.by_id[uid]))
+    for uid in ("GAP","CROSS","PARCEL"):
+        assert records(before,uid)==records(after,uid)
+    ws.step_history("undo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==source
+
+
+def test_partial_diagonal_uses_exact_grid_and_rejects_impossible_split():
+    # Partial shared diagonal y=x. A different size of edge must not create
+    # a tiny kink/gap when rounded.
+    source=(MapBuilder()
+        .object("5310","A",{},[(0,0),(10,10),(0,10)])
+        .object("5310","B",{},[(2,2),(8,8),(8,2)])
+        .build())
+    ws=get_ws(source)
+    result=ws.insert_vertex("f0",0,5.0004,5.0004,shared=False,**auth(ws))
+    assert result["affected"]==["A","B"]
+    assert result["newVertex"]=={"x":5.0,"y":5.0}
+    after=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
+    for uid in ("A","B"):
+        assert (5.,5.) in [(p.x,p.y) for p in after.by_id[uid].points]
+
+
+def test_auto_insert_reuses_existing_neighbor_vertex():
+    source=(MapBuilder()
+        .object("5310","A",{},[(0,0),(10,0),(10,10),(0,10)])
+        .object("5310","B",{},[(10,0),(20,0),(20,10),(10,10),(10,4)])
+        .build())
+    ws=get_ws(source)
+    result=ws.insert_vertex("f0",1,10,4.0006,shared=False,**auth(ws))
+    assert result["newVertex"]=={"x":10.,"y":4.}
+    assert result["affected"]==["A"]
+    after=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
+    assert records(GeoMap(source),"B")==records(after,"B")
+    assert (10.,4.) in [(p.x,p.y) for p in after.by_id["A"].points]
 
 
 def test_pixel_offset_is_projected_on_selected_edge_not_on_5220():
@@ -170,7 +240,7 @@ def test_web_api_add_vertex_then_undo_without_mutating_uploaded_map():
         status = client.post("/api/map", content=raw, headers={
             **headers, "X-Map-Name": "original.MAP"}).json()
         resp = client.post("/api/object/f0/vertices", headers=headers, json={
-            "segmentIndex": 1, "x": 10, "y": 4, "shared": True,
+            "segmentIndex": 1, "x": 10, "y": 4, "shared": False,
             "edgeRadius": .1,
             "documentToken": status["documentToken"], "revision": 0})
         assert resp.status_code == 200, resp.text
@@ -203,3 +273,4 @@ def test_browser_inserts_only_on_current_polygon_edge_in_P_mode():
     assert "/vertices" in js
     assert "state.tool===\"nodes\"&&closestEditableSegment(p)" in js
     assert "sourceCode!==code" in js
+    assert "także w sąsiednich wydzieleniach 5310 (automatycznie)" in js
