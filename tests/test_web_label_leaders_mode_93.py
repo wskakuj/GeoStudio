@@ -25,5 +25,6 @@ def test_q_and_w_flip_the_side():
 
 
 def test_escape_leaves_leader_mode():
-    assert 'matchShortcut(ev,"cancel")&&state.leaderMode' in JS
+    assert 'action==="cancel"&&state.leaderMode' in JS
+    assert 'resetTransientDrags();leaveLeaderMode();' in JS
     assert 'inform("Tryb wysięgników wyłączony.");' in JS
