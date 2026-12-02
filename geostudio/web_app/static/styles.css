@@ -2981,3 +2981,18 @@ body[data-theme="light"] .digitize-panel .digitize-error{color:#b42328;}
 .fast-draw-dialog select{width:100%;min-height:34px;background:var(--ui-input);color:var(--ui-ink);border:1px solid var(--ui-edge);border-radius:6px;padding:6px;}
 
 #digitize-panel{pointer-events:auto;}
+
+/* Compact object-local editor/menu: clamped to the viewport, both themes. */
+.map-quick-popup{position:fixed;z-index:90;width:min(280px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:8px;background:var(--ui-panel,var(--side));color:var(--ui-ink,var(--text));border:1px solid var(--ui-edge,var(--divider));border-radius:11px;box-shadow:0 10px 32px var(--ui-shadow,#0005);font-size:12px;pointer-events:auto;}
+.map-quick-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:5px 7px 8px;border-bottom:1px solid var(--ui-edge,var(--divider));margin-bottom:5px;}
+.map-quick-title{min-width:0;display:grid;gap:3px;overflow-wrap:anywhere;}
+.map-quick-title strong{font-size:13px;font-weight:650;}
+.map-quick-title small,.map-quick-status{color:var(--ui-muted,var(--muted));font-size:11px;overflow-wrap:anywhere;}
+.map-quick-close{width:26px;height:26px;flex-shrink:0;border:0;border-radius:6px;color:inherit;background:transparent;font-size:19px;line-height:1;}
+.map-quick-item{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;border-radius:6px;padding:8px 9px;font-size:12px;}
+.map-quick-item:hover,.map-quick-close:hover{background:var(--ui-hover,var(--side-soft));}
+.map-quick-form{display:grid;gap:8px;padding:3px 6px 5px;}
+.map-quick-field{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;gap:7px;font-weight:600;}
+.map-quick-field input{width:100%;min-width:0;min-height:32px;padding:5px 7px;border:1px solid var(--ui-edge,var(--divider));border-radius:6px;background:var(--ui-input,var(--side-soft));color:var(--ui-ink,var(--text));font-weight:400;}
+.map-quick-actions{display:flex;justify-content:flex-end;gap:6px;}
+.map-quick-actions .button{padding:7px 11px;}
