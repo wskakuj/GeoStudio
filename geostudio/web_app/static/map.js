@@ -6233,7 +6233,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       :"Wspólne węzły: wyłączone";
     $("geometry-help").textContent=shortcutLabel("nodes")+" · Aktywny kod: "+code+
       ". Środkowy przycisk myszy lub "+shortcutLabel("deleteContext")+" usuwa węzeł; przeciągnij, żeby przesunąć; "+
-      "dwuklik na krawędzi dodaje węzeł. "+
+      "Dwuklik na krawędzi dodaje węzeł"+(code==="5310"?" także w sąsiednich wydzieleniach 5310 (automatycznie)":"")+". "+
       (state.detail?.lineNodeEditable?"Linia musi zachować co najmniej dwa węzły; wspólne węzły zachowują połączenia tego samego kodu. ":
         "Pusty trójkątny otwór zniknie po usunięciu węzła; gdy zaznaczona enklawa ma trzy węzły, kolejne usunięcie węzła usuwa ją i wypełnia otwór. ")+link+". Inne kody bez zmian.";
   }

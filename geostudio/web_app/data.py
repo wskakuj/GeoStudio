@@ -33,7 +33,7 @@ from geostudio.web_app.geometry_6a import (polygon_of, geometry_of, visible_diff
     shape_parts, split_simple, merge_simple, merge_multipart, rings_from_shape,
     creation_overlap)
 from geostudio.web_app.ring_nodes import (enclave_neighbors, enclave_collapse_target,
-    edit_multipart, before_shapes, validate_added_area)
+    edit_multipart, before_shapes, validate_added_area, shared_5310_insert_plan)
 from geostudio.interactions import find_snap, closest_point_on_edge, polygon_is_valid
 from .line_nodes import (is_line_node_object, node_info, source_position,
                          line_plan, apply_line_plan, MAX_LINE_NODES)
@@ -3317,10 +3317,10 @@ class PreviewWorkspace:
                       edge_radius: float = 0.0) -> dict:
         """Insert a P record on the selected polygon edge (double click).
 
-        If shared topology is requested, split precisely coincident edges of
-        OTHER SAME-CODE closed polygons in the SAME transaction. 5220 or any
-        unrelated code must stay byte-identical. No vertex is invented off
-        the selected edge; only its orthogonal projection can be inserted.
+        For 5310, split genuinely shared edges automatically. Other codes
+        retain the explicit shared switch and existing enclave handling.
+        All affected polygons are edited in one history transaction; no
+        unrelated code or hidden P0 connector is changed.
         """
         with self._lock:
             if self._doc is None or self._history is None:
@@ -3355,6 +3355,7 @@ class PreviewWorkspace:
             px, py = closest_point_on_edge(x, y, a.x, a.y, b.x, b.y)
             if hypot(px - x, py - y) > max(0.002, edge_radius):
                 raise ValueError("Kliknij bezpośrednio na krawędzi poligonu.")
+            projected=(px,py)
             px, py = round(px, 3), round(py, 3)
             # Native precision is 1 mm. Avoid splitting at endpoints or
             # creating duplicate P records that are nearly coincident.
@@ -3362,9 +3363,18 @@ class PreviewWorkspace:
                    hypot(px - b.x, py - b.y)) < 0.006:
                 raise ValueError("Kliknięto zbyt blisko istniejącego węzła.")
             neighbors = []
-            enclave=enclave_neighbors(self._doc,obj,segment_index,
-                self._index.nearby(px,py,.002))
-            if shared or enclave:
+            nearby=self._index.nearby(px,py,.01)
+            enclave=enclave_neighbors(self._doc,obj,segment_index,nearby)
+            if obj.code=="5310":
+                (px,py),plan=shared_5310_insert_plan(obj,segment_index,projected,nearby)
+                for other,i in plan:
+                    if (not other.uid or self._uid_counts.get(other.uid)!=1 or
+                            self._doc.by_id.get(other.uid) is not other):
+                        raise ValueError("Niejednoznaczny identyfikator sąsiedniego wydzielenia.")
+                    neighbors.append((other.uid,i))
+                # Keep reports deterministic even across spatial-index tiles.
+                neighbors.sort(key=lambda pair:self._doc.by_id[pair[0]].start)
+            elif shared or enclave:
                 # This checks the SOURCE geometry, not potentially altered
                 # indexes. One candidate edge per neighbor or abort.
                 for other in self._doc.objects:
@@ -3406,6 +3416,13 @@ class PreviewWorkspace:
                         edit_multipart(self._doc,uid,insert=(edge_index,[(px,py)]))
                     else:
                         self._doc.insert_polygon_vertex(uid, edge_index, px, py)
+                if obj.code=="5310":
+                    # The simple-ring writer projects again before rounding.
+                    # Never commit even a 1 mm discrepancy between records.
+                    for uid,edge_index in [(obj.uid,segment_index),*neighbors]:
+                        inserted=self._doc.by_id[uid].points[edge_index+1]
+                        if (inserted.x,inserted.y)!=(px,py):
+                            raise ValueError("Nie można zapisać identycznych współrzędnych wspólnego węzła 5310.")
                 validate_added_area(self._doc,before,obj.code)
                 if self._foreign_code_digest(self._doc, obj.code) != foreign_before:
                     raise ValueError(
