@@ -1016,7 +1016,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         try:
             return await run_in_threadpool(state.digitize_empty,payload.get("point"),
                 payload.get("codes"),document_token=payload.get("documentToken"),
-                revision=payload.get("revision"))
+                revision=payload.get("revision"),previous_points=payload.get("previousPoints"))
         except RuntimeError as exc:
             raise HTTPException(409,str(exc)) from exc
         except (ValueError,TypeError) as exc:
