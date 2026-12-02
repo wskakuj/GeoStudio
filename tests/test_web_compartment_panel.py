@@ -50,10 +50,11 @@ const api=(url,options)=>new Promise((resolve,reject)=>pending.push({url,options
 const ctx={save(){},restore(){},fill(){},stroke(){}};
 const ui=new Function("$","state","document","display","reconHa","api","requestDraw","scheduleViewport",
  "setTool","updateSelectionCount","selectFeature","inform","ctx","addPath","boundsFromViewport","isInView","containsPoint",
+ "shortcutSuffix","matchShortcut",
  part+";return {compartmentCurrent,invalidateCompartmentAreas,refreshCompartmentAreas,focusCompartmentArea,selectCompartmentDivisions,renderCompartmentAreas,drawCompartmentAreas,pickCompartmentArea,setCompartmentIsolation,compartmentA1Suggestion,compartmentA1Current,changeCompartmentA1};")(
  $,state,{createElement:element},String,n=>(n/10000).toFixed(4),api,()=>{},()=>{},
  ()=>{},()=>{},async id=>{state.active=id;},()=>{},ctx,g=>paint.push(g),()=>[-100,-100,100,100],()=>true,
- (ring,x,y)=>x>Math.min(...ring.map(p=>p[0]))&&x<Math.max(...ring.map(p=>p[0]))&&y>Math.min(...ring.map(p=>p[1]))&&y<Math.max(...ring.map(p=>p[1])));
+ (ring,x,y)=>x>Math.min(...ring.map(p=>p[0]))&&x<Math.max(...ring.map(p=>p[0]))&&y>Math.min(...ring.map(p=>p[1]))&&y<Math.max(...ring.map(p=>p[1])),()=> " (F2)",(event,id)=>id==="renameCompartment"&&event.key==="F2");
 (async()=>{
  const old=ui.refreshCompartmentAreas();
  state.edit.revision=2;ui.invalidateCompartmentAreas();
