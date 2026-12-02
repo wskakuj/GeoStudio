@@ -141,7 +141,7 @@ def test_partial_shared_edge_ignores_close_parallel_and_crossing():
     assert ws.export_copy(auth(ws)["document_token"])[1]==source
 
 
-def test_partial_diagonal_uses_exact_grid_and_rejects_impossible_split():
+def test_partial_diagonal_uses_exact_grid():
     # Partial shared diagonal y=x. A different size of edge must not create
     # a tiny kink/gap when rounded.
     source=(MapBuilder()
@@ -155,6 +155,27 @@ def test_partial_diagonal_uses_exact_grid_and_rejects_impossible_split():
     after=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
     for uid in ("A","B"):
         assert (5.,5.) in [(p.x,p.y) for p in after.by_id[uid].points]
+
+
+def test_partial_shallow_diagonal_snaps_to_near_grid_or_rejects():
+    source=(MapBuilder()
+        .object("5310","A",{},[(0,0),(10,.2),(0,10)])
+        .object("5310","B",{},[(2,.04),(8,.16),(8,-2)])
+        .build())
+    from geostudio.web_app.geometry_6a import geometry_of
+    ws=get_ws(source)
+    result=ws.insert_vertex("f0",0,5.002,.10004,shared=False,**auth(ws))
+    assert result["newVertex"]=={"x":5.,"y":.1}
+    before=GeoMap(source)
+    after=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
+    for uid in ("A","B"):
+        assert (5.,.1) in [(p.x,p.y) for p in after.by_id[uid].points]
+        assert geometry_of(after.by_id[uid]).symmetric_difference(geometry_of(before.by_id[uid])).area<1e-9
+    ws=get_ws(source)
+    with pytest.raises(ValueError,match="siatki MAP"):
+        ws.insert_vertex("f0",0,5.013,.10026,shared=False,**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==source
+    assert not ws.editing_status()["canUndo"]
 
 
 def test_auto_insert_reuses_existing_neighbor_vertex():

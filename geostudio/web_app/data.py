@@ -3292,13 +3292,6 @@ class PreviewWorkspace:
                         else:
                             self._doc.insert_polygon_edge_path(uid,seg,path)
                         changes.setdefault(uid,{})
-                if obj.code=="5310":
-                    # The simple-ring writer projects again before rounding.
-                    # Never commit even a 1 mm discrepancy between records.
-                    for uid,edge_index in [(obj.uid,segment_index),*neighbors]:
-                        inserted=self._doc.by_id[uid].points[edge_index+1]
-                        if (inserted.x,inserted.y)!=(px,py):
-                            raise ValueError("Nie można zapisać identycznych współrzędnych wspólnego węzła 5310.")
                 validate_added_area(self._doc,before,obj.code)
                 if self._foreign_code_digest(self._doc, obj.code) != foreign_before:
                     raise ValueError(
@@ -3423,6 +3416,13 @@ class PreviewWorkspace:
                         edit_multipart(self._doc,uid,insert=(edge_index,[(px,py)]))
                     else:
                         self._doc.insert_polygon_vertex(uid, edge_index, px, py)
+                if obj.code=="5310":
+                    # The simple-ring writer projects again before rounding.
+                    # Never commit even a 1 mm discrepancy between records.
+                    for uid,edge_index in [(obj.uid,segment_index),*neighbors]:
+                        inserted=self._doc.by_id[uid].points[edge_index+1]
+                        if (inserted.x,inserted.y)!=(px,py):
+                            raise ValueError("Nie można zapisać identycznych współrzędnych wspólnego węzła 5310.")
                 validate_added_area(self._doc,before,obj.code)
                 if self._foreign_code_digest(self._doc, obj.code) != foreign_before:
                     raise ValueError(
