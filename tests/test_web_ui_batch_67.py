@@ -41,7 +41,8 @@ def test_block_buttons_renamed():
 
 
 def test_enter_finishes_line_and_link():
-    assert '["draw","cut","line","line-edit","link"].includes(state.tool)&&ev.key==="Enter"' in JS
+    assert 'action==="finishSketch"&&["draw","cut","line","line-edit","link"].includes(state.tool)' in JS
+    assert '"id":"finishSketch"' in JS and '"key":"Enter"' in JS
 
 
 def test_inspector_can_change_line_style():

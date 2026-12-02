@@ -420,7 +420,7 @@ def test_jump_restores_all_stores_and_keeps_redo(history, doc):
     final=list(doc.lines)
     assert history.jump(first)
     assert doc.lines==middle and history.can_redo and not history.is_dirty
-    assert doc.visual_styles["P1"]=={"color":"red"} and "P1" not in doc.label_positions
+    assert doc.visual_styles["P1"]=={"color":"red"} and doc.label_positions["P1"]=={"A2":[5.0,6.0]}
     assert history.jump(last) and doc.lines==final and doc.label_positions["P1"]=={"A1":[1,2]}
     assert history.jump(ROOT_STATE) and doc.lines==before
     assert not history.jump(ROOT_STATE)

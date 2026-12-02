@@ -2960,3 +2960,5 @@ body[data-theme] .inspector-line-heading h3,.inspector-line-heading h3{margin:0;
 .shortcut-small.button{padding:4px;min-height:32px;font-size:16px;}
 .shortcut-key:focus-visible,.shortcut-search:focus{outline:2px solid var(--ui-accent);outline-offset:1px;}
 @media(max-width:550px){.shortcut-row{grid-template-columns:minmax(0,1fr) minmax(96px,130px) 28px 28px;gap:4px;}.shortcut-content{padding:12px;}}
+
+#btn-shortcuts .header-icon,#tool-history .header-icon{width:20px;height:20px;flex-shrink:0;}

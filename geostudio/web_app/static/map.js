@@ -583,7 +583,7 @@
     await loadHistoryTimeline();
   }
   function renderHistoryTimeline(){
-    const list=$("history-rows");list.replaceChildren();
+    const list=$("history-rows"),scroll=list.scrollTop;list.replaceChildren();
     const report=historyReport;
     $("history-jump").disabled=historyLoading||state.editBusy||!report||
       historySelected===report.currentStateId||!report.states.some(r=>r.stateId===historySelected);
@@ -606,6 +606,7 @@
       });
       list.append(row);
     }
+    list.scrollTop=scroll;
   }
   async function loadHistoryTimeline(){
     if(historyLoading||!state.edit||!$("history-dialog").open)return;
@@ -625,8 +626,12 @@
     if(historyLoading||state.editBusy||!report||historySelected===report.currentStateId||
        report.documentToken!==state.edit?.documentToken||report.revision!==state.edit?.revision)return;
     historyLoading=true;renderHistoryTimeline();
-    try{await historyStep("jump",historySelected);}
-    finally{historyLoading=false;await loadHistoryTimeline();}
+    let restored=false;
+    try{restored=await historyStep("jump",historySelected);}
+    finally{
+      historyLoading=false;await loadHistoryTimeline();
+      if(!restored)$("history-status").textContent="Nie przywrócono stanu. Mapa pozostała bez zmian. Sprawdź komunikat programu.";
+    }
   }
   async function downloadNativeCutouts() {
     if(!state.meta||state.editBusy)return;
@@ -6947,7 +6952,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
           row.append(input,info);
         }else{
           row.type="button";row.disabled=busy;
-          row.title="Dwuklik lub F2 — zmień nazwę oddziału";
+          row.title="Dwuklik"+shortcutSuffix("renameCompartment")+" — zmień nazwę oddziału";
           const name=document.createElement("strong");
           name.textContent=compartmentName(area,i);
           row.append(name,info);
@@ -10339,6 +10344,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     const searchKey=$("layer-search")?.parentElement?.querySelector("kbd");
     if(searchKey){searchKey.textContent=shortcutBindings.layerSearch;searchKey.hidden=!shortcutBindings.layerSearch;}
     updateHistoryShortcutHints();
+    if($("labels-mode"))$("labels-mode").title="Tryb wysięgników"+shortcutSuffix("leaderMode")+"; zmiana strony: "+shortcutLabel("leaderLeft")+"/"+shortcutLabel("leaderRight");
     updateDeleteNodeButton();
     updateGeometryHelp();
   }
@@ -10368,7 +10374,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   function renderShortcutDialog(){
     if(!shortcutDraft)return;
     const q=$("shortcut-search").value.toLocaleLowerCase("pl-PL").trim();
-    const rows=$("shortcut-rows");rows.replaceChildren();
+    const rows=$("shortcut-rows"),scroll=rows.scrollTop;rows.replaceChildren();
     const conflicts=shortcutConflicts(shortcutDraft);
     $("shortcut-save").disabled=shortcutSaving||conflicts.size>0;
     $("shortcut-reset").disabled=shortcutSaving;$("shortcut-close").disabled=shortcutSaving;
@@ -10377,8 +10383,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       "Konflikt: ten sam skrót ma więcej niż jedna funkcja. Usuń lub zmień przypisanie.":
       shortcutCapture?"Naciśnij nowy skrót klawiszowy…":"Kliknij skrót, aby go zmienić; „×” usuwa przypisanie.";
     let group="";
-    const filtered=shortcutCatalog.filter(a=>
-      (a.label+" "+a.group+" "+(shortcutDraft[a.id]||"")).toLocaleLowerCase("pl-PL").includes(q));
+    const groups=[...new Set(shortcutCatalog.map(a=>a.group))];
+    const filtered=groups.flatMap(g=>shortcutCatalog.filter(a=>a.group===g&&
+      (a.label+" "+a.group+" "+(shortcutDraft[a.id]||"")).toLocaleLowerCase("pl-PL").includes(q)));
     for(const action of filtered){
       if(group!==action.group){
         group=action.group;
@@ -10402,6 +10409,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       row.append(name,key,clear,reset);rows.append(row);
     }
     if(!filtered.length){const empty=document.createElement("p");empty.textContent="Nie znaleziono funkcji.";rows.append(empty);}
+    rows.scrollTop=scroll;
   }
   function openShortcutDialog(){
     if(state.editBusy||editorStatus().unfinished)return inform("Zakończ bieżącą edycję przed zmianą skrótów.",true);
