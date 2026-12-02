@@ -27,7 +27,8 @@ def _workspace():
 def test_manual_create_offers_merge_by_a1():
     assert 'id="create-merge-a1"' in HTML
     assert "Scalaj po A1" in HTML
-    assert 'mergeSameA1:!!$("create-merge-a1")?.checked' in JS
+    assert 'mergeSameA1:!state.fillDraft&&!!$("create-merge-a1")?.checked' in JS
+    assert "fields,points:state.drawPoints.map(p=>p.slice()),mergeSameA1:false,cutContained:!fill" in JS
 
 
 def test_manual_create_reports_merge():

@@ -2979,6 +2979,5 @@ body[data-theme="light"] .digitize-panel .digitize-error{color:#b42328;}
 .fast-draw-dialog{width:min(535px,92vw);}
 .fast-draw-dialog .select-content{display:grid;gap:9px;}
 .fast-draw-dialog select{width:100%;min-height:34px;background:var(--ui-input);color:var(--ui-ink);border:1px solid var(--ui-edge);border-radius:6px;padding:6px;}
-#tool-follow-boundary .tool-glyph svg,#tool-fill-empty .tool-glyph svg,#tool-fast-draw .tool-glyph svg{width:24px;height:24px;}
 
 #digitize-panel{pointer-events:auto;}
