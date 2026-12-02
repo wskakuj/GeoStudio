@@ -1387,6 +1387,27 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError,TypeError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.get("/api/edit/history")
+    async def history_timeline(documentToken: str, revision: int):
+        try:
+            return await run_in_threadpool(state.history_timeline,
+                document_token=documentToken,revision=revision)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/edit/history/jump")
+    async def history_jump(request: Request):
+        payload=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.jump_history,payload.get("stateId"),
+                document_token=payload.get("documentToken"),revision=payload.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.post("/api/edit/{direction}")
     async def history_action(direction: str, request: Request):
         payload = await edit_payload(request)

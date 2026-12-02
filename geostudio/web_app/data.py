@@ -3543,6 +3543,28 @@ class PreviewWorkspace:
                 raise ValueError("Brak dokumentu do oznaczenia po odzyskaniu.")
             self._history.mark_recovered_unsaved()
 
+    def history_timeline(self, *, document_token, revision):
+        with self._lock:
+            self._require_edit(document_token,revision)
+            return {**self._history.timeline(),"documentToken":self._document_token,
+                    "revision":self._revision}
+
+    def jump_history(self, state_id, *, document_token, revision):
+        with self._lock:
+            self._require_edit(document_token,revision)
+            changed=self._history.jump(state_id)
+            if changed:
+                self._revision+=1
+                self._objects_preview_key=""
+                self._move_preview_key=""
+                self._bulk_preview_key=""
+                self._geometry_preview_key=""
+                self._replace_preview_key=""
+                self._literation_preview=None
+                self._compartment_a1_preview=None
+                self._trace_batch_preview=None
+            return {**self._editing_status(),"changed":changed,"selectedId":None}
+
     def step_history(self, direction: str, *, document_token: str,
                      revision: int) -> dict:
         with self._lock:

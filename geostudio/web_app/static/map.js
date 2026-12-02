@@ -137,6 +137,7 @@
     {name:"Edytuj atrybuty aktywnego obiektu", hint:"E", run:()=>toggleInspectorEdit(true)},
     {name:"Cofnij ostatnią zmianę", hint:"Ctrl+Z", run:()=>historyStep("undo")},
     {name:"Ponów zmianę", hint:"Ctrl+Y", run:()=>historyStep("redo")},
+    {name:"Historia edycji mapy",hint:"Historia",run:openHistoryDialog},
     {name:"Pobierz osobną kopię MAP", hint:"Ctrl+Shift+S", run:downloadMapCopy},
     {name:"Eksportuj PNG/JPG/TIFF/DXF/SHP lub drukuj mapę", hint:"Ctrl+P", run:openLayoutDialog},
     {name:"Awaryjna kopia MAP bez wycięć", hint:"Baza", run:downloadBaseMapCopy},
@@ -242,6 +243,7 @@
       selectedObjectIds().length!==1;
     $("tool-undo").disabled=state.editBusy||!state.edit.canUndo;
     $("tool-redo").disabled=state.editBusy||!state.edit.canRedo;
+    if($("tool-history"))$("tool-history").disabled=state.editBusy||!state.meta;
     $("tool-move-offset").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
     $("tool-copy").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
     $("tool-delete-objects").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
@@ -501,16 +503,18 @@
       updateEditState(state.edit);
     }
   }
-  async function historyStep(direction) {
+  async function historyStep(direction,targetState=null) {
     if(state.editBusy||!state.edit)return;
     if(direction==="undo"&&!state.edit.canUndo)return;
     if(direction==="redo"&&!state.edit.canRedo)return;
     state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
     try {
-      const response=await api("/api/edit/"+direction,{
+      const request=editRequestBody();
+      const response=await api(direction==="jump"?"/api/edit/history/jump":"/api/edit/"+direction,{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify(editRequestBody())
+        body:JSON.stringify(direction==="jump"?{...request,stateId:targetState}:request)
       });
+      if(response.documentToken!==state.edit?.documentToken)return false;
       updateEditState(response);
       if(response.changed) {
         if(Object.prototype.hasOwnProperty.call(response,"selectedId")){
@@ -521,11 +525,69 @@
           updateSelectionCount();
         }else await refreshEditedDocument(state.active);
         notifyHost();
-        inform(direction==="undo"?"Cofnięto zmianę w kopii.":"Ponowiono zmianę w kopii.");
+        inform(direction==="jump"?"Przywrócono wybrany stan mapy.":direction==="undo"?"Cofnięto zmianę w kopii.":"Ponowiono zmianę w kopii.");
       }
+      return true;
     }catch(error){
       inform("Nie można wykonać operacji historii: "+error.message,true);
-    }finally{state.editBusy=false;updateEditState(state.edit);}
+      return false;
+    }finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
+  }
+  let historyReport=null,historySelected=null,historyLoading=false;
+  async function openHistoryDialog(){
+    if(!state.meta||!state.edit||state.editBusy)return;
+    if(editorStatus().unfinished){
+      inform("Zakończ rozpoczętą edycję przed otwarciem historii.",true);return;
+    }
+    const modal=$("history-dialog");
+    if(!modal.open)modal.showModal();
+    await loadHistoryTimeline();
+  }
+  function renderHistoryTimeline(){
+    const list=$("history-rows");list.replaceChildren();
+    const report=historyReport;
+    $("history-jump").disabled=historyLoading||state.editBusy||!report||
+      historySelected===report.currentStateId||!report.states.some(r=>r.stateId===historySelected);
+    $("history-close").disabled=historyLoading;
+    if(!report)return;
+    $("history-status").textContent=display(report.states.length-1)+" dostępnych operacji · "+
+      (report.earlierStatesTrimmed?"Starsze stany usunięto zgodnie z limitem historii.":"Najstarszy stan: otwarcie mapy.");
+    for(const entry of report.states.slice().reverse()){
+      const row=document.createElement("button"),label=document.createElement("strong"),sub=document.createElement("span");
+      row.type="button";row.className="history-state-row";
+      row.disabled=historyLoading||state.editBusy;
+      row.setAttribute("aria-pressed",String(entry.stateId===historySelected));
+      row.dataset.current=String(entry.current);row.dataset.undone=String(entry.undone);
+      label.textContent=entry.label;
+      const date=entry.recordedAt?new Date(entry.recordedAt).toLocaleTimeString("pl-PL"):"";
+      sub.textContent=[date,entry.current?"Bieżący stan":"",entry.saved?"Zapisano na dysku":"",
+        entry.undone?"Do ponowienia":""].filter(Boolean).join(" · ");
+      row.append(label,sub);row.addEventListener("click",()=>{
+        historySelected=entry.stateId;renderHistoryTimeline();
+      });
+      list.append(row);
+    }
+  }
+  async function loadHistoryTimeline(){
+    if(historyLoading||!state.edit||!$("history-dialog").open)return;
+    const context=editRequestBody();
+    historyLoading=true;historyReport=null;renderHistoryTimeline();
+    $("history-status").textContent="Wczytywanie historii…";
+    try{
+      const report=await api("/api/edit/history?"+new URLSearchParams(context));
+      if(report.documentToken!==state.edit?.documentToken||report.revision!==state.edit?.revision)
+        throw Error("Mapa została zmieniona. Otwórz historię ponownie.");
+      historyReport=report;historySelected=report.currentStateId;
+    }catch(error){$("history-status").textContent=error.message;}
+    finally{historyLoading=false;renderHistoryTimeline();}
+  }
+  async function jumpHistorySelection(){
+    const report=historyReport;
+    if(historyLoading||state.editBusy||!report||historySelected===report.currentStateId||
+       report.documentToken!==state.edit?.documentToken||report.revision!==state.edit?.revision)return;
+    historyLoading=true;renderHistoryTimeline();
+    try{await historyStep("jump",historySelected);}
+    finally{historyLoading=false;await loadHistoryTimeline();}
   }
   async function downloadNativeCutouts() {
     if(!state.meta||state.editBusy)return;
@@ -10848,6 +10910,10 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   $("carto-catalog-filter").addEventListener("input",renderCartographyCatalog);
   link("tool-undo",()=>historyStep("undo"));
   link("tool-redo",()=>historyStep("redo"));
+  link("tool-history",openHistoryDialog);
+  link("history-jump",jumpHistorySelection);
+  link("history-close",()=>{if(!historyLoading)$("history-dialog").close();});
+  $("history-dialog").addEventListener("cancel",ev=>{if(historyLoading)ev.preventDefault();});
   link("btn-export",downloadMapCopy);
   link("btn-layout",openLayoutDialog);
   link("layout-close",()=>$("layout-dialog").close());
