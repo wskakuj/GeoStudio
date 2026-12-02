@@ -117,11 +117,11 @@ def test_magnet_applies_to_all_draw_tools_uses_actual_clicked_point_and_alt():
     assert "state.drawMagnet" in src
     assert 'link("tool-draw-snap",toggleDrawMagnet)' in src
     assert 'window.GeoStudioDrawingSnap' in src
-    # Magnes węzłów wzmocniony (16 px); krawędzie bez zmian (5 px), żeby
-    # nadal dało się wkreślać linie tuż obok istniejącej granicy.
-    assert "vertexPixels:16,edgePixels:5" in src
+    # Stronger manual polygon snapping; ordinary edge radius stays narrow.
+    assert "vertexPixels:polygon?28:16,edgePixels:5" in src
+    assert "intersectionPixels:20" in src
     assert "const candidates=state.features.filter(f=>isVisible(f)&&" in src
-    assert "const pad=20/Math.max(.000001,state.scale);" in src
+    assert "const pad=(polygon?38:22)/Math.max(.000001,state.scale);" in src
     assert "drawingSnapAt(world,ev.altKey)" in src
     assert '["draw","cut","line","line-edit"]' in src
     assert "renderScreenLabels(features);drawGcpMapMarkers();" in src
@@ -185,3 +185,24 @@ def test_regression_user_map_a1_a2_not_silently_removed_from_api():
     fields={l["field"]:l["text"] for l in features[0]["labels"]}
     assert fields=={"A1":"l","A2":"So120\nII-0.3"}
     assert ws.export_copy(ws.editing_status()["documentToken"])[1]==map_bytes
+
+
+def test_intersections_across_codes_and_strong_polygon_snap():
+    node_assertions(r"""
+const assert=require('node:assert/strict');
+const {snapPoint,segmentIntersection}=require('./drawing_snap.js');
+const line=(id,code,points)=>({id,code,geometry:[points],closed:false});
+const a=line('a','5214',[[-100,0],[100,0]]);
+const b=line('b','5216',[[0,-100],[0,100]]);
+const opt={scale:1,preferVertices:true,vertexPixels:28,edgePixels:5,intersections:true,intersectionPixels:20};
+let hit=snapPoint({x:8,y:4},[a,b],opt);
+assert.equal(hit.kind,'przecięcie');
+assert.deepEqual(hit.point,{x:0,y:0});
+assert.equal(hit.code,'5214 / 5216');
+assert.equal(snapPoint({x:8,y:4},[a,{...b,visible:false}],opt).kind,'krawędź');
+assert.equal(snapPoint({x:8,y:4},[a,b],{...opt,bypass:true}).kind,null);
+assert.equal(snapPoint({x:25,y:0},[line('c','5310',[[0,0],[100,0]])],opt).kind,'węzeł');
+assert.equal(segmentIntersection([0,0],[1,0],[2,-1],[2,1]),null);
+assert.equal(segmentIntersection([0,0],[10,0],[2,0],[4,0]),null);
+assert.deepEqual(segmentIntersection([500000,600000],[500010,600010],[500000,600010],[500010,600000]),{x:500005,y:600005});
+""")
