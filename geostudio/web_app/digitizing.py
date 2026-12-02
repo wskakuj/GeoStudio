@@ -121,12 +121,10 @@ def empty_face(doc,point,codes):
         for obj in doc.objects:
             if obj.code not in selected:
                 continue
-            if obj.code!="5214" and not obj.is_closed:
-                continue
             count+=len(obj.points)
             if count>MAX_NETWORK_POINTS:
                 raise ValueError("Sieć przekracza 200 000 punktów. Wypełnij obrys ręcznie lub wyłącz dodatkowe kody.")
-            if obj.code=="5310":
+            if obj.code=="5310" and obj.is_closed:
                 try:
                     shape=geometry_of(obj)
                 except (ValueError,GEOSException) as exc:

@@ -295,6 +295,7 @@ def test_manual_drawing_sends_cut_flag_but_raster_trace_does_not():
     from pathlib import Path
     script=(Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js").read_text("utf-8")
     manual=script[script.index("  function objectOperation("):script.index("  function invalidateObjectPreview(")]
-    assert "cutContained:true" in manual
-    assert script.count("cutContained:true")==1
+    assert "cutContained:!state.fillDraft" in manual
+    assert "cutContained:!fill" in script
+    assert "mergeSameA1:!state.fillDraft" in manual
     assert "clipRasterOverlap:true" in script

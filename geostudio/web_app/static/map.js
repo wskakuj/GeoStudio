@@ -238,6 +238,7 @@
     // Cached viewport geometry is scoped to an edit revision.
     if(state.edit&&(state.edit.revision!==status.revision||
        state.edit.documentToken!==status.documentToken)){
+      if(state.digitize)cancelDigitize();
       state.viewportFeatureCache.clear();
       state.localMapReady=false;
       state.inspectorCache?.clear();
@@ -253,7 +254,7 @@
     }
     if(state.edit&&state.edit.documentToken!==status.documentToken){
       if(state.digitize)cancelDigitize();
-      state.fillDraft=false;state.lastDrawAttributes=null;
+      state.fillDraft=false;state.lastDrawAttributes=null;state.digitizeBusy=false;
       if(state.blockRectPicking)cancelBlockRectangle();
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
@@ -3333,12 +3334,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       {onGeometry:resizeGcpCanvas});
     if(window.ResizeObserver)new ResizeObserver(resizeGcpCanvas).observe($("raster-gcp-canvas"));
   }
-  function finishDrawPolygon(forceManual=false) {
+  function finishDrawPolygon() {
     if(state.tool!=="draw"||state.editBusy||state.digitize||$("create-dialog").open)return;
     if(state.drawPoints.length<3){
       inform("Poligon wymaga minimum trzech różnych punktów.",true);return;
     }
-    if(!forceManual&&state.fastDraw?.mode&&state.fastDraw.mode!=="manual"&&
+    if(state.fastDraw?.mode&&state.fastDraw.mode!=="manual"&&
        (!state.fillDraft||state.fastDraw.code==="5310")){
       commitFastPolygon();return;
     }
@@ -3833,6 +3834,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     if(state.digitize)cancelDigitize();
     if(state.leaderMode)leaveLeaderMode();
+    activateRibbonTab("draw");
     setTool("draw");
     if(state.tool!=="draw")return;
     const start=mode==="boundary"&&state.drawPoints.length?state.drawPoints.at(-1).slice():null;
@@ -3950,7 +3952,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function updateFastDrawButton(){
     const b=$("tool-fast-draw");
     if(!b)return;
-    const fast=state.fastDraw?.mode!=="manual";
+    const fast=!!state.fastDraw?.mode&&state.fastDraw.mode!=="manual";
     b.classList.toggle("active",fast);b.setAttribute("aria-pressed",String(fast));
     b.title=fast?"Szybkie wkreślanie włączone · kliknij, aby zmienić":"Szybkie wkreślanie · ustawienia";
   }
@@ -3977,7 +3979,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const mode=$("fast-draw-mode").value;
     state.fastDraw={mode,code:$("fast-draw-code").value,a1:$("fast-draw-a1").value,a2:$("fast-draw-a2").value};
     $("fast-draw-dialog").close();updateFastDrawButton();
-    if(mode!=="manual"){setTool("draw");inform("Szybkie wkreślanie włączone. Zakończenie obrysu zapisuje poligon bez okna atrybutów.");}
+    if(mode!=="manual"){activateRibbonTab("draw");setTool("draw");inform("Szybkie wkreślanie włączone. Zakończenie obrysu zapisuje poligon bez okna atrybutów.");}
     else inform("Wrócono do wkreślania z oknem atrybutów.");
   }
   async function commitFastPolygon(){
@@ -4015,7 +4017,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
             state.fastDraw={...prefs,mode:"manual"};updateFastDrawButton();
             $("create-code").value=operation.code;
             $("create-a1").value=fields.A1||"";$("create-a2").value=fields.A2||"";
-            finishDrawPolygon(true);
+            finishDrawPolygon();
             $("create-summary").textContent="Nie zapisano automatycznie: "+failed.message+" Popraw atrybuty lub obrys.";
             inform("Szybkie wkreślanie zatrzymane: "+failed.message,true);
           }else inform("Nie udało się odświeżyć widoku: "+failed.message,true);

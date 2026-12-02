@@ -44,19 +44,20 @@
     const search=Math.max(releaseRadius,eRadius,iRadius)/scale;
     let vertex=null,edge=null,sticky=null,intersection=null,featureCount=0,segments=0;
     const nearbySegments=[];
+    const featureLimit=iRadius?512:120,segmentLimit=iRadius?30000:12000;
     for(const feature of features||[]) {
       if(feature.visible===false||!feature.geometry?.length)continue;
       const bbox=feature.bbox;
       if(bbox&&(world.x<bbox[0]-search||world.x>bbox[2]+search||
                 world.y<bbox[1]-search||world.y>bbox[3]+search))continue;
       // Work is capped even on >100k-point MAP at very low zoom.
-      if(++featureCount>120)break;
+      if(++featureCount>featureLimit)break;
       for(const part of feature.geometry) {
         if(!Array.isArray(part)||!part.length)continue;
         const closes=feature.closed&&part.length>2&&
           (part[0][0]!==part.at(-1)[0]||part[0][1]!==part.at(-1)[1]);
         for(let i=0;i<part.length+(closes?1:0);i++) {
-          if(++segments>12000)break;
+          if(++segments>segmentLimit)break;
           const p=part[i%part.length];
           if(!Array.isArray(p)||p.length<2||
              !Number.isFinite(p[0])||!Number.isFinite(p[1]))continue;
@@ -78,9 +79,9 @@
             edge={point:q,kind:"krawędź",code:feature.code,
                   targetId:feature.id,distancePx:eDist};
         }
-        if(segments>12000)break;
+        if(segments>segmentLimit)break;
       }
-      if(segments>12000)break;
+      if(segments>segmentLimit)break;
     }
     // Limit pair comparisons to the nearest 192 segments at crowded zooms.
     // Intersections are independent of GEO-MAP code and of existing P nodes.

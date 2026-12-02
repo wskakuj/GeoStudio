@@ -38,7 +38,7 @@ def test_boundary_open_and_closed_exact_native_vertices():
 def test_fill_uses_exact_intersections_and_preserves_existing_records():
     builder=MapBuilder()
     line(builder,"A",[(0,-5),(0,15)])
-    line(builder,"B",[(-5,10),(15,10)],"5216") # open 5216 not a parcel
+    line(builder,"B",[(-5,10),(15,10)],"5216") # not included in selected codes
     line(builder,"C",[(10,-5),(10,15)])
     line(builder,"D",[(-5,0),(15,0)])
     line(builder,"E",[(-5,10),(15,10)])
@@ -103,3 +103,79 @@ def test_digitizing_api_auth_and_revision():
         assert r.status_code==200,r.text
         assert r.json()["areaM2"]==100
         assert ws.editing_status()["revision"]==0
+
+
+def test_assisted_drawing_frontend_keeps_preview_read_only_and_remembers_attributes():
+    import shutil
+    import subprocess
+    from pathlib import Path
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    static=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
+    script=r"""
+const fs=require("node:fs"),assert=require("node:assert/strict");
+const js=fs.readFileSync(process.argv[1],"utf8");
+const part=js.slice(js.indexOf("  function digitizeCurrent(d)"),js.indexOf("  function magneticMove("));
+const elements=new Map(),requests=[],notices=[];
+const $=id=>{if(!elements.has(id))elements.set(id,{classList:{toggle(){}},checked:true,value:""});return elements.get(id);};
+const state={tool:"draw",meta:{},edit:{documentToken:"d",revision:0},
+  drawPoints:[[0,0],[1,0]],digitize:null,fastDraw:{mode:"manual",code:"5310"},
+  features:[{id:"f0",bbox:[0,-10,10,0]}],scale:1,pinned:new Set()};
+let next,finish=0,refresh=0,applied=false,fail=false;
+const api=async(path,args)=>{
+  const body=JSON.parse(args.body);requests.push({path,body});
+  if(next){const pending=next;next=null;return await pending;}
+  if(path==="/api/digitize/boundary")return {documentToken:"d",revision:0,paths:[
+    {code:"5214",points:[[1,0],[1,5],[6,5]],lengthM:10},
+    {code:"5214",points:[[1,0],[1,9],[6,9],[6,5]],lengthM:18}]};
+  if(path==="/api/digitize/empty")return {documentToken:"d",revision:state.edit.revision,
+    points:[[0,0],[0,2],[2,2],[2,0]],areaM2:4};
+  if(path==="/api/objects/preview"){
+    if(fail)throw Error("Brak numeru oddziału");
+    return {canApply:true,previewKey:"ok",assignedA1:"70"};
+  }
+  if(path==="/api/objects/apply"){applied=true;return {documentToken:"d",revision:state.edit.revision+1};}
+  throw Error(path);
+};
+const ui=new Function("state","$","display","inform","notifyHost","requestDraw","drawingAttributesOpen",
+ "gcpView","leaveLeaderMode","activateRibbonTab","setTool","drawingSnapAt","editRequestBody","isVisible","api",
+ "finishDrawPolygon","ctx","worldToScreen","addPath","updateEditState","refreshEditedDocument","updateSelectionCount",
+ part+";return {startBoundaryFollow,digitizeClick,acceptDigitize,startEmptyFill,cancelDigitize,nextDigitizePath,commitFastPolygon};")(
+ state,$,String,m=>notices.push(m),()=>{},()=>{},()=>false,{open:false},()=>{},()=>{},tool=>state.tool=tool,
+ world=>({kind:null,point:world}),()=>({...state.edit}),()=>true,api,()=>finish++,{},()=>{},()=>{},
+ result=>{state.edit=result;},async()=>{refresh++;},()=>{});
+(async()=>{
+ const original=JSON.stringify(state.drawPoints);
+ ui.startBoundaryFollow();await ui.digitizeClick({x:5,y:-6});
+ assert.equal(JSON.stringify(state.drawPoints),original);
+ assert.equal(state.digitize.paths.length,2);
+ ui.nextDigitizePath();ui.acceptDigitize();
+ assert.deepEqual(state.drawPoints,[[0,0],[1,0],[1,9],[6,9],[6,5]]);
+ assert.equal(state.digitize,null);
+ state.drawPoints=[];ui.startEmptyFill();await ui.digitizeClick({x:1,y:-1});
+ assert.deepEqual(state.drawPoints,[]);
+ ui.acceptDigitize();assert.equal(finish,1);
+ assert.equal(state.fillDraft,true);assert.equal(state.drawPoints.length,4);
+ state.fastDraw={mode:"auto",code:"5310",a1:"",a2:""};
+ await ui.commitFastPolygon();
+ assert.equal(applied,true);assert.equal(refresh,1);
+ assert.equal(state.lastDrawAttributes.a1,"70");
+ assert.deepEqual(state.drawPoints,[]);assert.equal(state.editBusy,false);
+ const write=requests.find(r=>r.path==="/api/objects/apply").body.operation;
+ assert.equal(write.autoCompartmentA1,true);assert.equal(write.mergeSameA1,false);
+ assert.equal(write.cutContained,false);
+ state.drawPoints=[[0,0],[0,2],[2,2]];fail=true;applied=false;
+ await ui.commitFastPolygon();
+ assert.equal(applied,false);assert.equal(finish,2);
+ assert.equal(state.fastDraw.mode,"manual");assert.equal(state.drawPoints.length,3);
+ state.drawPoints=[];ui.startEmptyFill();
+ let resolve;next=new Promise(r=>resolve=r);
+ const old=ui.digitizeClick({x:1,y:-1});ui.cancelDigitize();
+ resolve({documentToken:"d",revision:state.edit.revision,points:[[0,0],[0,2],[2,2]],areaM2:2});
+ await old;assert.equal(state.digitize,null);assert.deepEqual(state.drawPoints,[]);
+})().catch(err=>{console.error(err);process.exitCode=1;});
+"""
+    result=subprocess.run([node,"-e",script,str(static/"map.js")],
+                          capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr
