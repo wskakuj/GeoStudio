@@ -61,7 +61,8 @@ def test_soft3d_tool_coverage_and_unique_gradient_ids():
     floating = {key: value for key, value in parser.buttons.items()
                 if key.startswith("float-")}
     # 10 + „Łącznik” w szybkim przyborniku.
-    assert len(floating) == 11
+    assert len(floating) == 12
+    assert "float-follow-5310" in floating
     assert all(value["icons"] == 1 for value in floating.values())
     assert parser.buttons["btn-theme"]["icons"] == 2
     assert parser.buttons["btn-export"]["icons"] == 1
@@ -69,7 +70,7 @@ def test_soft3d_tool_coverage_and_unique_gradient_ids():
     # „Zapisz na oryginale mapy” usunięty (jego ikona trafiła do „Zapisz kopię
     # mapy”), a razem z zakładką Eksport zniknęły 4 ikony narzędzi.
     # 56 + dwa gradienty „Łącznika” (wstążka + przybornik) + „Skupienie”.
-    assert len(parser.gradients) == 67   # + trzy ikony wspomagania
+    assert len(parser.gradients) == 68   # + przełącznik podążania 5310
     assert "gs-soft3d-68" in parser.gradients
     assert "gs-soft3d-69" in parser.gradients
     assert "gs-soft3d-70" in parser.gradients
