@@ -298,5 +298,32 @@
     }
     return false;
   }
-  return {closestPointOnSegment,segmentIntersection,snapPoint,follow5310,pathCollision};
+  // Classify each committed edge exactly as the live preview would have
+  // classified it with its preceding draft. Scan candidate features once
+  // per changed draft, not once for every pointer move.
+  function draftCollisionSegments(draft,features){
+    const flags=Array(Math.max(0,draft.length-1)).fill(false);
+    if(!flags.length)return flags;
+    const box=[Math.min(...draft.map(p=>p[0])),Math.min(...draft.map(p=>p[1])),
+      Math.max(...draft.map(p=>p[0])),Math.max(...draft.map(p=>p[1]))];
+    const boxes=draft.slice(1).map((p,i)=>segmentBox(draft[i],p));
+    for(const f of features||[]){
+      if(f.code!=="5310"||!f.closed||!bboxHits(f.bbox,box))continue;
+      const rings=geometry(f);
+      if(!rings.length)continue;
+      let contained=pointLocation(draft[0],rings)===1;
+      for(let i=0;i<flags.length;i++){
+        if(!bboxHits(f.bbox,boxes[i])){
+          contained=false;
+          continue;
+        }
+        const info=segmentInterior(draft[i],draft[i+1],rings);
+        // An entirely internal prefix may be an intentional enclave.
+        if(info.inside&&!(contained&&info.strict))flags[i]=true;
+        contained=contained&&info.strict;
+      }
+    }
+    return flags;
+  }
+  return {closestPointOnSegment,segmentIntersection,snapPoint,follow5310,pathCollision,draftCollisionSegments};
 });
