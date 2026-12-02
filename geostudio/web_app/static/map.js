@@ -1272,9 +1272,15 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("find-dialog").showModal();
     $("find-value").focus();
   }
-  function openReplaceDialog(){
+  function openReplaceDialog(field=null,selection=null){
     if(!state.meta){inform("Najpierw otwórz mapę MAP.");return;}
+    state.replaceGroupContext=selection?{...editRequestBody(),ids:selection.slice()}:null;
     $("replace-scope").value="selection";
+    $("replace-scope").disabled=!!state.replaceGroupContext;
+    if(["A1","A2"].includes(field)){
+      $("replace-field").value=field;
+      $("replace-code").value="";$("replace-needle").value="";$("replace-replacement").value="";
+    }
     invalidateReplacePreview();
     $("replace-dialog").showModal();
     $("replace-needle").focus();
@@ -1378,6 +1384,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   async function previewReplacePhrase(){
     if(state.editBusy||!state.meta)return;
     invalidateReplacePreview();
+    if(state.replaceGroupContext&&(!quickGroupCurrent(state.replaceGroupContext)||$("replace-scope").value!=="selection")){
+      $("replace-summary").textContent="Zmieniono mapę lub zaznaczenie. Otwórz menu grupy ponownie.";return;
+    }
     const operation=replaceOperation();
     if(operation.scope==="selection"&&!operation.ids.length){
       $("replace-summary").textContent=
@@ -1424,6 +1433,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   async function applyReplacePhrase(ev){
     ev.preventDefault();
     if(!replacePreview||state.editBusy)return;
+    if(state.replaceGroupContext&&(!quickGroupCurrent(state.replaceGroupContext)||$("replace-scope").value!=="selection")){
+      invalidateReplacePreview();inform("Zmieniono mapę lub zaznaczenie. Otwórz menu grupy ponownie.",true);return;
+    }
     const current={...editRequestBody(),operation:replaceOperation()};
     if(JSON.stringify(current)!==JSON.stringify(replacePreview.request)){
       invalidateReplacePreview();
@@ -2601,7 +2613,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("bulk-samples").hidden=true;
     $("bulk-samples").replaceChildren();
   }
-  function openBulkEditor() {
+  function openBulkEditor(field=null,selection=null) {
     if(!state.meta||!state.edit||state.editBusy){
       inform("Najpierw otwórz mapę i wybierz obiekty.",true);return;
     }
@@ -2613,21 +2625,24 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       inform("Edycja zbiorowa obsługuje do 5 000 obiektów na raz. "+
         "Zawęź wybór przez Ctrl+H (A1/A2).",true);return;
     }
-    $("bulk-enable-a1").checked=false;
-    $("bulk-enable-a2").checked=false;
+    state.bulkGroupContext=selection?{...editRequestBody(),ids:selection.slice()}:null;
+    $("bulk-enable-a1").checked=field==="A1";
+    $("bulk-enable-a2").checked=field==="A2";
     $("bulk-value-a1").value="";
     $("bulk-value-a2").value="";
-    $("bulk-value-a1").disabled=true;
-    $("bulk-value-a2").disabled=true;
+    $("bulk-value-a1").disabled=field!=="A1";
+    $("bulk-value-a2").disabled=field!=="A2";
     $("bulk-selection-description").textContent=
       "Wybrano "+display(ids.length)+" obiektów z całej mapy. "+
       "Włącz A1 i/lub A2, aby nadać wartości wszystkim zaznaczonym obiektom. "+
       "Żaden plik źródłowy nie zostanie nadpisany.";
     invalidateBulkPreview();
     $("bulk-dialog").showModal();
-    $("bulk-enable-a1").focus();
+    $(field==="A1"?"bulk-value-a1":field==="A2"?"bulk-value-a2":"bulk-enable-a1").focus();
   }
   function bulkRequest() {
+    if(state.bulkGroupContext&&!quickGroupCurrent(state.bulkGroupContext))
+      throw Error("Zmieniono mapę lub zaznaczenie. Otwórz menu grupy ponownie.");
     const changes={};
     if($("bulk-enable-a1").checked)changes.A1=$("bulk-value-a1").value;
     if($("bulk-enable-a2").checked)changes.A2=$("bulk-value-a2").value;
@@ -7638,9 +7653,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     ctx.save();ctx.lineJoin="round";
     state.compartmentReport.areas.forEach((area,i)=>{
       if(!isInView(area.bounds,box))return;
-      const selected=area.id===state.compartmentSelected,color=compartmentPalette[i%compartmentPalette.length];
-      addPath(area.geometry);ctx.globalAlpha=selected?.32:.20;ctx.fillStyle=color;ctx.fill("evenodd");
-      ctx.globalAlpha=selected?1:.85;ctx.strokeStyle=color;ctx.lineWidth=selected?3.5:2;ctx.stroke();
+      if(area.id!==state.compartmentSelected)return;
+      const color=compartmentPalette[i%compartmentPalette.length];
+      addPath(area.geometry);ctx.globalAlpha=.32;ctx.fillStyle=color;ctx.fill("evenodd");
+      ctx.globalAlpha=1;ctx.strokeStyle=color;ctx.lineWidth=3.5;ctx.stroke();
     });
     ctx.restore();
   }
@@ -10440,9 +10456,24 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     for(const field of fields)if(values[field]!==original[field])changes[field]=values[field];
     return changes;
   }
+  function quickGroupCurrent(session){
+    if(!session||!state.edit||state.edit.documentToken!==session.documentToken||
+       state.edit.revision!==session.revision)return false;
+    const ids=selectedObjectIds();
+    return Array.isArray(session.ids)&&ids.length===session.ids.length&&
+      ids.every((id,index)=>id===session.ids[index]);
+  }
   function quickContextCurrent(session){
     return !!(session&&state.edit&&state.active===session.fid&&
-      state.edit.documentToken===session.documentToken&&state.edit.revision===session.revision);
+      state.edit.documentToken===session.documentToken&&state.edit.revision===session.revision&&
+      (!session.ids||quickGroupCurrent(session)));
+  }
+  function quickPickObject(hits,allowEmptyGroup=false){
+    // A hit on a pinned polygon wins over an overlapping, unrelated code.
+    const ids=selectedObjectIds();
+    return (hits.includes(state.active)?state.active:null)||
+      hits.find(id=>ids.includes(id))||hits[0]||
+      (allowEmptyGroup&&ids.length>1?(state.active||ids[0]):null);
   }
   function closeQuickPopup(force=false){
     if(quickSession?.saving&&!force)return false;
@@ -10570,12 +10601,46 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     positionQuickPopup(panel,position);
     panel.querySelector(".map-quick-item")?.focus({preventScroll:true});
   }
+  function showGroupMenu(session,position){
+    if(!quickGroupCurrent(session))return;
+    closeQuickPopup();
+    const panel=makeQuickPopup(session,position,"menu"),current=quickSession;
+    quickHeader(panel,"Zaznaczone obiekty · "+session.ids.length,
+      "Operacje dotyczą całego zaznaczenia B / Ctrl / Shift");
+    const action=(title,run)=>{
+      const button=quickElement("button","map-quick-item",title);button.type="button";
+      button.onclick=()=>{
+        if(quickSession!==current||!quickGroupCurrent(current)||!quickInteractionAllowed()){
+          closeQuickPopup(true);return;
+        }
+        closeQuickPopup();run();
+      };
+      panel.append(button);
+    };
+    action("Ustaw A1 wszystkim…",()=>openBulkEditor("A1",session.ids));
+    action("Ustaw A2 wszystkim…",()=>openBulkEditor("A2",session.ids));
+    action("Ustaw A1 i A2…",()=>openBulkEditor(null,session.ids));
+    action("Zamień fragment A1…",()=>openReplaceDialog("A1",session.ids));
+    action("Zamień fragment A2…",()=>openReplaceDialog("A2",session.ids));
+    action("Przesuń zaznaczone…",()=>openMoveEditor(session.ids));
+    action("Ułóż A1/A2 zaznaczonych 5310",()=>runAutoLabelLayout("selected",session.ids));
+    action("Odznacz wszystkie",clearAdvancedSelection);
+    action("Usuń zaznaczone…",()=>{
+      if(window.confirm("Usunąć "+session.ids.length+" zaznaczonych obiektów? Ctrl+Z przywraca."))deleteObjects();
+    });
+    positionQuickPopup(panel,position);panel.querySelector(".map-quick-item")?.focus({preventScroll:true});
+  }
   async function openObjectPopup(fid,position,editOnly=false){
     if(!fid||!quickInteractionAllowed()||!closeQuickPopup())return;
+    const ids=selectedObjectIds();
+    if(!editOnly&&ids.length>1&&ids.includes(fid)){
+      showGroupMenu({...editRequestBody(),fid:state.active,ids:ids.slice()},position);
+      return;
+    }
     const feature=state.features.find(item=>item.id===fid);
     if(!feature||!isVisible(feature)||groupMembersOf(fid))return;
     state.pinned.clear();
-    const context={...editRequestBody(),fid};
+    const context={...editRequestBody(),fid,ids:[fid]};
     const ticket=++quickEpoch;
     await selectFeature(fid);
     if(ticket!==quickEpoch||!quickContextCurrent(context)||!quickInteractionAllowed()||
@@ -10637,13 +10702,15 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
                 manuallyPlaced:label.manuallyPlaced}
       };
       state.drag={pointer:ev.pointerId,start:p,last:p,moved:false,label:true,rightMenu:rightLabel};
-      if(state.active!==hit.fid){state.pinned.clear();selectFeature(hit.fid);}
+      // Defer right-click selection until we know whether this is a drag
+      // or a short menu click. Do not lose pinned objects on pointerdown.
+      if(!rightLabel&&state.active!==hit.fid){state.pinned.clear();selectFeature(hit.fid);}
       requestDraw();return;
       }
     }
     if(rightLabel){
       if(quickInteractionAllowed()){
-        const hits=pick(screenToWorld(p.x,p.y)),fid=hits.includes(state.active)?state.active:hits[0];
+        const hits=pick(screenToWorld(p.x,p.y)),fid=quickPickObject(hits,true);
         if(fid){ev.preventDefault();canvas.setPointerCapture(ev.pointerId);
           state.drag={pointer:ev.pointerId,start:p,last:p,moved:false,contextFid:fid};}
       }
@@ -10709,6 +10776,14 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(d.label&&state.labelDrag){
       const moving=state.labelDrag;
       if(d.moved){
+        if(d.rightMenu&&!d.labelSelectionHandled){
+          d.labelSelectionHandled=true;
+          if(state.active!==moving.fid){
+            if(!state.pinned.has(moving.fid))state.pinned.clear();
+            else if(state.active)state.pinned.add(state.active);
+            selectFeature(moving.fid);
+          }
+        }
         moving.label.x=moving.origin.x+(p.x-d.start.x)/state.scale;
         moving.label.y=moving.origin.y+(p.y-d.start.y)/state.scale;
         moving.label.offset=0;
@@ -10769,8 +10844,12 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       if(d.moved&&moving)commitLabelDrag(moving);
       else{
         requestDraw();
-        if(d.rightMenu&&moving&&Math.hypot(eventCoords(ev).x-d.start.x,eventCoords(ev).y-d.start.y)<=4)
-          openObjectPopup(moving.fid,{x:ev.clientX,y:ev.clientY});
+        if(d.rightMenu&&moving&&Math.hypot(eventCoords(ev).x-d.start.x,eventCoords(ev).y-d.start.y)<=4){
+          const hits=pick(screenToWorld(d.start.x,d.start.y));
+          const groupHit=selectedObjectIds().length>1&&quickPickObject(hits);
+          const fid=groupHit&&selectedObjectIds().includes(groupHit)?groupHit:moving.fid;
+          openObjectPopup(fid,{x:ev.clientX,y:ev.clientY});
+        }
       }
       return;
     }
