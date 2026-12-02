@@ -7,6 +7,9 @@ import pytest
 
 
 CASES = [
+    "smart_profiles_compare_partitions_without_mixing_edges",
+    "smart_marks_splits_and_merged_regions_for_review",
+    "smart_color_evidence_detects_coherent_step_not_text",
     "automatic_recovers_thin_enclosures_without_splitting_the_primary_field",
     "recovered_paper_parcel_is_not_suggested_from_one_red_edge",
     "pale_fill_is_relative_to_the_paper_and_is_not_a_letter_counter",

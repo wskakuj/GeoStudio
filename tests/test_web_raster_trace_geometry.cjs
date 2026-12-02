@@ -86,6 +86,55 @@ function scanFixture(width=300,height=240,paper=[255,255,255]){
     traceLandUses(pixels,forest,width,height,threshold,2.5)};
 }
 const cases={
+  smart_profiles_compare_partitions_without_mixing_edges(){
+    const f=scanFixture(300,240);
+    f.box(20,20,280,220,[205,225,180],1);
+    f.stroke([150,20],[150,220],[180,35,40]);
+    const result=context.traceSmartLandUses(f.pixels,f.forest,f.width,f.height,2.5);
+    assert.equal(result.smart.passes,3);
+    const proposed=[...result.shapes.values()].filter(s=>s.suggested);
+    assert.equal(proposed.length,2);
+    assert.ok(proposed.every(s=>s.smartAgreement.stable&&s.smartAgreement.matches===2));
+    const base=f.trace(0);
+    assert.deepEqual(Array.from(result.labels),Array.from(base.labels));
+    assert.deepEqual(Array.from(result.shapes.values()).map(s=>s.points),
+      Array.from(base.shapes.values()).map(s=>s.points));
+    for(let y=19;y<=221;y++)for(let x=19;x<=150;x++)
+      f.forest.set([255,255,255,255],4*(y*f.width+x));
+    const masked=context.traceSmartLandUses(f.pixels,f.forest,f.width,f.height,2.5);
+    for(let i=0;i<masked.labels.length;i++)if(f.forest[i*4+3])assert.equal(masked.labels[i],0);
+  },
+  smart_marks_splits_and_merged_regions_for_review(){
+    const w=30,h=20;
+    function partition(split,ids){
+      const labels=new Int32Array(w*h),shapes=new Map();
+      for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++)
+        labels[y*w+x]=ids[split&&x>=15?1:0];
+      for(const id of ids)shapes.set(id,{suggested:true,points:[]});
+      return {labels,shapes,tolerance:2.5};
+    }
+    const a=partition(false,[4]),b=partition(true,[10,20]),c=partition(true,[31,32]);
+    const chosen=context.traceChooseSmartPartition([{name:"a",trace:a},{name:"b",trace:b},{name:"c",trace:c}],w,h);
+    assert.equal(chosen,b);
+    assert.ok([...chosen.shapes.values()].every(s=>s.smartAgreement.matches===1&&!s.smartAgreement.stable));
+    const same=context.tracePartitionAgreement(b,c,w,h);
+    assert.deepEqual([...same[0]],[10,20]);assert.deepEqual([...same[1]],[31,32]);
+    assert.throws(()=>context.traceSmartLandUses(null,null,6000001,1),/limit 6 mln/);
+  },
+  smart_color_evidence_detects_coherent_step_not_text(){
+    const f=scanFixture(180,120);
+    f.box(20,20,160,100,[205,225,180],1);
+    for(let y=22;y<99;y++)for(let x=90;x<159;x++)f.put(x,y,[165,200,215]);
+    const wall=new Uint8Array(f.width*f.height);
+    context.traceAdaptiveColorWalls(f.pixels,new Uint8Array(wall.length),wall,f.width,f.height);
+    assert.equal(wall[60*f.width+89],1);
+    f.put(50,60,[20,20,20]);
+    const isolated=new Uint8Array(wall.length);
+    context.traceAdaptiveColorWalls(f.pixels,new Uint8Array(wall.length),isolated,f.width,f.height);
+    assert.equal(isolated[60*f.width+49],0);assert.equal(isolated[60*f.width+50],0);
+    const classic=f.trace(0);
+    assert.equal([...classic.shapes.values()].filter(s=>s.suggested).length,1);
+  },
   automatic_recovers_thin_enclosures_without_splitting_the_primary_field(){
     const f=scanFixture();
     f.box(20,20,120,120,[205,225,180],1);

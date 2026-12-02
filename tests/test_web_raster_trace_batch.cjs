@@ -96,6 +96,38 @@ function printedParcelFixture() {
 }
 
 const cases = {
+  async smart_mode_is_opt_in_and_review_blocks_bulk_save(){
+    const ui=createUI();
+    await tick();
+    const oldWorker=ui.workers[0];
+    assert.equal(oldWorker.messages.at(-1).smart,false);
+    ui.controls.get('.trace-smart-start').onclick();await tick();
+    const worker=ui.workers.find(item=>!item.terminated);
+    assert.equal(oldWorker.terminated,true);
+    assert.equal(worker.messages.at(-1).smart,true);
+    assert.equal(ui.controls.get('.trace-quality').value,'6000000');
+    const trace=numbered();
+    trace.smart={profile:'Automatyczne kontury',passes:3};
+    const shapes=[...trace.shapes.values()];
+    shapes[0].smartAgreement={matches:2,comparisons:2,stable:true};
+    shapes[1].smartAgreement={matches:1,comparisons:2,stable:false};
+    worker.result(trace);await tick();
+    assert.equal(rows(ui).length,2);
+    assert.equal(rows(ui)[0].check.checked,true);
+    assert.equal(rows(ui)[1].check.checked,false);
+    assert.equal(rows(ui)[1].check.disabled,true);
+    assert.match(rows(ui)[1].state.textContent,/1\/2/);
+    setNumber(rows(ui)[1],'19');
+    assert.equal(rows(ui)[1].check.checked,false);
+    const confirm=rows(ui)[1].row.children[4].children[0];
+    confirm.onclick();
+    assert.equal(rows(ui)[1].check.checked,true);
+    button(ui,'cancel').onclick();await tick();
+    assert.equal(worker.terminated,true);
+    assert.equal(ui.workers.find(item=>!item.terminated).messages.at(-1).smart,false);
+    assert.equal(ui.controls.get('.trace-quality').value,'12000000');
+    ui.api.close();
+  },
   async one_click_prepares_all_fields_and_uses_the_batch_callback() {
     const ui = createUI();
     ui.controls.get('select').value = '7';
