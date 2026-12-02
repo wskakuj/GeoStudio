@@ -73,6 +73,53 @@ def test_empty_face_rejects_open_and_holes_and_optional_parcels():
         ws.digitize_empty([7,7],["5310","5214"],**auth(ws))
 
 
+
+def test_fill_mixed_boundaries_ignores_distant_malformed_5310():
+    # A gap between two divisions, closed by two independent line codes.
+    builder=MapBuilder()
+    builder.object("5310","LEFT",{},[(-5,0),(0,0),(0,10),(-5,10)])
+    builder.object("5310","RIGHT",{},[(10,0),(15,0),(15,10),(10,10)])
+    line(builder,"BOTTOM",[(-1,0),(11,0)],"5214")
+    line(builder,"TOP",[(-1,10),(11,10)],"5216")
+    # Self-crossing imported division elsewhere on the same map.
+    builder.object("5310","FAR_BAD",{},[(40,40),(50,50),(40,50),(50,40)])
+    ws=workspace(builder)
+    from geostudio.web_app.geometry_6a import geometry_of
+    with pytest.raises(ValueError):
+        geometry_of(ws._doc.by_id["FAR_BAD"])
+    before=ws.export_copy(auth(ws)["document_token"])[1]
+    result=ws.digitize_empty([5,5],["5310","5214","5216"],**auth(ws))
+    assert result["areaM2"]==100
+    assert Polygon(result["points"]).equals(Polygon([(0,0),(10,0),(10,10),(0,10)]))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+    op={"action":"create","code":"5310","points":result["points"],"fields":{},
+        "mergeSameA1":False,"cutContained":False}
+    preview=ws.preview_object_operation(op,**auth(ws))
+    created=ws.apply_object_operation(op,preview_key=preview["previewKey"],**auth(ws))
+    assert len(created["createdIds"])==1
+    ws.step_history("undo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+
+
+def test_fill_rejects_malformed_5310_near_seed_or_candidate():
+    outer=[(0,0),(10,0),(10,10),(0,10)]
+    builder=MapBuilder().object("5214","OUT",{},outer)
+    builder.object("5310","INSIDE_BAD",{},[(2,2),(8,8),(2,8),(8,2)])
+    ws=workspace(builder)
+    before=ws.export_copy(auth(ws)["document_token"])[1]
+    with pytest.raises(ValueError,match="INSIDE_BAD"):
+        ws.digitize_empty([5,4],["5310","5214"],**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+
+    builder=MapBuilder().object("5214","OUT",{},outer)
+    builder.object("5310","TOUCH_BAD",{},[(10,2),(14,6),(10,6),(14,2)])
+    ws=workspace(builder)
+    before=ws.export_copy(auth(ws)["document_token"])[1]
+    with pytest.raises(ValueError,match="TOUCH_BAD"):
+        ws.digitize_empty([3,5],["5310","5214"],**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+
+
 def test_quick_compartment_a1_is_exact_and_never_merges_same_number():
     ws=workspace(MapBuilder().object("5214","OUT",{"A2":"70"},[(0,0),(100,0),(100,100),(0,100)]))
     for x in (10,30):
