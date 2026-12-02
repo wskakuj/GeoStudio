@@ -140,7 +140,9 @@ def test_renderer_uses_east_south_anchor():
 def test_leader_shortcuts_are_q_and_w():
     from pathlib import Path
     js = Path("geostudio/web_app/static/map.js").read_text(encoding="utf-8")
-    assert 'if(key!=="q"&&key!=="w")return;' in js
+    assert 'matchShortcut(ev,"leaderLeft")' in js and 'matchShortcut(ev,"leaderRight")' in js
+    assert '"id":"leaderLeft","label":' in js and '"key":"Q"' in js
+    assert '"id":"leaderRight","label":' in js and '"key":"W"' in js
     # E jest zajęte przez edycję atrybutów.
     assert 'if(key!=="q"&&key!=="e")return;' not in js
 
