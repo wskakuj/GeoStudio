@@ -40,24 +40,27 @@ def _depth(shapes,i):
 
 
 def shared_5310_insert_plan(obj,index,projected,candidates):
-    """Return one MAP-grid point and real coincident neighbor edges.
+    """Plan identical native MAP points on truly coincident 5310 edges.
 
-    Test source geometry before rounding. A nearby parallel edge, a
-    transverse crossing, or a point-only contact isn't a shared border.
-    Never join a hidden P0 bridge. On partially shared diagonal edges a
-    rounded point must remain on the original straight line, otherwise
-    independently splitting differently sized segments creates a sliver.
+    If exact millimetre collinearity is unavailable near the click, first
+    preserve the endpoints of the real common interval on EVERY involved
+    edge. Insert the same rounded point between those anchors. This keeps
+    the non-shared portions unchanged even when the shared edge is shorter
+    than the selected edge, or when the selected edge is the shorter one.
     """
-    eps=1e-6  # numeric tolerance, far below the native 1 mm grid
+    eps=1e-6
     a,b=obj.points[index:index+2]
     dx,dy=b.x-a.x,b.y-a.y
     size=hypot(dx,dy)
     if size<=eps:
         raise ValueError("Nieprawidłowa krawędź poligonu.")
+
     def along(x,y):
         return ((x-a.x)*dx+(y-a.y)*dy)/size
+
     def offset(x,y):
         return abs((x-a.x)*dy-(y-a.y)*dx)/size
+
     at=along(*projected)
     matched=[]
     for other in candidates:
@@ -73,9 +76,7 @@ def shared_5310_insert_plan(obj,index,projected,candidates):
                 matched.append((other,i,c,d,lo,hi))
     px,py=(round(v,3) for v in projected)
     if not matched:
-        return (px,py),[]
-    # Reuse an existing, truly coincident neighbor vertex instead of
-    # inserting a second point within millimetres of it.
+        return (px,py),[(obj,index,[(px,py)])]
     existing={(p.x,p.y) for _,_,c,d,_,_ in matched for p in (c,d)
               if hypot(p.x-projected[0],p.y-projected[1])<=.0015
               and eps<along(p.x,p.y)<size-eps}
@@ -85,37 +86,89 @@ def shared_5310_insert_plan(obj,index,projected,candidates):
         px,py=next(iter(existing))
         if (px,py)!=(round(px,3),round(py,3)):
             raise ValueError("Wspólny węzeł ma dokładność większą niż zapis MAP.")
-    # Full coincident edges may both take the same rounded coordinate.
-    # For differently sized edges require an exactly collinear grid point.
     full=all({(c.x,c.y),(d.x,d.y)}=={(a.x,a.y),(b.x,b.y)}
              for _,_,c,d,_,_ in matched)
-    if not full and offset(px,py)>eps:
+    common_lo=max(row[4] for row in matched)
+    common_hi=min(row[5] for row in matched)
+    # Prefer the existing exact grid solution when it is close to the click
+    # AND safely within the common interval. Do not reject merely because
+    # the integer lattice has no nearby collinear point.
+    if not full and not existing and offset(px,py)>eps:
         ax,ay,bx,by=(round(v*1000) for v in (a.x,a.y,b.x,b.y))
-        if (a.x,a.y,b.x,b.y)!=(ax/1000,ay/1000,bx/1000,by/1000):
-            raise ValueError("Nie można bezpiecznie zaokrąglić wspólnej granicy 5310.")
-        g=gcd(abs(bx-ax),abs(by-ay))
-        step=round(at/size*g)
-        qx=(ax+step*((bx-ax)//g))/1000
-        qy=(ay+step*((by-ay)//g))/1000
-        if not 0<step<g or hypot(qx-projected[0],qy-projected[1])>.006:
-            raise ValueError("Brak punktu siatki MAP na wspólnym odcinku. Wskaż istniejący węzeł lub inne miejsce.")
-        px,py=qx,qy
+        if (a.x,a.y,b.x,b.y)==(ax/1000,ay/1000,bx/1000,by/1000):
+            g=gcd(abs(bx-ax),abs(by-ay))
+            if g:
+                step=round(at/size*g)
+                qx=(ax+step*((bx-ax)//g))/1000
+                qy=(ay+step*((by-ay)//g))/1000
+                if (0<step<g and hypot(qx-projected[0],qy-projected[1])<=.006
+                        and common_lo+.006<=along(qx,qy)<=common_hi-.006):
+                    px,py=qx,qy
+    target=(px,py)
     if min(hypot(px-a.x,py-a.y),hypot(px-b.x,py-b.y))<.006:
         raise ValueError("Kliknięto zbyt blisko istniejącego węzła.")
-    plan={}
-    for other,i,c,d,lo,hi in matched:
+    anchors=[]
+    if not full and offset(px,py)>eps:
         t=along(px,py)
-        if not lo-eps<=t<=hi+eps and (px,py) not in ((c.x,c.y),(d.x,d.y)):
+        if not common_lo+.006<=t<=common_hi-.006:
+            raise ValueError("Kliknięto zbyt blisko końca wspólnej granicy 5310.")
+        # Each anchor is an actual existing vertex, not an interpolation.
+        ends={(p.x,p.y) for p in (a,b)}
+        ends.update((p.x,p.y) for _,_,c,d,_,_ in matched for p in (c,d))
+        for position in (common_lo,common_hi):
+            possible=[p for p in ends if abs(along(*p)-position)<=eps]
+            if len(possible)!=1:
+                raise ValueError("Niejednoznaczny koniec wspólnej granicy 5310.")
+            point=possible[0]
+            if point!=(round(point[0],3),round(point[1],3)):
+                raise ValueError("Koniec wspólnej granicy ma dokładność większą niż zapis MAP.")
+            anchors.append(point)
+    plan=[]
+    used=set()
+    edges=[(obj,index,a,b,0.,size),*matched]
+    for other,i,c,d,lo,hi in edges:
+        t=along(px,py)
+        endpoints={(c.x,c.y),(d.x,d.y)}
+        if not lo-eps<=t<=hi+eps and target not in endpoints:
             raise ValueError("Punkt poza rzeczywistą wspólną granicą 5310.")
-        if (px,py) in ((c.x,c.y),(d.x,d.y)):
-            continue
-        if min(hypot(px-c.x,py-c.y),hypot(px-d.x,py-d.y))<.006:
+        if target not in endpoints and min(hypot(px-c.x,py-c.y),hypot(px-d.x,py-d.y))<.006:
             raise ValueError("Kliknięto zbyt blisko węzła sąsiedniego wydzielenia.")
-        key=id(other)
-        if key in plan:
+        path=sorted(set([target,*anchors])-endpoints,key=lambda p:along(*p),
+                    reverse=along(d.x,d.y)<along(c.x,c.y))
+        if not path:
+            continue
+        # The selected interval must be strictly interior to this native
+        # edge, and every new coordinate must fit the millimetre precision.
+        low,high=sorted((along(c.x,c.y),along(d.x,d.y)))
+        if any(not low+eps<along(*p)<high-eps for p in path):
+            raise ValueError("Węzeł poza wskazaną krawędzią 5310.")
+        if id(other) in used:
             raise ValueError("Niejednoznaczna krawędź wspólna kodu 5310.")
-        plan[key]=(other,i)
-    return (px,py),list(plan.values())
+        used.add(id(other))
+        plan.append((other,i,path))
+    return target,plan
+
+
+def validate_shared_5310_insert(doc,before):
+    """An anchored millimetre rounding may redistribute a tiny area, but
+    must not change the combined footprint or add an overlap.
+    """
+    from shapely.ops import unary_union
+
+    after={uid:geometry_of(doc.by_id[uid]) for uid in before}
+    old_union=unary_union(list(before.values()))
+    new_union=unary_union(list(after.values()))
+    # Sub-square-millimetre numerical allowance scaled for large coordinates.
+    tolerance=max(1e-8,old_union.length*1e-9)
+    if old_union.symmetric_difference(new_union).area>tolerance:
+        raise ValueError("Wstawienie węzła zmieniłoby wspólny obrys wydzieleń 5310.")
+    uids=list(before)
+    for i,uid in enumerate(uids):
+        for other in uids[:i]:
+            old_overlap=before[uid].intersection(before[other]).area
+            new_overlap=after[uid].intersection(after[other]).area
+            if new_overlap>old_overlap+tolerance:
+                raise ValueError("Wstawienie węzła stworzyłoby nakładkę wydzieleń 5310.")
 
 
 def enclave_neighbors(doc,obj,index,candidates):
