@@ -351,8 +351,22 @@ def layout_object(shape, a1: str, a2: str, *, scale: int,
         return {"mode": "inside", "anchor": (north, east), "inside": boxes,
                 "external": []}
 
-    # (2)/(3) brakujące napisy na wysięgniku, zaczep w środku poligonu.
+    # (2)/(3) Missing descriptions use a leader. In a mixed placement
+    # the pole of inaccessibility may be under A1 itself. Choose a nearby
+    # point inside the same polygon and outside the existing text boxes.
+    # Otherwise every line would intersect A1 at its very endpoint.
+    from shapely.geometry import Point
     anchor = (north, east)
+    def anchor_clear(position):
+        point = Point(*position)
+        return shape.contains(point) and not any(rect.intersects(point) for rect in occupied)
+    if not anchor_clear(anchor):
+        alternatives = sorted(set(_column_spots(shape, north, east)),
+                              key=lambda p: (math.hypot(p[0]-north, p[1]-east), p))
+        for candidate in alternatives:
+            if anchor_clear(candidate):
+                anchor = candidate
+                break
     external = [field for field in ("A1", "A2")
                 if (a1 if field == "A1" else a2) and field not in boxes]
     return {"mode": "mixed" if boxes else "external", "anchor": anchor,

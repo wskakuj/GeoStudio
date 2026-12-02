@@ -263,3 +263,18 @@ def test_auto_layout_with_no_native_records_preserves_geometry_and_undo():
         original.lines[original.by_id["B"].start:original.by_id["B"].end])
     ws.step_history("undo", document_token=result["documentToken"], revision=result["revision"])
     assert ws._doc.to_bytes() == before
+
+
+def test_mixed_leader_anchor_is_not_under_inside_description():
+    from shapely.geometry import Point
+    from geostudio.web_app.label_layout import LabelBox
+    strip = box(0, 0, 22, 400)
+    result = _layout([("strip", strip, (11, 200), "12a", "OL55|0.02")])
+    labels = result["changes"][0]["labels"]
+    spec = labels["A1"]
+    width, height = text_size("12a")
+    rect = LabelBox(11 + spec["dx"], 200 + spec["dy"], width, height).rect
+    ax, ay = labels["A2"]["anchor"]
+    point = Point(11 + ax, 200 + ay)
+    assert strip.contains(point)
+    assert not rect.intersects(point)
