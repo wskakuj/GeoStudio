@@ -462,8 +462,10 @@ def auto_layout_5310_labels(objects, *, scale: int = 5000,
     """Plan all requested A1/A2 placements without changing any geometry.
 
     Every 5310 boundary, including outside the selected scope, is an
-    obstacle. Existing labels of other objects (and extra fields) are
-    reserved. Release only this object's current labels while testing it.
+    obstacle. The workspace supplies only 5310 label boxes (including
+    extra fields and other 5310 objects outside the selection).
+    Descriptions of other codes do not constrain this layout.
+    Release only this object's current labels while testing it.
     If no complete collision-free placement exists, retain its old
     positions, count unresolved descriptions, and continue.
     """
