@@ -188,3 +188,93 @@ def test_inside_labels_never_touch_the_boundary():
                     north + height / 2, east + width / 2)
         assert shape.contains(rect), f"{field} wychodzi poza poligon"
         assert rect.distance(shape.boundary) > 0, f"{field} dotyka granicy"
+
+
+def test_layout_selected_reserves_unselected_description_and_boundary():
+    from geostudio.web_app.label_layout import LabelBox
+    a = box(0, 0, 80, 80)
+    b = box(80, 0, 160, 80)
+    reserved = LabelBox(40, 40, 34, 22).rect
+    result = auto_layout_5310_labels(
+        [("a", a, (40, 40), "12a", ""), ("b", b, (120, 40), "12b", "")],
+        selected_ids={"a"}, existing_boxes={"b": [reserved]})
+    assert [change["uid"] for change in result["changes"]] == ["a"]
+    spec = result["changes"][0]["labels"]["A1"]
+    width, height = text_size("12a")
+    rect = LabelBox(40 + spec["dx"], 40 + spec["dy"], width, height).rect
+    assert not rect.intersects(reserved)
+    assert not rect.intersects(b.boundary)
+
+
+def test_no_collision_free_position_keeps_all_existing_positions():
+    a = box(0, 0, 12, 12)
+    result = auto_layout_5310_labels(
+        [("a", a, (6, 6), "12a", "OL55|0.02")],
+        fixed_boxes=[box(-2000, -2000, 2000, 2000)])
+    assert result["changes"] == []
+    assert result["stats"]["unresolved"] == 2
+    assert result["stats"]["placed"] == 0
+
+
+def test_renderer_metrics_use_style_scale_multiline_and_stack():
+    from geostudio.web_app.label_layout import rendered_label_metrics, rendered_label_boxes
+    a = {"field": "A1", "text": "12a", "size": 16, "bold": True,
+         "x": 40., "y": -40., "offset": 0.}
+    b = {**a, "field": "A2", "text": "OL55\n0.02"}
+    small = rendered_label_metrics(a, 1)
+    large = rendered_label_metrics(a, 2)
+    assert all(abs(y - 2*x) < 1e-8 for x, y in zip(small, large))
+    assert rendered_label_metrics(b, 1)[1] > small[1]
+    stacked = rendered_label_boxes([a, b], 1, stack=True)
+    assert stacked["A1"].cx > 40 > stacked["A2"].cx
+    assert stacked["A1"].cy == stacked["A2"].cy == 40
+    fixed = rendered_label_boxes([{**a, "manuallyPlaced": True}], 1, stack=True)
+    assert fixed["A1"].cx == 40
+
+
+def test_auto_layout_with_no_native_records_preserves_geometry_and_undo():
+    from conftest import MapBuilder
+    from geostudio.web_app.data import PreviewWorkspace
+    from geostudio.geomap import GeoMap, label_records
+    source = (MapBuilder(ext=(5000, 0, 0, 200, 200))
+              .object("5310", "A", {"A1": "12a", "A2": "OL55|0.02"},
+                      [(0, 0), (0, 160), (160, 160), (160, 0)])
+              .object("5310", "B", {"A1": "12b"},
+                      [(160, 0), (160, 160), (200, 160), (200, 0)])
+              .build())
+    ws = PreviewWorkspace()
+    ws.load_map(source, "layout.MAP")
+    before = ws._doc.to_bytes()
+    status = ws.editing_status()
+    result = ws.auto_layout_5310_labels("selected", 5000, ["f0"],
+                document_token=status["documentToken"], revision=status["revision"])
+    assert result["changed"] and result["stats"]["placed"] == 1
+    after = ws._doc.to_bytes()
+    parsed = GeoMap(after)
+    original = GeoMap(before)
+    assert parsed.checksum_valid
+    for uid in ("A", "B"):
+        assert [(p.x, p.y) for p in parsed.by_id[uid].points] == [
+            (p.x, p.y) for p in original.by_id[uid].points]
+        assert parsed.by_id[uid].fields == original.by_id[uid].fields
+    obj = parsed.by_id["A"]
+    assert {2, 3} <= label_records(parsed.lines[obj.start:obj.end]).keys()
+    assert parsed.lines[parsed.by_id["B"].start:parsed.by_id["B"].end] == (
+        original.lines[original.by_id["B"].start:original.by_id["B"].end])
+    ws.step_history("undo", document_token=result["documentToken"], revision=result["revision"])
+    assert ws._doc.to_bytes() == before
+
+
+def test_mixed_leader_anchor_is_not_under_inside_description():
+    from shapely.geometry import Point
+    from geostudio.web_app.label_layout import LabelBox
+    strip = box(0, 0, 22, 400)
+    result = _layout([("strip", strip, (11, 200), "12a", "OL55|0.02")])
+    labels = result["changes"][0]["labels"]
+    spec = labels["A1"]
+    width, height = text_size("12a")
+    rect = LabelBox(11 + spec["dx"], 200 + spec["dy"], width, height).rect
+    ax, ay = labels["A2"]["anchor"]
+    point = Point(11 + ax, 200 + ay)
+    assert strip.contains(point)
+    assert not rect.intersects(point)

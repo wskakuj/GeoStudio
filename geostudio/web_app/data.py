@@ -757,30 +757,45 @@ class PreviewWorkspace:
                 raise ValueError("Zakres musi być 'all' albo 'selected'.")
             if type(scale) is not int or not 100 <= scale <= 1_000_000:
                 raise ValueError("Skala opracowania musi mieć mianownik 100–1000000.")
-            from .label_layout import auto_layout_5310_labels as engine
+            from .label_layout import (auto_layout_5310_labels as engine,
+                                       rendered_label_boxes)
             wanted = set(ids or []) if scope == "selected" else None
             if scope == "selected" and not wanted:
                 raise ValueError("Zaznacz poligony 5310, które mają zostać ułożone.")
             prepared = []
+            sizes, existing, fixed = {}, {}, []
+            selected_uids = set()
+            ratio = self._current_compilation_scale() / self._source_compilation_scale
             for entry in self._entries:
                 obj = entry.obj
-                if obj.code != "5310" or not obj.is_closed:
-                    continue
-                if wanted is not None and entry.fid not in wanted:
-                    continue
-                try:
-                    shape = geometry_of(obj)
-                except ValueError:
-                    continue
-                if shape is None or shape.is_empty:
-                    continue
-                prepared.append((obj.uid, shape, _label_anchor(obj),
-                                 str(obj.fields.get("A1", "") or ""),
-                                 str(obj.fields.get("A2", "") or "")))
-            if not prepared:
-                return {**self._editing_status(), "changed": False,
-                        "stats": {"objects": 0, "inside": 0, "leaders": 0}}
-            result = engine(prepared, scale=scale)
+                current = self._labels(entry)
+                boxes = rendered_label_boxes(current, ratio, stack=obj.code == "5310")
+                target = (obj.code == "5310" and obj.is_closed and obj.uid and
+                          self._uid_counts.get(obj.uid) == 1 and
+                          (wanted is None or entry.fid in wanted))
+                shape = None
+                if obj.code == "5310" and obj.is_closed:
+                    try:
+                        shape = geometry_of(obj)
+                    except ValueError:
+                        pass
+                target = target and shape is not None and not shape.is_empty
+                fields = {label["field"]: label["text"] for label in current
+                          if label["field"] in ("A1", "A2")} if target else {}
+                if target and fields:
+                    selected_uids.add(obj.uid)
+                    sizes[obj.uid] = {field: (boxes[field].width, boxes[field].height)
+                                      for field in fields}
+                    existing[obj.uid] = [boxes[field].rect for field in fields]
+                fixed.extend(box_.rect for field, box_ in boxes.items() if field not in fields)
+                # Retain ALL valid 5310 geometries as constraints, even if
+                # their labels are hidden or outside the selected scope.
+                if shape is not None and not shape.is_empty:
+                    prepared.append((obj.uid, shape, _label_anchor(obj),
+                                     fields.get("A1", ""), fields.get("A2", "")))
+            result = engine(prepared, scale=scale, selected_ids=selected_uids,
+                            label_sizes=sizes, existing_boxes=existing,
+                            fixed_boxes=fixed)
             if not result["changes"]:
                 return {**self._editing_status(), "changed": False,
                         "stats": result["stats"]}
@@ -792,11 +807,16 @@ class PreviewWorkspace:
                 # Rekordy L piszemy bez ponownego parsowania po każdym wpisie
                 # (to było 84 pełne parsowania mapy = kilkanaście sekund).
                 for change in result["changes"]:
+                    uid = change["uid"]
+                    # Imported objects may have no native label records.
+                    # Ensure them before writing offsets; only a missing
+                    # record forces a reparse of shifted object spans.
+                    self._doc.ensure_native_label_records(uid)
                     for field, spec in change["labels"].items():
                         slot = 2 if field == "A1" else 3
-                        self._doc.set_label_offset(change["uid"], slot,
-                                                   spec["dx"], spec["dy"],
-                                                   reparse=False)
+                        if not self._doc.set_label_offset(uid, slot, spec["dx"],
+                                                          spec["dy"], reparse=False):
+                            raise ValueError("Nie można bezpiecznie zapisać rekordu L.")
                         flags = int(spec["flags"])
                         if flags & (64 | 128):
                             self._doc.set_label_leader(
@@ -810,7 +830,12 @@ class PreviewWorkspace:
                 # pierwszeństwo nad rekordem L — po auto-układaniu je czyścimy,
                 # inaczej wynik silnika byłby niewidoczny.
                 for change in result["changes"]:
-                    self._label_positions.pop(change["uid"], None)
+                    uid = change["uid"]
+                    positions = self._label_positions.get(uid, {})
+                    for field in change["labels"]:
+                        positions.pop(field, None)
+                    if not positions:
+                        self._label_positions.pop(uid, None)
             self._reindex(self._doc, self._doc.filename)
             self._revision += 1
             return {**self._editing_status(), "changed": True,

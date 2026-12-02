@@ -80,6 +80,7 @@
     blockRectPicking:false,blockRectDrag:null
   };
   let activeTrace=null;
+  let quickPopup=null,quickSession=null,quickEpoch=0;
   const floatingWindows={};
   let drawingAttributeEpoch=0,drawingInspectionDrag=null,attributeSave=null;
   // While A1 is being entered the map is still usable as a reference.
@@ -238,6 +239,7 @@
     // Cached viewport geometry is scoped to an edit revision.
     if(state.edit&&(state.edit.revision!==status.revision||
        state.edit.documentToken!==status.documentToken)){
+      if(quickPopup)closeQuickPopup(true);
       if(state.digitize)cancelDigitize();
       state.viewportFeatureCache.clear();
       state.localMapReady=false;
@@ -454,7 +456,7 @@
       // The updater must not close a tab containing unfinished manual work.
       unfinished:!!(state.drawPoints.length||state.digitize||state.vertexDrag||state.moveGhost||
         state.labelDrag||state.isDragging||activeTrace||
-        !$("inspector-edit").hidden),
+        !$("inspector-edit").hidden||quickSession?.kind==="edit"),
       busy:pickerBusy||nativePending>0||state.editBusy||recoveryBusy||state.auditBusy||
         !$("loading-overlay").hidden||
         !!document.querySelector("dialog[open]"),
@@ -6247,6 +6249,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function setTool(tool,quiet=false) {
     if(state.editBusy)return;
+    if(quickPopup)closeQuickPopup();else quickEpoch++;
     if(state.blockRectPicking)cancelBlockRectangle();
     if(activeTrace&&!activeTrace.close())return;
     if(tool!==state.tool&&drawingAttributesOpen()){
@@ -9634,6 +9637,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return null;
   }
   async function selectFeature(fid) {
+    if(quickPopup)closeQuickPopup(true);
     if(fid!==null){
       const group=groupMembersOf(fid);
       if(group&&group.members.length){
@@ -9739,7 +9743,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   // zastępują poprzednie (koalescencja), więc szybkie przeciąganie nie
   // wysyła lawiny żądań.
   const pendingLabelMoves=new Map();
-  let labelMoveTimer=null;
+  let labelMoveTimer=null,labelMovesInFlight=0;
   function queueLabelMove(drag) {
     const key=drag.fid+"|"+drag.field;
     pendingLabelMoves.set(key,{fid:drag.fid,field:drag.field,
@@ -9753,7 +9757,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!pendingLabelMoves.size||!state.edit)return;
     const batch=[...pendingLabelMoves.values()];
     pendingLabelMoves.clear();
-    for(const item of batch){
+    labelMovesInFlight++;
+    try{for(const item of batch){
       try{
         const result=await api("/api/labels/move",{
           method:"POST",headers:{"Content-Type":"application/json"},
@@ -9773,6 +9778,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         break;
       }
     }
+    }finally{labelMovesInFlight--;}
     // Odświeżenie widoku dopiero po zapisie — jedno na serię ruchów.
     scheduleViewport(true);
   }
@@ -10418,6 +10424,180 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       ev.preventDefault();ev.stopImmediatePropagation();cancelSheetAngle();saveSheet(sheetItems().filter(i=>i.id!==selectedSheet));selectedSheet=null;requestDraw();
     }
   },true);
+  // Object-local quick actions. Existing capture handlers retain priority.
+  function quickInteractionAllowed(){
+    return !!(state.meta&&state.edit&&state.tool==="select"&&!state.editBusy&&
+      !activeTrace&&!gcpView.open&&!state.leaderMode&&!state.blockRectPicking&&
+      !state.exportAreaPicking&&!state.compartmentPicking&&!state.digitize&&
+      !pendingSheet&&!sheetRotate&&!sheetDrag&&!state.anchorDrag&&
+      !drawingAttributesOpen()&&!shortcutModalOpen()&&!pendingLabelMoves.size&&!labelMovesInFlight);
+  }
+  function quickEditableFields(detail){
+    return ["A1","A2"].filter(field=>(detail?.editableFields||[]).includes(field));
+  }
+  function quickChanges(fields,original,values){
+    const changes={};
+    for(const field of fields)if(values[field]!==original[field])changes[field]=values[field];
+    return changes;
+  }
+  function quickContextCurrent(session){
+    return !!(session&&state.edit&&state.active===session.fid&&
+      state.edit.documentToken===session.documentToken&&state.edit.revision===session.revision);
+  }
+  function closeQuickPopup(force=false){
+    if(quickSession?.saving&&!force)return false;
+    quickEpoch++;
+    const hadEditor=quickSession?.kind==="edit";
+    quickPopup?.remove();quickPopup=null;quickSession=null;
+    if(hadEditor)notifyHost();
+    return true;
+  }
+  function quickElement(tag,className,text){
+    const element=document.createElement(tag);
+    if(className)element.className=className;
+    if(text!==undefined)element.textContent=text;
+    return element;
+  }
+  function positionQuickPopup(panel,position){
+    panel.style.left=Math.max(8,Math.min(position.x+10,window.innerWidth-panel.offsetWidth-8))+"px";
+    panel.style.top=Math.max(8,Math.min(position.y+10,window.innerHeight-panel.offsetHeight-8))+"px";
+  }
+  function makeQuickPopup(session,position,kind){
+    const panel=quickElement("section","map-quick-popup "+(kind==="edit"?"map-quick-editor":"map-quick-menu"));
+    panel.setAttribute("role","dialog");
+    panel.setAttribute("aria-label",kind==="edit"?"Szybka edycja A1/A2":"Menu obiektu");
+    quickSession={...session,kind,position};
+    quickPopup=panel;document.body.append(panel);
+    return panel;
+  }
+  function quickHeader(panel,title,subtitle){
+    const head=quickElement("div","map-quick-head"),labels=quickElement("div","map-quick-title");
+    labels.append(quickElement("strong","",title),quickElement("small","",subtitle));
+    const close=quickElement("button","map-quick-close","×");close.type="button";
+    close.setAttribute("aria-label","Zamknij");
+    close.onclick=()=>closeQuickPopup();
+    head.append(labels,close);panel.append(head);return close;
+  }
+  function focusQuickObject(feature){
+    const b=feature.bbox;
+    if(!b||b.length!==4)return;
+    const target=Math.min(Math.max(32,state.width-120)/Math.max(.2,b[2]-b[0]),
+      Math.max(32,state.height-120)/Math.max(.2,b[3]-b[1]))*.85;
+    state.center={x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
+    state.scale=Math.max(.000001,Math.min(3500,target));
+    state.previewActive=false;state.previewCamera=null;
+    requestDraw();scheduleViewport();
+  }
+  async function saveQuickFields(session,inputs,status,buttons){
+    if(quickSession!==session||session.saving||state.editBusy||!quickContextCurrent(session))return;
+    const changes=quickChanges(session.fields,session.original,
+      Object.fromEntries(session.fields.map(field=>[field,inputs[field].value])));
+    if(!Object.keys(changes).length){closeQuickPopup();canvas.focus({preventScroll:true});return;}
+    session.saving=true;state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    for(const control of [...Object.values(inputs),...buttons])control.disabled=true;
+    status.textContent="Zapisuję…";
+    try{
+      const response=await api("/api/object/"+encodeURIComponent(session.fid)+"/fields",{
+        method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({documentToken:session.documentToken,revision:session.revision,changes})
+      });
+      if(state.edit?.documentToken!==session.documentToken)return;
+      closeQuickPopup(true);updateEditState(response);
+      try{await refreshEditedDocument(session.fid,{documentToken:response.documentToken,revision:response.revision});}
+      catch(error){inform("Zapisano atrybuty, ale nie odświeżono widoku: "+error.message,true);return;}
+      inform(response.compartmentNotice||"Zmieniono A1/A2. Ctrl+Z cofa.");
+      canvas.focus({preventScroll:true});
+    }catch(error){
+      if(quickSession===session){status.textContent="Nie zapisano: "+error.message;positionQuickPopup(quickPopup,session.position);}
+    }finally{
+      session.saving=false;
+      if(state.edit?.documentToken===session.documentToken){
+        state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);
+      }
+      if(quickSession===session)for(const control of [...Object.values(inputs),...buttons])control.disabled=false;
+    }
+  }
+  function showQuickFields(session,detail,position){
+    if(!quickContextCurrent(session))return;
+    const fields=quickEditableFields(detail);
+    if(!fields.length){inform("Obiekt nie ma edytowalnych pól A1/A2.",true);return;}
+    closeQuickPopup();
+    const panel=makeQuickPopup(session,position,"edit"),current=quickSession;
+    current.fields=fields;current.original=Object.fromEntries(fields.map(field=>[field,String(detail.fields?.[field]??"")]));
+    const close=quickHeader(panel,"Szybka edycja atrybutów",detail.code+" · "+detail.layer);
+    const form=quickElement("form","map-quick-form"),inputs={};
+    for(const field of fields){
+      const label=quickElement("label","map-quick-field");
+      const input=quickElement("input");input.type="text";input.maxLength=512;input.autocomplete="off";
+      input.value=current.original[field];label.append(quickElement("span","",field),input);inputs[field]=input;
+      form.append(label);
+    }
+    const status=quickElement("small","map-quick-status","Enter — zapisz · Esc — anuluj");
+    status.setAttribute("aria-live","polite");
+    const actions=quickElement("div","map-quick-actions");
+    const cancel=quickElement("button","button ghost","Anuluj");cancel.type="button";cancel.onclick=()=>closeQuickPopup();
+    const save=quickElement("button","button primary","Zapisz");save.type="submit";
+    actions.append(cancel,save);form.append(status,actions);panel.append(form);
+    form.onsubmit=event=>{event.preventDefault();return saveQuickFields(current,inputs,status,[close,cancel,save]);};
+    positionQuickPopup(panel,position);inputs[fields[0]].focus({preventScroll:true});inputs[fields[0]].select();
+    notifyHost();
+  }
+  function showObjectMenu(session,detail,feature,position){
+    if(!quickContextCurrent(session))return;
+    closeQuickPopup();
+    const panel=makeQuickPopup(session,position,"menu"),current=quickSession;
+    quickHeader(panel,detail.code+" · "+detail.layer,
+      [detail.fields?.A1,detail.fields?.A2].filter(Boolean).join(" / ")||"Obiekt mapy");
+    const action=(title,run)=>{
+      const button=quickElement("button","map-quick-item",title);button.type="button";
+      button.onclick=()=>{
+        if(quickSession!==current||!quickContextCurrent(current)||!quickInteractionAllowed()){
+          closeQuickPopup(true);return;
+        }
+        closeQuickPopup();run();
+      };
+      panel.append(button);
+    };
+    if(quickEditableFields(detail).length)action("Szybkie A1/A2",()=>showQuickFields(session,detail,position));
+    if(detail.editableFields?.length)action("Pełna edycja atrybutów",()=>toggleInspectorEdit(true));
+    action("Przybliż do obiektu",()=>focusQuickObject(feature));
+    if((detail.closed||detail.lineNodeEditable)&&!detail.geometryTruncated)
+      action("Edytuj węzły",()=>setTool("nodes"));
+    if(feature.geometry?.length)action("Przesuń obiekt…",()=>openMoveEditor([session.fid]));
+    if(detail.code==="5310"&&detail.closed)action("Ułóż A1/A2 tego wydzielenia",()=>runAutoLabelLayout("selected",[session.fid]));
+    action("Odznacz",clearAdvancedSelection);
+    action("Usuń obiekt…",()=>{if(window.confirm("Usunąć wskazany obiekt? Ctrl+Z przywraca."))deleteObjects();});
+    positionQuickPopup(panel,position);
+    panel.querySelector(".map-quick-item")?.focus({preventScroll:true});
+  }
+  async function openObjectPopup(fid,position,editOnly=false){
+    if(!fid||!quickInteractionAllowed()||!closeQuickPopup())return;
+    const feature=state.features.find(item=>item.id===fid);
+    if(!feature||!isVisible(feature)||groupMembersOf(fid))return;
+    state.pinned.clear();
+    const context={...editRequestBody(),fid};
+    const ticket=++quickEpoch;
+    await selectFeature(fid);
+    if(ticket!==quickEpoch||!quickContextCurrent(context)||!quickInteractionAllowed()||
+       state.detail?.id!==fid)return;
+    if(editOnly)showQuickFields(context,state.detail,position);
+    else showObjectMenu(context,state.detail,feature,position);
+  }
+  document.addEventListener("pointerdown",event=>{
+    if(quickPopup?.contains(event.target))return;
+    if(quickPopup)closeQuickPopup();else quickEpoch++;
+  },true);
+  window.addEventListener("keydown",event=>{
+    if(!quickPopup)return;
+    if(event.key==="Escape"&&!event.isComposing){
+      event.preventDefault();event.stopImmediatePropagation();closeQuickPopup();canvas.focus({preventScroll:true});
+    }else if(quickPopup.contains(event.target)){
+      // Preserve native typing/Enter but prevent global map shortcuts.
+      event.stopPropagation();
+    }
+  },true);
+  window.addEventListener("resize",()=>{if(quickPopup)positionQuickPopup(quickPopup,quickSession.position);});
+  window.addEventListener("blur",()=>{if(quickPopup&&quickSession?.kind==="menu")closeQuickPopup();});
   canvas.addEventListener("pointerdown", ev=>{
     if(state.tool==="nodes"&&(ev.button===2||ev.button===1)){
       ev.preventDefault();
@@ -10435,13 +10615,17 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
     const p=eventCoords(ev);
     state.hoverInsert=null;
+    if(ev.button===0&&ev.altKey&&!ev.ctrlKey&&!ev.shiftKey&&quickInteractionAllowed()){
+      const hits=pick(screenToWorld(p.x,p.y)),fid=hits.includes(state.active)?state.active:hits[0];
+      if(fid){ev.preventDefault();openObjectPopup(fid,{x:ev.clientX,y:ev.clientY},true);return;}
+    }
     if((((state.tool==="labels"||state.leaderMode)&&ev.button===0)||rightLabel)&&!state.editBusy){
       const hit=pickLabelAt(p);
       if(!hit){
         // W trybie wysięgników pudło w etykietę NIE blokuje mapy:
         // kliknięcie ma dalej zaznaczać obiekty i rysować.
         if(state.leaderMode&&!rightLabel){/* lecimy dalej normalną ścieżką */}
-        else{if(!rightLabel)inform("Kliknij i przeciągnij tekst A1, A2 lub TX.");return;}
+        else if(!rightLabel){inform("Kliknij i przeciągnij tekst A1, A2 lub TX.");return;}
       }else{
       ev.preventDefault();
       canvas.setPointerCapture(ev.pointerId);
@@ -10452,12 +10636,19 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
         origin:{x:label.x,y:label.y,offset:label.offset,
                 manuallyPlaced:label.manuallyPlaced}
       };
-      state.drag={pointer:ev.pointerId,start:p,last:p,moved:false,label:true};
+      state.drag={pointer:ev.pointerId,start:p,last:p,moved:false,label:true,rightMenu:rightLabel};
       if(state.active!==hit.fid){state.pinned.clear();selectFeature(hit.fid);}
       requestDraw();return;
       }
     }
-    if(rightLabel)return;
+    if(rightLabel){
+      if(quickInteractionAllowed()){
+        const hits=pick(screenToWorld(p.x,p.y)),fid=hits.includes(state.active)?state.active:hits[0];
+        if(fid){ev.preventDefault();canvas.setPointerCapture(ev.pointerId);
+          state.drag={pointer:ev.pointerId,start:p,last:p,moved:false,contextFid:fid};}
+      }
+      return;
+    }
     if(["draw","cut","line","line-edit","link"].includes(state.tool)&&
        ev.button===0&&!state.editBusy&&state.meta){
       appendDrawingPoint(ev,p);
@@ -10514,6 +10705,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(!state.drag||state.drag.pointer!==ev.pointerId)return;
     const d=state.drag;
     if(Math.hypot(p.x-d.start.x,p.y-d.start.y)>4)d.moved=true;
+    if(d.contextFid)return;
     if(d.label&&state.labelDrag){
       const moving=state.labelDrag;
       if(d.moved){
@@ -10566,11 +10758,20 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       }else if(d.pan)scheduleViewport();
       return;
     }
+    if(d.contextFid){
+      if(!d.moved&&Math.hypot(eventCoords(ev).x-d.start.x,eventCoords(ev).y-d.start.y)<=4)
+        openObjectPopup(d.contextFid,{x:ev.clientX,y:ev.clientY});
+      return;
+    }
     if(d.label){
       const moving=state.labelDrag;
       state.labelDrag=null;
       if(d.moved&&moving)commitLabelDrag(moving);
-      else requestDraw();
+      else{
+        requestDraw();
+        if(d.rightMenu&&moving&&Math.hypot(eventCoords(ev).x-d.start.x,eventCoords(ev).y-d.start.y)<=4)
+          openObjectPopup(moving.fid,{x:ev.clientX,y:ev.clientY});
+      }
       return;
     }
     if(d.moveIds){
@@ -11463,27 +11664,31 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     requestDraw();
   }
   link("labels-mode",toggleLeaderMode);
-  link("labels-auto",async()=>{
-    if(!state.edit){inform("Najpierw otwórz mapę.",true);return;}
-    const scope=state.pinned.size?"selected":"all";
+  async function runAutoLabelLayout(scope,ids){
+    if(!state.edit||state.editBusy){inform("Najpierw otwórz mapę i zakończ bieżącą edycję.",true);return;}
+    if(pendingLabelMoves.size||labelMovesInFlight){inform("Zakończ zapis przesuwanych etykiet.",true);return;}
+    const request={...editRequestBody(),scope,ids,scale:Number(state.edit.compilationScale)||5000};
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    inform("Szukam wolnych pozycji opisów A1/A2…");
     try{
       const result=await api("/api/labels/auto-layout-5310",{
-        method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({scope,ids:[...state.pinned].concat(state.active?[state.active]:[]),
-          scale:Number(state.edit.compilationScale)||5000,
-          documentToken:state.edit.documentToken,revision:state.edit.revision})});
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(result.documentToken!==state.edit?.documentToken)return;
       updateEditState(result);
-      await refreshLabelsNow();
+      if(result.changed)await refreshLabelsNow();
       const stats=result.stats||{};
-      inform(result.changed?
-        ("Ułożono etykiety: "+display(stats.objects||0)+" poligonów · w środku "+
-         display(stats.inside||0)+" · na wysięgniku "+display(stats.leaders||0)+
-         ". Ctrl+Z cofa."):
-        "Nie było czego układać.");
-    }catch(error){
-      inform("Nie ułożono etykiet: "+error.message,true);
-    }
-  });
+      const unresolved=stats.unresolved||0;
+      inform((result.changed?
+        "Ułożono etykiety: "+display(stats.placed??stats.objects??0)+" poligonów · w środku "+
+        display(stats.inside||0)+" · na wysięgniku "+display(stats.leaders||0)+". Ctrl+Z cofa.":
+        "Nie zmieniono położenia etykiet.")+
+        (unresolved?" Bez bezkolizyjnego miejsca: "+display(unresolved)+" opisów — pozostawiono poprzednie pozycje.":""),!!unresolved);
+    }catch(error){inform("Nie ułożono etykiet: "+error.message,true);}
+    finally{if(state.edit?.documentToken===request.documentToken){
+      state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);
+    }}
+  }
+  link("labels-auto",()=>runAutoLabelLayout(state.pinned.size?"selected":"all",selectedObjectIds()));
 
   link("block-select-all",()=>{cancelBlockRectangle();selectByCode(null);});
   link("block-select-rect",startBlockRectangle);
