@@ -64,7 +64,7 @@
     drawPoints:[], drawHover:null, drawSnap:null,
     digitize:null,digitizeBusy:false,fillDraft:false,fastDraw:{mode:"manual",code:"5310",a1:"",a2:""},lastDrawAttributes:null,
     labelHits:[],labelDrag:null,labelSelected:null,leaderMode:false,
-    drawMagnet:true,drawCursorWorld:null,copyIds:[],mapClipboard:null,clipboardTarget:null,
+    drawMagnet:true,autoFollow5310:true,drawHoverAlt:false,drawCursorWorld:null,copyIds:[],mapClipboard:null,clipboardTarget:null,
     geometryPreview:null,cutIds:[],lineEditId:null,
     auditReport:null, auditBusy:false, auditActiveIssue:null,
     reconciliation:null,reconByFid:new Map(),reconOverlay:false,reconBusy:false,reconPage:0,reconSelected:null,
@@ -297,7 +297,7 @@
     $("tool-move-offset").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
     $("tool-copy").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
     $("tool-delete-objects").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
-    for(const id of ["tool-new-polygon","float-draw","float-line","float-snap"])
+    for(const id of ["tool-new-polygon","float-draw","float-line","float-snap","float-follow-5310"])
       $(id).disabled=state.editBusy||!state.meta;
     for(const id of ["tool-follow-boundary","tool-fill-empty","tool-fast-draw"]){
       if($(id))$(id).disabled=state.editBusy||!state.meta;
@@ -3674,6 +3674,38 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       ?"Magnes: poligon 28 px do węzła, 20 px do przecięcia, 5 px do linii. Alt — bez przyciągania."
       :"Magnes rysowania wyłączony: punkty dokładnie pod kursorem. G — włącz.");
   }
+  function drawingCode(){
+    return state.fillDraft?"5310":
+      state.fastDraw?.mode&&state.fastDraw.mode!=="manual"?state.fastDraw.code:
+      $("create-code").value;
+  }
+  function toggleAutoFollow5310(){
+    state.autoFollow5310=!state.autoFollow5310;
+    const button=$("float-follow-5310");
+    button.classList.toggle("active",state.autoFollow5310);
+    button.setAttribute("aria-pressed",String(state.autoFollow5310));
+    button.title=state.autoFollow5310?"Podążaj 5310: włączone · kliknij, aby wyłączyć":
+      "Podążaj 5310: wyłączone · kliknij, aby włączyć";
+    button.setAttribute("aria-label",button.title);
+    inform(state.autoFollow5310?"Automatyczne podążanie po 5310 włączone. Alt — odcinek swobodny.":
+      "Automatyczne podążanie po 5310 wyłączone. Magnes pozostaje bez zmian.");
+    requestDraw();
+  }
+  function automaticFollowRoute(snapped,altPressed=false){
+    if(state.autoFollow5310!==true||!state.drawMagnet||altPressed||state.digitize||
+        state.tool!=="draw"||state.fillDraft||!state.drawPoints.length||!snapped?.kind||
+        drawingCode()!=="5310")return null;
+    const p=state.drawPoints.at(-1);
+    const end=[Math.round(snapped.point.x*1000)/1000,Math.round(snapped.point.y*1000)/1000];
+    const closes=snapped.kind==="start"&&state.drawPoints.length>=3;
+    const route=window.GeoStudioDrawingSnap?.follow5310([p[1],-p[0]],end,
+      state.features.filter(f=>f.code==="5310"&&isVisible(f)),
+      {maxPoints:501-state.drawPoints.length+(closes?1:0)})||null;
+    // Do not automatically retrace an already committed part of the sketch.
+    if(route&&route.slice(1,closes?-1:undefined).some(q=>state.drawPoints.slice(0,-1).some(
+      old=>Math.hypot(q[0]-old[1],q[1]+old[0])<=.0015)))return null;
+    return route;
+  }
   function drawingSnapAt(world,altPressed=false) {
     const helper=window.GeoStudioDrawingSnap;
     if(!helper||!state.drawMagnet||altPressed)
@@ -3703,8 +3735,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const world=screenToWorld(p.x,p.y);
     if(state.digitize){digitizeClick(world,ev.ctrlKey);return;}
     const snapped=drawingSnapAt(world,ev.altKey);
+    const route=state.autoFollow5310===true?automaticFollowRoute(snapped,ev.altKey):null;
     if(state.tool==="draw"&&snapped.kind==="start"&&
        state.drawPoints.length>=3){
+      if(route)for(const p of route.slice(1,-1))state.drawPoints.push([-p[1],p[0]]);
       state.drawSnap=null;state.drawHover=null;
       finishDrawPolygon();
       requestDraw();return;
@@ -3721,10 +3755,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
                 Math.round(snapped.point.x*1000)/1000];
     const last=state.drawPoints[state.drawPoints.length-1];
     if(!last||Math.hypot(next[0]-last[0],next[1]-last[1])>0.003){
-      if(state.drawPoints.length<500)state.drawPoints.push(next);
+      if(route&&state.drawPoints.length+route.length-1<=500){
+        for(const p of route.slice(1))state.drawPoints.push([-p[1],p[0]]);
+      }else if(state.drawPoints.length<500)state.drawPoints.push(next);
       else inform("Osiągnięto limit 500 węzłów.",true);
     }
     state.drawSnap=snapped.kind?snapped:null;
+    state.drawHover=null;
     // Łącznik potrzebuje tylko dwóch punktów — drugi klik od razu tworzy znak.
     if(state.tool==="link"&&state.drawPoints.length>=2){
       finishGeometryDrawing();
@@ -3735,11 +3772,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("status-message").textContent=state.tool==="link"
       ?"Łącznik: wskaż punkt końcowy (drugi klik tworzy znak)."
       :"Rysowanie: "+state.drawPoints.length+
-       " punktów · Enter albo pierwszy punkt kończy.";
+       " punktów · Enter albo pierwszy punkt kończy."+
+       (route&&route.length>2?" Dodano "+(route.length-2)+" węzłów granicy 5310.":"");
     requestDraw();
   }
   function updateDrawingHover(world,altPressed=false) {
     state.drawCursorWorld=world;
+    state.drawHoverAlt=altPressed;
     const target=drawingSnapAt(world,altPressed);
     state.drawHover=state.digitize?null:{x:-target.point.y,y:target.point.x};
     state.drawSnap=target.kind?target:null;
@@ -3770,11 +3809,20 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!["draw","cut","line","line-edit","link"].includes(state.tool)||
        !state.drawPoints.length)return;
     const points=state.drawPoints.map(p=>[p[1],-p[0]]);
-    if(state.drawHover)points.push([state.drawHover.y,-state.drawHover.x]);
     ctx.save();
     ctx.strokeStyle="#0398cb";ctx.lineWidth=2.5;
     ctx.setLineDash([5,4]);
     addPath([points]);ctx.stroke();
+    if(state.drawHover&&!state.digitize){
+      const end=[state.drawHover.y,-state.drawHover.x];
+      const route=automaticFollowRoute(state.drawSnap,state.drawHoverAlt);
+      const tail=route?route.slice(1):[end];
+      const collision=state.tool==="draw"&&drawingCode()==="5310"&&
+        window.GeoStudioDrawingSnap?.pathCollision(points,tail,state.features);
+      ctx.strokeStyle=collision?"#df2638":route?"#00a994":"#0398cb";
+      ctx.lineWidth=collision||route?3.5:2.5;
+      addPath([[points.at(-1),...tail]]);ctx.stroke();
+    }
     ctx.setLineDash([]);
     for(const p of state.drawPoints) {
       const screen=worldToScreen(p[1],-p[0]);
@@ -11438,6 +11486,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("float-link",()=>setTool("link"));
   link("float-draw",()=>setTool("draw"));
   link("float-snap",toggleDrawMagnet);
+  link("float-follow-5310",toggleAutoFollow5310);
   $("opt-snap").addEventListener("change",ev=>{state.snapEnabled=ev.target.checked;});
   $("opt-shared").addEventListener("change",ev=>{
     state.sharedNodes=ev.target.checked;updateGeometryHelp();
