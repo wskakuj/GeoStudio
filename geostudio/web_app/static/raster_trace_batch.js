@@ -78,14 +78,16 @@
         }
       }
       const paperReview=shape.paperDominant===true;
+      const geometryReview=!!trace.smart&&shape.smartAgreement?.stable!==true;
       items.push({id,seed,shape,a1:hint.text,a1Status:hint.status,a1Reason:hint.reason,alternatives:hint.alternatives,
-        chosen:hint.status==="ok"&&!paperReview,manual:false,paperReview,paperConfirmed:false});
+        chosen:hint.status==="ok"&&!paperReview&&!geometryReview,manual:false,paperReview,geometryReview,paperConfirmed:false});
     }
     if(items.length>1000)throw Error("Wykryto "+items.length+" propozycji. Limit testowego trybu to 1000. Wybierz grubsze kontury lub ogranicz analizę do obszaru działek 5216.");
     return {items,outside,occupied,unmarked,references:references.length};
   }
   function requiresPaperReview(entry){
-    return entry.paperReview===true&&entry.paperConfirmed!==true;
+    // Approval covers either paper-like or unstable multi-pass geometry.
+    return (entry.paperReview===true||entry.geometryReview===true)&&entry.paperConfirmed!==true;
   }
   function savable(items,withoutA1=false){
     return items.filter(entry=>entry.status!=="rejected"&&!requiresPaperReview(entry)&&

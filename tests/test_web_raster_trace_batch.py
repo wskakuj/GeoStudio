@@ -7,6 +7,7 @@ import pytest
 
 
 @pytest.mark.parametrize("scenario", [
+    "smart_mode_is_opt_in_and_review_blocks_bulk_save",
     "one_click_prepares_all_fields_and_uses_the_batch_callback",
     "whole_map_defaults_ignore_thin_print_but_preserve_red_dividers_and_explicit_choices",
     "reliable_competing_uncertain_number_requires_review",

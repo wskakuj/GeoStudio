@@ -321,10 +321,38 @@ function traceNeutralFill(shade,solid,light,area){
 function traceDominantPaper(paperPixels,fillSolid,area){
   return paperPixels>=area*.60&&fillSolid<area*.08;
 }
-function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5) {
+// Optional local colour evidence: a coherent light colour step across
+// three adjacent rows/columns, never isolated ink or dark lettering.
+function traceAdaptiveColorWalls(pixels,occupied,wall,width,height){
+  const lightTint=i=>{
+    const j=i*4,r=pixels[j],g=pixels[j+1],b=pixels[j+2];
+    return Math.min(r,g,b)>130&&Math.max(r,g,b)-Math.min(r,g,b)>=12;
+  };
+  const diff=(i,j)=>{
+    i*=4;j*=4;
+    return Math.max(Math.abs(pixels[i]-pixels[j]),Math.abs(pixels[i+1]-pixels[j+1]),
+      Math.abs(pixels[i+2]-pixels[j+2]));
+  };
+  function coherent(i,step,across){
+    if(occupied[i]||occupied[i+step]||!lightTint(i)||!lightTint(i+step)||
+       diff(i,i+step)<26||diff(i,i-step)>9||diff(i+step,i+2*step)>9)return false;
+    for(const delta of [-across,across]){
+      if(occupied[i+delta]||occupied[i+step+delta]||
+         diff(i,i+delta)>9||diff(i+step,i+step+delta)>9)return false;
+    }
+    return true;
+  }
+  for(let y=2;y<height-2;y++)for(let x=2;x<width-2;x++){
+    const i=y*width+x;
+    if(coherent(i,1,width)||coherent(i,width,1))wall[i]=1;
+  }
+}
+
+function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5, adaptive=false) {
   const size = width * height;
   const paper=tracePaperTone(pixels,width,height);
   const paperLight=Math.max(...paper),paperMin=Math.min(...paper);
+  const darkLimit=adaptive?Math.max(155,Math.min(185,paperMin-65)):155;
   const automatic=Number(blackWidth)===0;
   if(automatic)blackWidth=5;
   const dark = new Uint8Array(size), wall = new Uint8Array(size);
@@ -332,7 +360,7 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
   let thinWall=null;
   for (let i = 0; i < size; i++) {
     const [r,g,b] = [pixels[4*i], pixels[4*i+1], pixels[4*i+2]];
-    dark[i] = Math.max(r,g,b) < 155 && Math.max(r,g,b)-Math.min(r,g,b) < 48;
+    dark[i] = Math.max(r,g,b) < darkLimit && Math.max(r,g,b)-Math.min(r,g,b) < 48;
     red[i] = r-g > 22 && r-b > 18 && g-b < (r-g)*0.65;
     colored[i] = Math.max(r,g,b)-Math.min(r,g,b) > 17 && Math.min(r,g,b)>90;
     // Weak tint is measured relative to paper, not absolute RGB saturation.
@@ -391,6 +419,21 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
       wall[i+step]=1;
       if(gap===2)wall[i+2*step]=1;
     }
+  }
+  if(adaptive){
+    // Heal short aligned dark-ink gaps from original dark pixels only.
+    for(let y=4;y<height-4;y++)for(let x=4;x<width-4;x++){
+      const i=y*width+x;
+      if(!dark[i]||!wall[i]||occupied[i])continue;
+      for(const step of [1,width,width+1,width-1]){
+        if(!dark[i-step]||!dark[i-2*step]||dark[i+step])continue;
+        const gap=dark[i+2*step]?1:2,end=i+(gap+1)*step;
+        if(!dark[end]||!dark[end+step]||!wall[end]||occupied[end]||
+           occupied[i+step]||(gap===2&&occupied[i+2*step]))continue;
+        wall[i+step]=1;if(gap===2)wall[i+2*step]=1;
+      }
+    }
+    traceAdaptiveColorWalls(pixels,occupied,wall,width,height);
   }
   if(thinWall)for(let i=0;i<size;i++)thinWall[i] ||= wall[i];
   // Label enclosed regions; short annotations inside a region do not split it.
@@ -567,6 +610,73 @@ function traceLandUses(pixels, forest, width, height, blackWidth, tolerance=2.5)
     if(points){const {id,...shape}=outlines[i];shapes.set(id,{points,...shape});}
   });
   return {labels,shapes,tolerance:traceTolerance(tolerance)};
+}
+// Compare sampled pixel memberships (IoU), independent of region IDs.
+// A split or merge must not be called a match just because centroids agree.
+function tracePartitionAgreement(a,b,width,height){
+  const stride=Math.max(1,Math.ceil(Math.sqrt(width*height/750000)));
+  const areaA=new Map(),areaB=new Map(),pairs=new Map();
+  for(let y=0;y<height;y+=stride)for(let x=0;x<width;x+=stride){
+    const i=y*width+x,aid=a.labels[i],bid=b.labels[i];
+    const hasA=a.shapes.has(aid),hasB=b.shapes.has(bid);
+    if(hasA)areaA.set(aid,(areaA.get(aid)||0)+1);
+    if(hasB)areaB.set(bid,(areaB.get(bid)||0)+1);
+    if(hasA&&hasB){
+      let row=pairs.get(aid);if(!row)pairs.set(aid,row=new Map());
+      row.set(bid,(row.get(bid)||0)+1);
+    }
+  }
+  const left=new Set(),right=new Set();
+  for(const [aid,row] of pairs)for(const [bid,intersection] of row){
+    const union=areaA.get(aid)+areaB.get(bid)-intersection;
+    if(intersection>=8&&intersection/union>=.85){left.add(aid);right.add(bid);}
+  }
+  return [left,right];
+}
+
+function traceChooseSmartPartition(variants,width,height){
+  const support=variants.map(()=>new Map());
+  for(let i=0;i<variants.length;i++)for(let j=i+1;j<variants.length;j++){
+    const [a,b]=tracePartitionAgreement(variants[i].trace,variants[j].trace,width,height);
+    for(const id of a)support[i].set(id,(support[i].get(id)||0)+1);
+    for(const id of b)support[j].set(id,(support[j].get(id)||0)+1);
+  }
+  // Prefer repeated credible regions, penalize unsupported fragmentation,
+  // and break ties in favour of the conservative automatic partition.
+  let winner=0,best=-Infinity;
+  for(let i=0;i<variants.length;i++){
+    let score=0,eligible=0;
+    for(const [id,shape] of variants[i].trace.shapes){
+      if(!shape.suggested||shape.paperDominant)continue;
+      eligible++;
+      const n=support[i].get(id)||0;
+      score+=n>=2?2:n===1?.75:-.5;
+    }
+    if(!eligible)score=-Infinity;
+    if(score>best){winner=i;best=score;}
+  }
+  // Keep the entire winning topology. Mixing separately simplified
+  // boundaries could create slivers even if each shape looks plausible.
+  const result=variants[winner].trace;
+  let consistent=0,review=0;
+  for(const [id,shape] of result.shapes){
+    const matches=support[winner].get(id)||0;
+    const stable=matches===variants.length-1&&shape.suggested&&!shape.paperDominant;
+    shape.smartAgreement={matches,comparisons:variants.length-1,stable};
+    if(shape.suggested){if(stable)consistent++;else review++;}
+  }
+  result.smart={profile:variants[winner].name,passes:variants.length,consistent,review,
+    profiles:variants.map(v=>({name:v.name,fields:[...v.trace.shapes.values()].filter(s=>s.suggested).length}))};
+  return result;
+}
+
+function traceSmartLandUses(pixels,forest,width,height,tolerance=2.5){
+  if(width*height>6000000)throw Error("Inteligentne wkreślanie: limit 6 mln pikseli analizy.");
+  return traceChooseSmartPartition([
+    {name:"Automatyczne kontury",trace:traceLandUses(pixels,forest,width,height,0,tolerance)},
+    {name:"Cienkie kontury",trace:traceLandUses(pixels,forest,width,height,3,tolerance)},
+    {name:"Kontrast, kolor i kontury",trace:traceLandUses(pixels,forest,width,height,0,tolerance,true)}
+  ],width,height);
 }
 // Build the perimeter from labelled pixels before straightening. Independently
 // straightened fragments can leave hairline gaps along the original shared edge.
@@ -780,6 +890,7 @@ function openRasterTracing(item, view) {
       <label title="Nowe wydzielenie z tym samym A1 scala się z istniejącym, nawet gdy leży daleko"><input type="checkbox" class="trace-merge-a1" checked> Scalaj po A1</label>
       <button type="button" class="button ghost trace-fit">Pokaż cały raster</button></div>
     <button type="button" class="button primary trace-batch-start">Wkreśl całą mapę (test)</button>
+    <button type="button" class="button primary trace-smart-start" title="Porównuje trzy warianty rozpoznawania przy analizie do 6 mln pikseli; zapis tylko po zatwierdzeniu">Inteligentne wkreślanie (test)</button>
     <div class="trace-map-options">
       <label>Analiza <select class="trace-quality"><option value="12000000">Dokładna</option><option value="14000000">Pełny obraz (test)</option><option value="6000000">Szybsza</option></select></label>
       <label title="Maksymalne odchylenie prostego boku od odczytanego konturu, w pikselach analizy">Prostowanie <select class="trace-tolerance"><option value="1">Delikatne</option><option value="2.5" selected>Proste boki</option><option value="4">Drżąca kreska</option></select></label>
@@ -822,16 +933,19 @@ function openRasterTracing(item, view) {
   const a1Retry=panel.querySelector(".trace-a1-retry");
   const batchStart=panel.querySelector(".trace-batch-start"),batchPanel=panel.querySelector(".trace-batch");
   const batchList=panel.querySelector(".trace-batch-list"),batchSummary=panel.querySelector(".trace-batch-summary");
+  const smartStart=panel.querySelector(".trace-smart-start"),batchHelp=panel.querySelector(".trace-batch-help");
+  const standardBatchHelp=batchHelp.textContent;
   const batchSave=panel.querySelector(".trace-batch-save"),batchCancel=panel.querySelector(".trace-batch-cancel");
   const batchSaveEmpty=panel.querySelector(".trace-batch-save-empty");
   const batchParcels=panel.querySelector(".trace-batch-parcels");
   batchParcels.checked=true;
-  let batchActive=false,batchPending=false,batchWaiting=false,batchVersion=0,batchController=null;
+  let batchActive=false,smartMode=false,batchPending=false,batchWaiting=false,batchVersion=0,batchController=null;
+  let preSmartQuality=null;
   let batchItems=[],batchFocus=null,batchMessage="",batchSelectionStats=null;
   parcelSnap.checked=true;
   let w,h,sx,sy;
   function configureResolution(){
-    const budget=[6000000,14000000].includes(Number(quality.value))?Number(quality.value):12000000;
+    const budget=smartMode?6000000:([6000000,14000000].includes(Number(quality.value))?Number(quality.value):12000000);
     const scale=Math.min(1,Math.sqrt(budget/(item.image.width*item.image.height)),
                          8192/Math.max(item.image.width,item.image.height));
     w=Math.max(1,Math.floor(item.image.width*scale));
@@ -1277,7 +1391,8 @@ function openRasterTracing(item, view) {
       " · do sprawdzenia / uzupełnienia: "+counts.review+" · odrzucone obrysy: "+counts.rejected+
       " · zaznaczone do zapisu: "+counts.selected+"."+
       (batchSelectionStats?.outside?" Poza obszarem działek pominięto: "+batchSelectionStats.outside+".":"")+
-      (paperReview?" Przewaga tła papieru — wymagają potwierdzenia obrysu: "+paperReview+".":"");
+      (paperReview?(smartMode?" Obrysy wymagające osobnego potwierdzenia: ":" Przewaga tła papieru — wymagają potwierdzenia obrysu: ")+paperReview+".":"")+
+      (smartMode&&trace?.smart?" Wybrany wariant: "+trace.smart.profile+" · porównano "+trace.smart.passes+" warianty.":"");
     batchSave.textContent="Zapisz zaznaczone ("+counts.selected+")";
     batchSave.disabled=busy||batchPending||batchWaiting||!counts.selected;
     const withoutA1Count=savableBatchItems(true).length;
@@ -1297,7 +1412,7 @@ function openRasterTracing(item, view) {
       if(entry.controls.choiceBox)entry.controls.choiceBox.hidden=!!(entry.manual||entry.confirmed);
       entry.controls.check.checked=entry.chosen&&entry.status!=="rejected"&&!paperPending;
       entry.controls.row.className="trace-batch-row"+(entry.id===batchFocus?" focused":"")+
-        (entry.status==="rejected"?" rejected":paperPending?" review":entry.a1Status==="ok"||entry.manual||entry.confirmed?" ready":" review");
+        (entry.status==="rejected"?" rejected":paperPending?" review":smartMode?" ready":entry.a1Status==="ok"||entry.manual||entry.confirmed?" ready":" review");
       entry.controls.state.textContent=entry.status==="rejected"?entry.reason:
         entry.a1Reason==="multiple_field_numbers"?(entry.confirmed?"A1 potwierdzony. ":"")+"W tym obrysie wykryto różne numery. Sprawdź brakującą granicę.":
         entry.a1Reason==="unread_field_number"?(entry.confirmed?"A1 potwierdzony. ":"")+"W tym obrysie jest także nieczytelny numer w kółku. Sprawdź, czy nie brakuje granicy.":
@@ -1305,9 +1420,14 @@ function openRasterTracing(item, view) {
         entry.confirmed?"A1 potwierdzony.":
         entry.a1Status==="ok"?"A1 odczytany z rastra.":"Sprawdź A1 i zaznacz kratkę, aby przyjąć.";
       if(entry.status!=="rejected"&&paperPending)
-        entry.controls.state.textContent="Podejrzane tło papieru. Sprawdź obrys i potwierdź go osobno — sam numer A1 nie wystarczy.";
+        entry.controls.state.textContent=(entry.paperReview?"Podejrzane tło papieru. ":"Niejednoznaczna granica. ")+
+          "Sprawdź obrys i potwierdź go osobno — sam numer A1 nie wystarczy.";
       else if(entry.status!=="rejected"&&entry.paperConfirmed)
         entry.controls.state.textContent="Obrys potwierdzony ręcznie. "+entry.controls.state.textContent;
+      if(entry.status!=="rejected"&&entry.shape.smartAgreement){
+        const {matches,comparisons}=entry.shape.smartAgreement;
+        entry.controls.state.textContent="Zgodność obrysu z innymi wariantami: "+matches+"/"+comparisons+". "+entry.controls.state.textContent;
+      }
     }
   }
   function locateBatch(entry,zoom=true){
@@ -1347,7 +1467,7 @@ function openRasterTracing(item, view) {
       };
       row.append(check,locate,input,state);
       let paperButton=null;
-      if(entry.paperReview){
+      if(entry.paperReview||entry.geometryReview){
         const paperBox=document.createElement("div");paperBox.className="trace-batch-alternatives";
         paperButton=document.createElement("button");paperButton.type="button";paperButton.className="button ghost";
         paperButton.setAttribute("aria-label","Potwierdź lub cofnij potwierdzenie obrysu pola "+entry.id);
@@ -1415,7 +1535,7 @@ function openRasterTracing(item, view) {
           // A new fit can change the outline. Never carry geometry approval
           // through a refit or a reanalysis; preserve the A1 draft separately.
           paperConfirmed:false,
-          chosen:entry.chosen&&report.status!=="rejected"&&!!entry.a1.trim()&&!entry.paperReview,
+          chosen:entry.chosen&&report.status!=="rejected"&&!!entry.a1.trim()&&!entry.paperReview&&!entry.geometryReview,
           pixelPoints:points.map(([north,east])=>{const p=pixelAt(east,-north);return [p.x,p.y];})};
       });
       batchSelectionStats=selection;batchMessage=entries.length?"":
@@ -1430,18 +1550,28 @@ function openRasterTracing(item, view) {
   }
   function cancelBatch(){
     if(busy)return;
-    invalidateBatch();batchActive=false;batchWaiting=false;batchItems=[];batchFocus=null;batchMessage="";
-    batchList.replaceChildren();outline=[];selected.clear();selectionSeeds.clear();invalidateFit();resetA1();draw();
+    const wasSmart=smartMode;
+    invalidateBatch();batchActive=false;smartMode=false;batchWaiting=false;batchItems=[];batchFocus=null;batchMessage="";
+    batchList.replaceChildren();outline=[];selected.clear();selectionSeeds.clear();invalidateFit();resetA1();
+    if(wasSmart){
+      // Release a running multi-pass worker; ignore stale deliveries.
+      quality.value=preSmartQuality||"12000000";preSmartQuality=null;quality.onchange();
+    }
+    draw();
   }
   batchCancel.onclick=cancelBatch;
   batchParcels.onchange=()=>{if(batchActive&&!busy)buildBatch();};
-  batchStart.onclick=()=>{
-    if(disposed||busy||batchPending)return;
-    batchActive=true;batchWaiting=true;batchItems=[];batchFocus=null;batchMessage="Analizuję cały przygotowany obraz…";
-    // Keep the chosen contour and straightening settings. Forcing thin
-    // contours here turned printed parcel lines and lettering into dividers.
-    quality.value="14000000";quality.onchange();view.fit(bounds);draw();
-  };
+  function startBatch(smart){
+    if(disposed||busy||batchPending||(smart&&batchWaiting))return;
+    if(smart&&!smartMode)preSmartQuality=quality.value;
+    if(!smart)preSmartQuality=null;
+    smartMode=smart;
+    batchActive=true;batchWaiting=true;batchItems=[];batchFocus=null;batchMessage=smart?
+      "Inteligentne wkreślanie — przygotowuję trzy warianty analizy…":"Analizuję cały przygotowany obraz…";
+    quality.value=smart?"6000000":"14000000";quality.onchange();view.fit(bounds);draw();
+  }
+  batchStart.onclick=()=>startBatch(false);
+  smartStart.onclick=()=>startBatch(true);
   async function saveBatch(withoutA1=false){
     if(disposed||busy||!batchActive||batchPending||batchWaiting)return;
     const chosen=savableBatchItems(withoutA1);
@@ -1475,7 +1605,9 @@ function openRasterTracing(item, view) {
     ctx.transform(d*sx*scale,-a*sx*scale,e*sy*scale,-b*sy*scale,origin.x,origin.y);
     if(batchActive)for(const entry of batchItems){
       ctx.beginPath();entry.pixelPoints.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();
-      const color=entry.status==="rejected"?"#ee4052":entry.manual||entry.confirmed||entry.a1Status==="ok"?"#008d6a":"#d88b00";
+      const color=entry.status==="rejected"?"#ee4052":smartMode?
+        (globalThis.GeoStudioRasterTraceBatch.requiresPaperReview(entry)?"#d88b00":"#008d6a"):
+        entry.manual||entry.confirmed||entry.a1Status==="ok"?"#008d6a":"#d88b00";
       ctx.fillStyle=entry.id===batchFocus?"rgba(255,208,74,.32)":entry.chosen?"rgba(0,165,140,.14)":"rgba(230,155,15,.08)";
       ctx.fill();ctx.strokeStyle=entry.id===batchFocus?"#ff1493":color;
       ctx.lineWidth=(entry.id===batchFocus?4:1.5)/cssScale();ctx.stroke();
@@ -1543,10 +1675,15 @@ function openRasterTracing(item, view) {
     batchPanel.hidden=!batchActive;
     panel.querySelector(".trace-map-save").hidden=batchActive;
     mergeA1.disabled=busy||batchActive;
-    batchStart.disabled=busy||batchPending||batchWaiting;
-    batchStart.textContent=batchActive?"Przelicz całą mapę (test)":"Wkreśl całą mapę (test)";
+    batchStart.disabled=smartStart.disabled=busy||batchPending||batchWaiting;
+    batchStart.textContent=batchActive&&!smartMode?"Przelicz całą mapę (test)":"Wkreśl całą mapę (test)";
+    smartStart.textContent=smartMode?"Przelicz inteligentnie (test)":"Inteligentne wkreślanie (test)";
+    batchHelp.textContent=smartMode?
+      "Zielony: zgodny lub potwierdzony obrys. Pomarańczowy: wymaga potwierdzenia geometrii. Czerwony: odrzucony obrys. A1 sprawdzaj osobno. Zgodność wariantów nie jest gwarancją poprawności. Analiza do 6 mln pikseli. Zapis dopiero po użyciu przycisku zapisu.":standardBatchHelp;
     close.disabled=busy;
-    quality.disabled=tolerance.disabled=parcelSnap.disabled=panel.querySelector("select").disabled=busy;
+    quality.disabled=panel.querySelector("select").disabled=busy||smartMode;
+    tolerance.disabled=busy||(smartMode&&batchWaiting);
+    parcelSnap.disabled=busy;
     parcelDistance.disabled=busy;
     save.disabled=busy||batchActive||fitError||!trace||!outline?.length||!a1.value.trim();
     if(batchActive){updateBatchSummary();status.textContent=batchPending||batchWaiting?batchMessage:
@@ -1554,13 +1691,14 @@ function openRasterTracing(item, view) {
   }
   function analyze(){
     if(disposed||!worker)return;
-    if(batchActive){invalidateBatch();batchItems=[];batchWaiting=true;batchMessage="Rozpoznaję pola na całej mapie…";batchList.replaceChildren();}
+    if(batchActive){invalidateBatch();batchItems=[];batchWaiting=true;batchMessage=smartMode?
+      "Porównuję trzy warianty rozpoznawania…":"Rozpoznaję pola na całej mapie…";batchList.replaceChildren();}
     trace=null;failure="";selected.clear();selectionSeeds.clear();selectionMessage="";edited.clear();clearDrafts();outline=[];invalidateFit();
     activeNode=null;anchor=drag=pan=rectEnd=snapHit=null;clearTimeout(holdTimer);resetA1();
     analysisPending=++analysisId;
     draw();
     worker.postMessage({threshold:Number(panel.querySelector("select").value),
-      tolerance:Number(panel.querySelector(".trace-tolerance").value),id:analysisPending});
+      tolerance:Number(panel.querySelector(".trace-tolerance").value),id:analysisPending,smart:smartMode});
   }
   function position(event){
     const r=canvas.getBoundingClientRect();
@@ -1872,7 +2010,8 @@ if(typeof WorkerGlobalScope!=="undefined" && self instanceof WorkerGlobalScope){
   self.onmessage=({data})=>{
     if(data.source){sheet=data;return;}
     try{
-      const trace=traceLandUses(sheet.source,sheet.mask,sheet.w,sheet.h,data.threshold,data.tolerance);
+      const trace=data.smart===true?traceSmartLandUses(sheet.source,sheet.mask,sheet.w,sheet.h,data.tolerance):
+        traceLandUses(sheet.source,sheet.mask,sheet.w,sheet.h,data.threshold,data.tolerance);
       try{trace.strokeMetrics=self.GeoStudioRasterTraceMetrics?.estimateStrokeRadius(
         sheet.source,sheet.w,sheet.h,trace.shapes,trace.tolerance,sheet.mask)||null;}catch(_error){trace.strokeMetrics=null;}
       self.postMessage({id:data.id,trace},[trace.labels.buffer]);

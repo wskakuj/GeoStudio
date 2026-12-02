@@ -7,6 +7,7 @@ import pytest
 
 
 @pytest.mark.parametrize("scenario", [
+    "smart_geometry_review_cannot_be_bypassed_by_ocr_or_empty_a1",
     "enclosed_parcel_is_retained_without_a_field_vertex_or_seed_inside",
     "crossing_strips_are_retained_when_neither_ring_has_an_inside_vertex",
     "a_field_wholly_inside_a_native_hole_is_outside_the_footprint",

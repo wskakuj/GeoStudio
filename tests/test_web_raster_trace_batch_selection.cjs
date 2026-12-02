@@ -24,6 +24,20 @@ function kept(result) {
 }
 
 const scenarios = {
+  smart_geometry_review_cannot_be_bypassed_by_ocr_or_empty_a1(){
+    const api=sandbox.GeoStudioRasterTraceBatch,points=rectangle(0,0,10,10);
+    for(const stable of [true,false]){
+      const trace={smart:{passes:3},shapes:new Map([[1,{suggested:true,points,
+        smartAgreement:{stable,matches:stable?2:1,comparisons:2}}]]),
+        a1Suggestions:new Map([[1,{status:'ok',assignmentStatus:'ok',text:'7'}]])};
+      const result=collect(points,[5,5],[parcel(rectangle(-1,-1,11,11))],{trace});
+      const entry={...result.items[0],status:'ready'};
+      assert.equal(entry.chosen,stable);
+      assert.equal(api.savable([entry],true).length,Number(stable));
+      assert.equal(api.savable([{...entry,chosen:true,manual:true,confirmed:true}],false).length,Number(stable));
+      assert.equal(api.savable([{...entry,paperConfirmed:true}],true).length,1);
+    }
+  },
   enclosed_parcel_is_retained_without_a_field_vertex_or_seed_inside() {
     kept(collect(rectangle(-10,-1,10,1),[0,0],[parcel(rectangle(4,-.5,6,.5))]));
   },
