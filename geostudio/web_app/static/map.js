@@ -3701,7 +3701,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function appendDrawingPoint(ev,p){
     if(!state.meta||state.editBusy)return;
     const world=screenToWorld(p.x,p.y);
-    if(state.digitize){digitizeClick(world);return;}
+    if(state.digitize){digitizeClick(world,ev.ctrlKey);return;}
     const snapped=drawingSnapAt(world,ev.altKey);
     if(state.tool==="draw"&&snapped.kind==="start"&&
        state.drawPoints.length>=3){
@@ -3805,8 +3805,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       ?path?"Wariant "+(d.index+1)+"/"+d.paths.length+" · kod "+path.code+" · "+
         path.points.length+" węzłów · "+display(Math.round(path.lengthM))+" m"
         :d.start?"Kliknij punkt końcowy na tym samym konturze.":"Kliknij początek istniejącej granicy."
-      :path?"Znaleziono zamknięty obszar · "+(path.areaM2/10000).toFixed(4)+" ha."
-        :"Kliknij wewnątrz wolnego obszaru.";
+      :path?"Wybrane obszary: "+d.selectedPoints.length+" · "+(path.areaM2/10000).toFixed(4)+" ha. Ctrl+klik, aby dołączyć sąsiedni."
+        :"Kliknij wewnątrz wolnego obszaru. Ctrl+klik dołącza kolejne.";
     $("digitize-status").textContent=message||hint;
     $("digitize-status").classList.toggle("digitize-error",!!d.error&&!d.loading);
     $("digitize-next").hidden=d.mode!=="boundary"||!(d.paths?.length>1);
@@ -3839,7 +3839,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.tool!=="draw")return;
     const start=mode==="boundary"&&state.drawPoints.length?state.drawPoints.at(-1).slice():null;
     state.digitize={mode,start,fromSketch:!!start,draftCount:state.drawPoints.length,
-      token:state.edit.documentToken,revision:state.edit.revision,index:0,paths:[]};
+      token:state.edit.documentToken,revision:state.edit.revision,index:0,paths:[],selectedPoints:[]};
     state.drawHover=null;state.drawSnap=null;
     updateDigitizePanel();notifyHost();requestDraw();
   }
@@ -3852,11 +3852,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return [...new Set(state.features.filter(f=>isVisible(f)&&covers(f,start)&&covers(f,end))
       .map(f=>f.id))];
   }
-  async function digitizeClick(world){
+  async function digitizeClick(world,addArea=false){
     const d=state.digitize;
     if(!d||d.loading)return;
     if(!digitizeCurrent(d)){cancelDigitize();inform("Mapa zmieniła się. Włącz narzędzie ponownie.",true);return;}
-    d.error=false;d.paths=[];d.index=0;
+    const adding=d.mode==="empty"&&addArea&&d.selectedPoints.length>0;
+    d.error=false;
+    // A rejected Ctrl+click must not discard the accepted union.
+    if(!adding){d.paths=[];d.selectedPoints=[];d.index=0;}
     const point=nativeDigitizePoint(world);
     if(d.mode==="boundary"&&!d.start){
       const snapped=drawingSnapAt(world);
@@ -3878,17 +3881,19 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if($("digitize-5214").checked)codes.push("5214");
       if($("digitize-5216").checked)codes.push("5216");
       if($("digitize-uses").checked)codes.push("5220","5230");
-      path="/api/digitize/empty";body={...context,point,codes};
+      path="/api/digitize/empty";body={...context,point,codes,
+        ...(adding?{previousPoints:d.selectedPoints}: {})};
     }
     d.loading=true;updateDigitizePanel("Wyznaczam obrys…");requestDraw();
     try{
       const result=await api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
       if(!digitizeCurrent(d)||result.documentToken!==d.token||result.revision!==d.revision)return;
       d.paths=d.mode==="boundary"?result.paths:[{points:result.points,areaM2:result.areaM2}];
+      if(d.mode==="empty")d.selectedPoints=result.selectedPoints;
       d.index=0;
     }catch(error){
       if(!digitizeCurrent(d))return;
-      d.error=true;d.message=error.message;
+      d.error=true;d.message=error.message+(adding?" Poprzedni obrys zachowano.":"");
     }finally{
       if(d===state.digitize){
         d.loading=false;
@@ -10930,7 +10935,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("digitize-next",nextDigitizePath);
   link("digitize-accept",acceptDigitize);
   for(const id of ["digitize-5214","digitize-5216","digitize-uses"])
-    $(id).addEventListener("change",()=>{const d=state.digitize;if(d?.mode==="empty"&&!d.loading){d.paths=[];d.error=false;updateDigitizePanel();requestDraw();}});
+    $(id).addEventListener("change",()=>{const d=state.digitize;if(d?.mode==="empty"&&!d.loading){d.paths=[];d.selectedPoints=[];d.error=false;updateDigitizePanel();requestDraw();}});
   link("fast-draw-cancel",()=>$("fast-draw-dialog").close());
   $("fast-draw-mode").addEventListener("change",refreshFastDrawForm);
   $("fast-draw-form").addEventListener("submit",applyFastDraw);

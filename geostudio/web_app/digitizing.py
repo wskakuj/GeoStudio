@@ -12,6 +12,7 @@ from .geometry_6a import geometry_of, creation_overlap
 
 MAX_NETWORK_POINTS=200000
 MAX_PATH_POINTS=500
+MAX_FILL_AREAS=100
 
 
 def native_point(value):
@@ -109,7 +110,22 @@ def boundary_paths(objects,start,end,tolerance,from_sketch):
 
 
 def empty_face(doc,point,codes):
-    seed=native_point(point)
+    """Single-face compatibility helper."""
+    return empty_faces(doc,point,codes)[0]
+
+
+def empty_faces(doc,point,codes,previous_points=None):
+    """Combine exact, edge-adjacent empty faces from one native network.
+
+    Recompute all selected faces from click positions at the current revision;
+    never trust a client-provided outline or fill across a gap. Return one
+    simple exterior and the distinct accepted click positions.
+    """
+    if previous_points is None:
+        previous_points=[]
+    if not isinstance(previous_points,list) or len(previous_points)>MAX_FILL_AREAS:
+        raise ValueError("Można połączyć maksymalnie 100 pustych obszarów.")
+    seeds=[native_point(p) for p in [*previous_points,point]]
     if (not isinstance(codes,list) or not codes or any(not isinstance(c,str) for c in codes)
             or "5310" not in codes or not set(codes)<={"5310","5214","5216","5220","5230"}):
         raise ValueError("Wybierz prawidłowe kody granic.")
@@ -137,13 +153,13 @@ def empty_face(doc,point,codes):
                     if extent.is_empty:
                         raise ValueError("Nie można ustalić położenia nieprawidłowego obrysu 5310.")
                     label=obj.uid or "(bez ID)"
-                    if extent.covers(seed):
+                    if any(extent.covers(seed) for seed in seeds):
                         raise ValueError(
                             f"Wskazane miejsce leży w zasięgu nieprawidłowego obrysu 5310 (ID: {label}). "
                             "Popraw topologię tego obiektu.")
                     malformed.append((extent,label))
                 else:
-                    if shape.covers(seed):
+                    if any(shape.covers(seed) for seed in seeds):
                         raise ValueError("Wskazane miejsce jest już zajęte przez 5310 lub leży na jego granicy.")
                     occupied.append(shape)
             lines.extend(_line_parts(obj))
@@ -154,10 +170,32 @@ def empty_face(doc,point,codes):
         network=unary_union(lines)
         parts=list(network.geoms) if hasattr(network,"geoms") else [network]
         polygons,_,_,_=polygonize_full(parts)
-        choices=[p for p in polygons.geoms if p.contains(seed) and p.is_valid]
-        if len(choices)!=1:
-            raise ValueError("Nie znaleziono zamkniętego pustego obszaru. Sprawdź szczeliny lub kody granic.")
-        face=choices[0]
+        faces=list(polygons.geoms)
+        face=None
+        selected_ids=set()
+        selected_points=[]
+        for seed in seeds:
+            choices=[(i,p) for i,p in enumerate(faces) if p.contains(seed) and p.is_valid]
+            if len(choices)!=1:
+                raise ValueError("Nie znaleziono zamkniętego pustego obszaru. Sprawdź szczeliny lub kody granic.")
+            face_id,part=choices[0]
+            if face_id in selected_ids:
+                continue
+            if len(selected_ids)>=MAX_FILL_AREAS:
+                raise ValueError("Można połączyć maksymalnie 100 pustych obszarów.")
+            if part.interiors:
+                raise ValueError("Obszar zawiera wewnętrzne wyspy/otwory. Wymaga ręcznego wkreślania.")
+            if face is None:
+                face=part
+            else:
+                if face.boundary.intersection(part.boundary).length<=0:
+                    raise ValueError("Dołączany obszar musi mieć wspólną krawędź z wybranym obrysem.")
+                joined=face.union(part)
+                if joined.geom_type!="Polygon" or not joined.is_valid:
+                    raise ValueError("Wybrane obszary nie tworzą jednego prawidłowego poligonu.")
+                face=joined
+            selected_ids.add(face_id)
+            selected_points.append([seed.x,seed.y])
         for extent,label in malformed:
             if face.intersects(extent):
                 raise ValueError(
@@ -171,7 +209,7 @@ def empty_face(doc,point,codes):
         if not 3<=len(coords)<=MAX_PATH_POINTS:
             raise ValueError("Obrys ma więcej niż 500 węzłów lub jest zbyt mały.")
         fitted=Polygon(coords)
-        if not fitted.is_valid or fitted.area<=1e-6 or not fitted.contains(seed):
+        if not fitted.is_valid or fitted.area<=1e-6 or not all(fitted.contains(seed) for seed in seeds):
             raise ValueError("Obrys jest nieprawidłowy po zaokrągleniu MAP.")
         # Repeat after MAP-grid rounding, which can move a boundary.
         for extent,label in malformed:
@@ -181,7 +219,7 @@ def empty_face(doc,point,codes):
                     "Popraw topologię tego obiektu.")
         if any(creation_overlap(fitted,shape) for shape in occupied):
             raise ValueError("Obrys nakłada się na istniejący 5310.")
-        return coords
+        return coords,selected_points
     except GEOSException as exc:
         raise ValueError("Nie można bezpiecznie wyznaczyć zamkniętego obszaru.") from exc
 

@@ -2282,11 +2282,11 @@ class PreviewWorkspace:
             paths=boundary_paths(objects,start,end,tolerance,from_sketch)
             return {"paths":paths,"documentToken":document_token,"revision":revision}
 
-    def digitize_empty(self, point, codes, *, document_token, revision):
-        from .digitizing import empty_face
+    def digitize_empty(self, point, codes, *, document_token, revision, previous_points=None):
+        from .digitizing import empty_faces
         with self._lock:
             self._require_edit(document_token,revision)
-            coords=empty_face(self._doc,point,codes)
+            coords,selected_points=empty_faces(self._doc,point,codes,previous_points)
             # Same preflight used for actual native creation, but no preview
             # key is stored and no write is made until the user accepts.
             op={"action":"create","code":"5310","points":coords,"fields":{},
@@ -2294,6 +2294,7 @@ class PreviewWorkspace:
             self._object_operation_plan(op,document_token=document_token,revision=revision)
             from shapely.geometry import Polygon
             return {"points":coords,"areaM2":Polygon(coords).area,
+                    "selectedPoints":selected_points,"areaCount":len(selected_points),
                     "documentToken":document_token,"revision":revision}
 
     def _object_operation_plan(self, payload: dict, *, document_token: str,

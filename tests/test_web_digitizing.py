@@ -120,6 +120,86 @@ def test_fill_rejects_malformed_5310_near_seed_or_candidate():
     assert ws.export_copy(auth(ws)["document_token"])[1]==before
 
 
+
+def adjacent_parcels():
+    builder=MapBuilder()
+    for i in range(3):
+        x=i*10
+        builder.object("5216",f"PARCEL_{i}",{},[(x,0),(x+10,0),(x+10,10),(x,10)])
+    builder.object("5216","DISTANT",{},[(40,0),(50,0),(50,10),(40,10)])
+    builder.object("5216","CORNER",{},[(30,10),(40,10),(40,20),(30,20)])
+    return builder
+
+
+def test_fill_ctrl_combines_three_adjacent_parcels_without_touching_originals():
+    ws=workspace(adjacent_parcels())
+    before=ws.export_copy(auth(ws)["document_token"])[1]
+    codes=["5310","5216"]
+    first=ws.digitize_empty([5,5],codes,**auth(ws))
+    assert first["areaCount"]==1 and first["areaM2"]==100
+    second=ws.digitize_empty([15,5],codes,previous_points=first["selectedPoints"],**auth(ws))
+    assert second["areaCount"]==2 and second["areaM2"]==200
+    third=ws.digitize_empty([25,5],codes,previous_points=second["selectedPoints"],**auth(ws))
+    assert third["areaCount"]==3 and third["areaM2"]==300
+    assert Polygon(third["points"]).equals(Polygon([(0,0),(30,0),(30,10),(0,10)]))
+    duplicate=ws.digitize_empty([16,6],codes,previous_points=third["selectedPoints"],**auth(ws))
+    assert duplicate["areaCount"]==3 and duplicate["selectedPoints"]==third["selectedPoints"]
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+    op={"action":"create","code":"5310","points":third["points"],"fields":{},
+        "mergeSameA1":False,"cutContained":False}
+    preview=ws.preview_object_operation(op,**auth(ws))
+    created=ws.apply_object_operation(op,preview_key=preview["previewKey"],**auth(ws))
+    assert len(created["createdIds"])==1
+    assert sum(o.code=="5216" for o in ws._doc.objects)==5
+    with pytest.raises(ValueError,match="już zajęte"):
+        ws.digitize_empty([15,5],codes,**auth(ws))
+    ws.step_history("undo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==before
+    ws.step_history("redo",**auth(ws))
+    assert sum(o.code=="5310" for o in ws._doc.objects)==1
+
+
+def test_fill_ctrl_rejects_disjoint_corner_contact_occupied_and_holes():
+    builder=adjacent_parcels()
+    builder.object("5310","OCCUPIED",{},[(40,0),(50,0),(50,10),(40,10)])
+    ws=workspace(builder)
+    codes=["5310","5216"]
+    with pytest.raises(ValueError,match="wspólną krawędź"):
+        ws.digitize_empty([25,5],codes,previous_points=[[5,5]],**auth(ws))
+    with pytest.raises(ValueError,match="wspólną krawędź"):
+        ws.digitize_empty([35,15],codes,previous_points=[[25,5]],**auth(ws))
+    with pytest.raises(ValueError,match="już zajęte"):
+        ws.digitize_empty([45,5],codes,previous_points=[[25,5]],**auth(ws))
+    with pytest.raises(ValueError,match="100"):
+        ws.digitize_empty([5,5],codes,previous_points=[[5,5]]*101,**auth(ws))
+    with pytest.raises(ValueError):
+        ws.digitize_empty([5,5],codes,previous_points="wrong",**auth(ws))
+    builder=MapBuilder()
+    for x in range(3):
+        for y in range(3):
+            a,b=x*10,y*10
+            builder.object("5216",f"P{x}_{y}",{},[(a,b),(a+10,b),(a+10,b+10),(a,b+10)])
+    ws=workspace(builder)
+    with pytest.raises(ValueError,match="otwor"):
+        ws.digitize_empty([5,15],codes,
+            previous_points=[[5,5],[15,5],[25,5],[25,15],[25,25],[15,25],[5,25]],**auth(ws))
+
+
+def test_fill_ctrl_api_uses_previous_clicks_not_client_geometry():
+    ws=workspace(adjacent_parcels())
+    app=create_app(ws)
+    with TestClient(app) as c:
+        headers={"X-GeoStudio-Token":app.state.api_token}
+        q={"documentToken":auth(ws)["document_token"],"revision":0,
+           "point":[15,5],"codes":["5310","5216"],"previousPoints":[[5,5]]}
+        r=c.post("/api/digitize/empty",json=q,headers=headers)
+        assert r.status_code==200,r.text
+        assert r.json()["areaM2"]==200 and r.json()["areaCount"]==2
+        bad=c.post("/api/digitize/empty",json={**q,"point":[25,5]},headers=headers)
+        assert bad.status_code==400,bad.text
+        assert ws.editing_status()["revision"]==0
+
+
 def test_quick_compartment_a1_is_exact_and_never_merges_same_number():
     ws=workspace(MapBuilder().object("5214","OUT",{"A2":"70"},[(0,0),(100,0),(100,100),(0,100)]))
     for x in (10,30):
@@ -164,6 +244,7 @@ def test_assisted_drawing_frontend_keeps_preview_read_only_and_remembers_attribu
 const fs=require("node:fs"),assert=require("node:assert/strict");
 const js=fs.readFileSync(process.argv[1],"utf8");
 const part=js.slice(js.indexOf("  function digitizeCurrent(d)"),js.indexOf("  function magneticMove("));
+assert.ok(js.includes("digitizeClick(world,ev.ctrlKey)"));
 const elements=new Map(),requests=[],notices=[];
 const $=id=>{if(!elements.has(id))elements.set(id,{classList:{toggle(){}},setAttribute(){},checked:true,value:""});return elements.get(id);};
 const state={tool:"draw",meta:{},edit:{documentToken:"d",revision:0},
@@ -176,8 +257,13 @@ const api=async(path,args)=>{
   if(path==="/api/digitize/boundary")return {documentToken:"d",revision:0,paths:[
     {code:"5214",points:[[1,0],[1,5],[6,5]],lengthM:10},
     {code:"5214",points:[[1,0],[1,9],[6,9],[6,5]],lengthM:18}]};
-  if(path==="/api/digitize/empty")return {documentToken:"d",revision:state.edit.revision,
-    points:[[0,0],[0,2],[2,2],[2,0]],areaM2:4};
+  if(path==="/api/digitize/empty"){
+    if(body.point[0]===9)throw Error("Brak wspólnej krawędzi.");
+    const selectedPoints=[...(body.previousPoints||[]),body.point];
+    return {documentToken:"d",revision:state.edit.revision,selectedPoints,
+      points:[[0,0],[0,2],[2*selectedPoints.length,2],[2*selectedPoints.length,0]],
+      areaM2:4*selectedPoints.length};
+  }
   if(path==="/api/objects/preview"){
     if(fail)throw Error("Brak numeru oddziału");
     return {canApply:true,previewKey:"ok",assignedA1:"70"};
@@ -202,6 +288,21 @@ const ui=new Function("state","$","display","inform","notifyHost","requestDraw",
  assert.equal(state.digitize,null);
  state.drawPoints=[];ui.startEmptyFill();await ui.digitizeClick({x:1,y:-1});
  assert.deepEqual(state.drawPoints,[]);
+ assert.deepEqual(state.digitize.selectedPoints,[[1,1]]);
+ await ui.digitizeClick({x:1,y:-3},true);
+ assert.deepEqual(requests.at(-1).body.previousPoints,[[1,1]]);
+ assert.deepEqual(state.digitize.selectedPoints,[[1,1],[3,1]]);
+ assert.equal(state.digitize.paths[0].areaM2,8);
+ await ui.digitizeClick({x:1,y:-9},true);
+ assert.equal(state.digitize.paths[0].areaM2,8);
+ assert.deepEqual(state.digitize.selectedPoints,[[1,1],[3,1]]);
+ assert.match(elements.get("digitize-status").textContent,/Poprzedni obrys zachowano/);
+ assert.equal(elements.get("digitize-accept").disabled,false);
+ await ui.digitizeClick({x:1,y:-5});
+ assert.equal(requests.at(-1).body.previousPoints,undefined);
+ assert.deepEqual(state.digitize.selectedPoints,[[5,1]]);
+ await ui.digitizeClick({x:1,y:-7},true);
+ assert.equal(state.digitize.paths[0].areaM2,8);
  ui.acceptDigitize();assert.equal(finish,1);
  assert.equal(state.fillDraft,true);assert.equal(state.drawPoints.length,4);
  state.fastDraw={mode:"auto",code:"5310",a1:"",a2:""};
@@ -219,7 +320,7 @@ const ui=new Function("state","$","display","inform","notifyHost","requestDraw",
  state.drawPoints=[];ui.startEmptyFill();
  let resolve;next=new Promise(r=>resolve=r);
  const old=ui.digitizeClick({x:1,y:-1});ui.cancelDigitize();
- resolve({documentToken:"d",revision:state.edit.revision,points:[[0,0],[0,2],[2,2]],areaM2:2});
+ resolve({documentToken:"d",revision:state.edit.revision,points:[[0,0],[0,2],[2,2]],areaM2:2,selectedPoints:[[1,1]]});
  await old;assert.equal(state.digitize,null);assert.deepEqual(state.drawPoints,[]);
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """
