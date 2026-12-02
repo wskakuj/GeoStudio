@@ -62,6 +62,7 @@
     edit: null, editBusy: false, bulkPreview: null, movePreview: null,
     moveIds: [], moveGhost: null, objectPreview:null,
     drawPoints:[], drawHover:null, drawSnap:null,
+    digitize:null,digitizeBusy:false,fillDraft:false,fastDraw:{mode:"manual",code:"5310",a1:"",a2:""},lastDrawAttributes:null,
     labelHits:[],labelDrag:null,labelSelected:null,leaderMode:false,
     drawMagnet:true,drawCursorWorld:null,copyIds:[],mapClipboard:null,clipboardTarget:null,
     geometryPreview:null,cutIds:[],lineEditId:null,
@@ -109,7 +110,7 @@
     layers:[],serial:0
   };
   // Single catalog for matching, recording, hints and the settings dialog.
-  const shortcutCatalog=[{"id":"palette","label":"Polecenia programu","group":"Ogólne","key":"Ctrl+K"},{"id":"open","label":"Otwórz mapę","group":"Ogólne","key":"Ctrl+O"},{"id":"layout","label":"Eksport i drukuj","group":"Ogólne","key":"Ctrl+P"},{"id":"saveCopy","label":"Zapisz kopię MAP","group":"Ogólne","key":"Ctrl+Shift+S"},{"id":"undo","label":"Cofnij","group":"Ogólne","key":"Ctrl+Z"},{"id":"redo","label":"Ponów","group":"Ogólne","key":"Ctrl+Y"},{"id":"history","label":"Historia edycji","group":"Ogólne","key":"Ctrl+Shift+H"},{"id":"settings","label":"Ustawienia skrótów","group":"Ogólne","key":"Ctrl+Shift+K"},{"id":"focus","label":"Tryb skupienia","group":"Widok","key":"F11"},{"id":"fit","label":"Dopasuj całą mapę","group":"Widok","key":"0"},{"id":"viewScale","label":"Skala widoku","group":"Widok","key":"Ctrl+M"},{"id":"compilationScale","label":"Skala opracowania","group":"Widok","key":"Ctrl+F5"},{"id":"pan","label":"Przesuwanie mapy","group":"Widok","key":"H"},{"id":"layerSearch","label":"Wyszukaj warstwę","group":"Widok","key":"/"},{"id":"select","label":"Zaznaczanie obiektów","group":"Zaznaczanie","key":"S"},{"id":"advanced","label":"Zaznacz według kodu i atrybutów","group":"Zaznaczanie","key":"Ctrl+H"},{"id":"pin","label":"Dodaj do zaznaczenia","group":"Zaznaczanie","key":"B"},{"id":"find","label":"Znajdź obiekt","group":"Atrybuty","key":"F"},{"id":"replace","label":"Zamień w atrybutach","group":"Atrybuty","key":"Ctrl+F"},{"id":"attributes","label":"Edytuj atrybuty","group":"Atrybuty","key":"E"},{"id":"bulk","label":"Zbiorowa edycja A1/A2","group":"Atrybuty","key":"Ctrl+Shift+E"},{"id":"move","label":"Przesuń obiekt","group":"Geometria","key":"M"},{"id":"draw","label":"Rysuj poligon","group":"Geometria","key":"N"},{"id":"line","label":"Rysuj linię","group":"Geometria","key":"L"},{"id":"lineEdit","label":"Edytuj linię","group":"Geometria","key":"Shift+L"},{"id":"nodes","label":"Edytuj węzły","group":"Geometria","key":"P"},{"id":"merge","label":"Scal poligony","group":"Geometria","key":"Ctrl+Shift+G"},{"id":"split","label":"Podziel poligon","group":"Geometria","key":"Ctrl+Shift+X"},{"id":"magnet","label":"Magnes podczas rysowania","group":"Geometria","key":"G"},{"id":"finishSketch","label":"Zakończ szkic mapy","group":"Geometria","key":"Enter"},{"id":"cancel","label":"Anuluj / odznacz na mapie","group":"Geometria","key":"Escape"},{"id":"deleteContext","label":"Usuń węzeł, obiekt, znak lub punkt GCP (zależnie od trybu)","group":"Geometria","key":"Delete"},{"id":"deleteSecondary","label":"Usuń węzeł lub znak — drugi skrót","group":"Geometria","key":"Backspace"},{"id":"deleteObjects","label":"Usuń zaznaczone obiekty","group":"Geometria","key":"Ctrl+Delete"},{"id":"copy","label":"Kopiuj zaznaczenie do schowka","group":"Schowek","key":"Ctrl+C"},{"id":"paste","label":"Wklej we wskazanym miejscu","group":"Schowek","key":"Ctrl+V"},{"id":"duplicate","label":"Kopiuj obok i przesuń","group":"Schowek","key":"Ctrl+D"},{"id":"labelSettings","label":"Wygląd etykiet według kodu","group":"Etykiety","key":"Ctrl+Alt+L"},{"id":"labelMove","label":"Przesuwaj etykiety","group":"Etykiety","key":"Alt+L"},{"id":"leaderMode","label":"Tryb wysięgników","group":"Etykiety","key":"Shift+S"},{"id":"leaderLeft","label":"Wysięgnik w lewo (w trybie wysięgników)","group":"Etykiety","key":"Q"},{"id":"leaderRight","label":"Wysięgnik w prawo (w trybie wysięgników)","group":"Etykiety","key":"W"},{"id":"rotateLeft","label":"Obróć znak w lewo o 5°","group":"Oznaczenia","key":"["},{"id":"rotateRight","label":"Obróć znak w prawo o 5°","group":"Oznaczenia","key":"]"},{"id":"rotateFastLeft","label":"Obróć znak w lewo o 15°","group":"Oznaczenia","key":"Shift+["},{"id":"rotateFastRight","label":"Obróć znak w prawo o 15°","group":"Oznaczenia","key":"Shift+]"},{"id":"renameCompartment","label":"Zmień nazwę oddziału (na liście)","group":"Oddziały","key":"F2"},{"id":"lettering","label":"Literowanie wydzieleń 5310","group":"Oddziały","key":""},{"id":"compartments","label":"Inspektor oddziałów","group":"Oddziały","key":""},{"id":"audit","label":"Kontrola mapy","group":"Kontrola","key":""},{"id":"reconcile","label":"Rozliczanie powierzchni","group":"Kontrola","key":""},{"id":"val","label":"Generuj VAL","group":"Kontrola","key":""},{"id":"excel","label":"Generuj Excel","group":"Kontrola","key":""},{"id":"copyOffset","label":"Kopiuj z przesunięciem X/Y","group":"Schowek","key":""},{"id":"link","label":"Rysuj łącznik 4100","group":"Geometria","key":""},{"id":"underlay","label":"Podkłady WMS / WMTS","group":"Podkłady","key":""},{"id":"raster","label":"Wczytaj i skalibruj raster","group":"Podkłady","key":""},{"id":"crs","label":"Sprawdź układ EPSG","group":"Podkłady","key":""},{"id":"labels","label":"Pokaż / ukryj etykiety","group":"Widok","key":""},{"id":"grid","label":"Pokaż / ukryj siatkę","group":"Widok","key":""},{"id":"allLayers","label":"Pokaż wszystkie warstwy","group":"Widok","key":""},{"id":"theme","label":"Przełącz motyw","group":"Widok","key":""},{"id":"clearSelection","label":"Odznacz wszystkie obiekty","group":"Zaznaczanie","key":""}];
+  const shortcutCatalog=[{"id":"palette","label":"Polecenia programu","group":"Ogólne","key":"Ctrl+K"},{"id":"open","label":"Otwórz mapę","group":"Ogólne","key":"Ctrl+O"},{"id":"layout","label":"Eksport i drukuj","group":"Ogólne","key":"Ctrl+P"},{"id":"saveCopy","label":"Zapisz kopię MAP","group":"Ogólne","key":"Ctrl+Shift+S"},{"id":"undo","label":"Cofnij","group":"Ogólne","key":"Ctrl+Z"},{"id":"redo","label":"Ponów","group":"Ogólne","key":"Ctrl+Y"},{"id":"history","label":"Historia edycji","group":"Ogólne","key":"Ctrl+Shift+H"},{"id":"settings","label":"Ustawienia skrótów","group":"Ogólne","key":"Ctrl+Shift+K"},{"id":"focus","label":"Tryb skupienia","group":"Widok","key":"F11"},{"id":"fit","label":"Dopasuj całą mapę","group":"Widok","key":"0"},{"id":"viewScale","label":"Skala widoku","group":"Widok","key":"Ctrl+M"},{"id":"compilationScale","label":"Skala opracowania","group":"Widok","key":"Ctrl+F5"},{"id":"pan","label":"Przesuwanie mapy","group":"Widok","key":"H"},{"id":"layerSearch","label":"Wyszukaj warstwę","group":"Widok","key":"/"},{"id":"select","label":"Zaznaczanie obiektów","group":"Zaznaczanie","key":"S"},{"id":"advanced","label":"Zaznacz według kodu i atrybutów","group":"Zaznaczanie","key":"Ctrl+H"},{"id":"pin","label":"Dodaj do zaznaczenia","group":"Zaznaczanie","key":"B"},{"id":"find","label":"Znajdź obiekt","group":"Atrybuty","key":"F"},{"id":"replace","label":"Zamień w atrybutach","group":"Atrybuty","key":"Ctrl+F"},{"id":"attributes","label":"Edytuj atrybuty","group":"Atrybuty","key":"E"},{"id":"bulk","label":"Zbiorowa edycja A1/A2","group":"Atrybuty","key":"Ctrl+Shift+E"},{"id":"move","label":"Przesuń obiekt","group":"Geometria","key":"M"},{"id":"draw","label":"Rysuj poligon","group":"Geometria","key":"N"},{"id":"line","label":"Rysuj linię","group":"Geometria","key":"L"},{"id":"lineEdit","label":"Edytuj linię","group":"Geometria","key":"Shift+L"},{"id":"nodes","label":"Edytuj węzły","group":"Geometria","key":"P"},{"id":"merge","label":"Scal poligony","group":"Geometria","key":"Ctrl+Shift+G"},{"id":"split","label":"Podziel poligon","group":"Geometria","key":"Ctrl+Shift+X"},{"id":"magnet","label":"Magnes podczas rysowania","group":"Geometria","key":"G"},{"id":"finishSketch","label":"Zakończ szkic mapy","group":"Geometria","key":"Enter"},{"id":"cancel","label":"Anuluj / odznacz na mapie","group":"Geometria","key":"Escape"},{"id":"deleteContext","label":"Usuń węzeł, obiekt, znak lub punkt GCP (zależnie od trybu)","group":"Geometria","key":"Delete"},{"id":"deleteSecondary","label":"Usuń węzeł lub znak — drugi skrót","group":"Geometria","key":"Backspace"},{"id":"deleteObjects","label":"Usuń zaznaczone obiekty","group":"Geometria","key":"Ctrl+Delete"},{"id":"copy","label":"Kopiuj zaznaczenie do schowka","group":"Schowek","key":"Ctrl+C"},{"id":"paste","label":"Wklej we wskazanym miejscu","group":"Schowek","key":"Ctrl+V"},{"id":"duplicate","label":"Kopiuj obok i przesuń","group":"Schowek","key":"Ctrl+D"},{"id":"labelSettings","label":"Wygląd etykiet według kodu","group":"Etykiety","key":"Ctrl+Alt+L"},{"id":"labelMove","label":"Przesuwaj etykiety","group":"Etykiety","key":"Alt+L"},{"id":"leaderMode","label":"Tryb wysięgników","group":"Etykiety","key":"Shift+S"},{"id":"leaderLeft","label":"Wysięgnik w lewo (w trybie wysięgników)","group":"Etykiety","key":"Q"},{"id":"leaderRight","label":"Wysięgnik w prawo (w trybie wysięgników)","group":"Etykiety","key":"W"},{"id":"rotateLeft","label":"Obróć znak w lewo o 5°","group":"Oznaczenia","key":"["},{"id":"rotateRight","label":"Obróć znak w prawo o 5°","group":"Oznaczenia","key":"]"},{"id":"rotateFastLeft","label":"Obróć znak w lewo o 15°","group":"Oznaczenia","key":"Shift+["},{"id":"rotateFastRight","label":"Obróć znak w prawo o 15°","group":"Oznaczenia","key":"Shift+]"},{"id":"renameCompartment","label":"Zmień nazwę oddziału (na liście)","group":"Oddziały","key":"F2"},{"id":"lettering","label":"Literowanie wydzieleń 5310","group":"Oddziały","key":""},{"id":"compartments","label":"Inspektor oddziałów","group":"Oddziały","key":""},{"id":"audit","label":"Kontrola mapy","group":"Kontrola","key":""},{"id":"reconcile","label":"Rozliczanie powierzchni","group":"Kontrola","key":""},{"id":"val","label":"Generuj VAL","group":"Kontrola","key":""},{"id":"excel","label":"Generuj Excel","group":"Kontrola","key":""},{"id":"copyOffset","label":"Kopiuj z przesunięciem X/Y","group":"Schowek","key":""},{"id":"link","label":"Rysuj łącznik 4100","group":"Geometria","key":""},{"id":"underlay","label":"Podkłady WMS / WMTS","group":"Podkłady","key":""},{"id":"raster","label":"Wczytaj i skalibruj raster","group":"Podkłady","key":""},{"id":"crs","label":"Sprawdź układ EPSG","group":"Podkłady","key":""},{"id":"labels","label":"Pokaż / ukryj etykiety","group":"Widok","key":""},{"id":"grid","label":"Pokaż / ukryj siatkę","group":"Widok","key":""},{"id":"allLayers","label":"Pokaż wszystkie warstwy","group":"Widok","key":""},{"id":"theme","label":"Przełącz motyw","group":"Widok","key":""},{"id":"clearSelection","label":"Odznacz wszystkie obiekty","group":"Zaznaczanie","key":""},{"id":"followBoundary","label":"Podążaj wzdłuż granicy","group":"Geometria","key":""},{"id":"fillEmpty","label":"Wypełnij pusty obszar 5310","group":"Geometria","key":""},{"id":"fastDraw","label":"Ustawienia szybkiego wkreślania","group":"Geometria","key":""}];
   const shortcutDefaults=Object.fromEntries(shortcutCatalog.map(a=>[a.id,a.key]));
   let shortcutBindings={...shortcutDefaults},shortcutDraft=null,shortcutCapture=null,
       shortcutSaving=false,shortcutEpoch=0;
@@ -169,6 +170,9 @@
     {name:"Edytuj wybraną linię", hint:"Shift+L", run:startEditLine},
     {name:"Usuń wybrane obiekty", hint:"Ctrl+Delete", run:deleteObjects},
     {name:"Rysuj nowy poligon", hint:"N", run:()=>setTool("draw")},
+    {name:"Podążaj wzdłuż istniejącej granicy",hint:"Geometria",run:()=>startBoundaryFollow(),shortcutId:"followBoundary"},
+    {name:"Wypełnij pusty obszar 5310",hint:"Geometria",run:()=>startEmptyFill(),shortcutId:"fillEmpty"},
+    {name:"Tryb szybkiego wkreślania",hint:"Geometria",run:()=>openFastDraw(),shortcutId:"fastDraw"},
     {name:"Magnes rysowania — przełącz; Alt chwilowo wyłącza", hint:"G", run:toggleDrawMagnet},
     {name:"Wczytaj plik stylów GeoStudio", hint:"JSON", run:()=> $("file-sidecar").click()},
     {name:"Wczytaj biblioteki kartograficzne GEO-MAP LAY/CDF/SYM", hint:"Etap 7", run:chooseCartographicLibraries},
@@ -220,7 +224,7 @@
   // Zabezpieczenie: jeśli jakakolwiek operacja nie zwolni blokady edycji,
   // program po chwili wraca do życia zamiast wisieć do restartu.
   setInterval(()=>{
-    if(!state.editBusy||state.inventoryBusy||$("val-dialog")?.open||$("reconciliation-dialog")?.open)return;
+    if(!state.editBusy||state.digitizeBusy||state.inventoryBusy||$("val-dialog")?.open||$("reconciliation-dialog")?.open)return;
     const since=state.editBusySince||0;
     if(!since){state.editBusySince=Date.now();return;}
     if(Date.now()-since>20000){
@@ -248,6 +252,8 @@
       }else invalidateReconciliation("Mapa została zmieniona. Przelicz rozliczenie ponownie.");
     }
     if(state.edit&&state.edit.documentToken!==status.documentToken){
+      if(state.digitize)cancelDigitize();
+      state.fillDraft=false;state.lastDrawAttributes=null;
       if(state.blockRectPicking)cancelBlockRectangle();
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
@@ -292,6 +298,9 @@
     $("tool-delete-objects").disabled=state.editBusy||!state.meta||!selectedObjectIds().length;
     for(const id of ["tool-new-polygon","float-draw","float-line","float-snap"])
       $(id).disabled=state.editBusy||!state.meta;
+    for(const id of ["tool-follow-boundary","tool-fill-empty","tool-fast-draw"]){
+      if($(id))$(id).disabled=state.editBusy||!state.meta;
+    }
     $("btn-export").disabled=state.editBusy||!state.meta;
     $("btn-layout").disabled=state.editBusy||!state.meta;
     const baked=$("tool-export-baked");
@@ -442,7 +451,7 @@
       dirty:!!state.edit?.dirty,theme:state.appTheme,
       // Draft geometry / attributes may not yet be a dirty server revision.
       // The updater must not close a tab containing unfinished manual work.
-      unfinished:!!(state.drawPoints.length||state.vertexDrag||state.moveGhost||
+      unfinished:!!(state.drawPoints.length||state.digitize||state.vertexDrag||state.moveGhost||
         state.labelDrag||state.isDragging||activeTrace||
         !$("inspector-edit").hidden),
       busy:pickerBusy||nativePending>0||state.editBusy||recoveryBusy||state.auditBusy||
@@ -821,7 +830,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.moveIds=[];state.copyIds=[];state.drawPoints=[];
     state.cutIds=[];state.lineEditId=null;state.geometryPreview=null;
     state.drawHover=null;state.drawSnap=null;state.drawCursorWorld=null;
-    state.objectPreview=null;setTool("select");
+    state.objectPreview=null;state.fillDraft=false;state.lastDrawAttributes=null;
+    if(state.digitize)cancelDigitize();setTool("select");
     state.features = []; state.inspectorCache.clear();
     state.viewportFeatureCache.clear();
     // Ordinary cadastral MAP: transfer the whole geometry just ONCE.
@@ -2967,11 +2977,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       dx:readOffset("copy-dx"),dy:readOffset("copy-dy")
     };
     if(which==="create")return {
-      action:"create",code:$("create-code").value,
+      action:"create",code:state.fillDraft?"5310":$("create-code").value,
       fields:Object.fromEntries(["a1","a2"].filter(key=>$("create-"+key).value)
         .map(key=>[key.toUpperCase(),$("create-"+key).value])),
-      mergeSameA1:!!$("create-merge-a1")?.checked,
-      cutContained:true,
+      mergeSameA1:!state.fillDraft&&!!$("create-merge-a1")?.checked,
+      cutContained:!state.fillDraft,
       points:state.drawPoints.map(p=>p.slice())
     };
     throw Error("Nieznana operacja.");
@@ -3145,6 +3155,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       });
       if(!drawingAttributesCurrent(context))return;
       updateEditState(result);
+      state.lastDrawAttributes={code:request.operation.code,a1:request.operation.fields.A1||"",a2:request.operation.fields.A2||""};
+      state.fillDraft=false;
+      $("create-code").disabled=false;
+      $("create-merge-a1").disabled=false;
       $("create-dialog").close();
       state.objectPreview=null;
       state.drawPoints=[];state.drawHover=null;state.drawSnap=null;
@@ -3319,11 +3333,18 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       {onGeometry:resizeGcpCanvas});
     if(window.ResizeObserver)new ResizeObserver(resizeGcpCanvas).observe($("raster-gcp-canvas"));
   }
-  function finishDrawPolygon() {
-    if(state.tool!=="draw"||$("create-dialog").open)return;
+  function finishDrawPolygon(forceManual=false) {
+    if(state.tool!=="draw"||state.editBusy||state.digitize||$("create-dialog").open)return;
     if(state.drawPoints.length<3){
       inform("Poligon wymaga minimum trzech różnych punktów.",true);return;
     }
+    if(!forceManual&&state.fastDraw?.mode&&state.fastDraw.mode!=="manual"&&
+       (!state.fillDraft||state.fastDraw.code==="5310")){
+      commitFastPolygon();return;
+    }
+    $("create-code").disabled=!!state.fillDraft;
+    $("create-merge-a1").disabled=!!state.fillDraft;
+    if(state.fillDraft)$("create-code").value="5310";
     $("create-selection-description").textContent=
       "Obrys z "+display(state.drawPoints.length)+
       " węzłów. Wpisz A1 i naciśnij Enter, aby utworzyć poligon.";
@@ -3389,7 +3410,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   async function finishGeometryDrawing() {
     if(drawingAttributesOpen())return;
     if(state.tool==="link"){await finishConnector();return;}
-    if(state.tool==="draw"){finishDrawPolygon();return;}
+    if(state.tool==="draw"){if(state.digitize)return;finishDrawPolygon();return;}
     if(state.tool==="cut"){
       if(state.drawPoints.length<2){
         inform("Podział wymaga linii przecinającej poligon.",true);return;
@@ -3649,7 +3670,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.drawCursorWorld&&["draw","cut","line","line-edit","link"].includes(state.tool))
       updateDrawingHover(state.drawCursorWorld,false);
     inform(state.drawMagnet
-      ?"Magnes rysowania włączony: 7 px do węzła, 5 px do linii. Alt — bez przyciągania."
+      ?"Magnes: poligon 28 px do węzła, 20 px do przecięcia, 5 px do linii. Alt — bez przyciągania."
       :"Magnes rysowania wyłączony: punkty dokładnie pod kursorem. G — włącz.");
   }
   function drawingSnapAt(world,altPressed=false) {
@@ -3666,16 +3687,20 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // pointermove. A 12px padded bbox contains all 7px vertex / 5px
     // segment snap targets, even at the smallest zoom.
     // Zapas musi pokryć największy promień magnesu (16 px) plus margines.
-    const pad=20/Math.max(.000001,state.scale);
+    const polygon=state.tool==="draw";
+    const pad=(polygon?38:22)/Math.max(.000001,state.scale);
     const candidates=state.features.filter(f=>isVisible(f)&&
       f.bbox[0]<=world.x+pad&&f.bbox[2]>=world.x-pad&&
       f.bbox[1]<=world.y+pad&&f.bbox[3]>=world.y-pad);
     return helper.snapPoint(world,candidates,{scale:state.scale,
-      enabled:true,bypass:altPressed,vertexPixels:16,edgePixels:5});
+      enabled:true,bypass:altPressed,vertexPixels:polygon?28:16,edgePixels:5,
+      preferVertices:polygon,releasePixels:36,previous:polygon?state.drawSnap:null,
+      intersections:true,intersectionPixels:20});
   }
   function appendDrawingPoint(ev,p){
     if(!state.meta||state.editBusy)return;
     const world=screenToWorld(p.x,p.y);
+    if(state.digitize){digitizeClick(world);return;}
     const snapped=drawingSnapAt(world,ev.altKey);
     if(state.tool==="draw"&&snapped.kind==="start"&&
        state.drawPoints.length>=3){
@@ -3715,7 +3740,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function updateDrawingHover(world,altPressed=false) {
     state.drawCursorWorld=world;
     const target=drawingSnapAt(world,altPressed);
-    state.drawHover={x:-target.point.y,y:target.point.x};
+    state.drawHover=state.digitize?null:{x:-target.point.y,y:target.point.x};
     state.drawSnap=target.kind?target:null;
     requestDraw();
     return target;
@@ -3730,10 +3755,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     ctx.beginPath();ctx.moveTo(p.x-11,p.y);ctx.lineTo(p.x+11,p.y);
     ctx.moveTo(p.x,p.y-11);ctx.lineTo(p.x,p.y+11);ctx.stroke();
     const label=(state.drawSnap.kind==="start"?"DOMKNIJ OBWÓD":
-      state.drawSnap.kind==="węzeł"?"WĘZEŁ":"LINIA")+
+      state.drawSnap.kind==="węzeł"?"WĘZEŁ":state.drawSnap.kind==="przecięcie"?"PRZECIĘCIE":"LINIA")+
       (state.drawSnap.code?" · "+state.drawSnap.code:"");
     ctx.font="600 10px Segoe UI, sans-serif";
-    const width=Math.min(160,ctx.measureText(label).width+12);
+    const width=Math.min(210,ctx.measureText(label).width+12);
     const left=Math.max(5,Math.min(state.width-width-5,p.x+13));
     const top=Math.max(5,Math.min(state.height-23,p.y-29));
     ctx.fillStyle="rgba(11,88,84,.94)";ctx.fillRect(left,top,width,19);
@@ -3757,6 +3782,247 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       ctx.strokeStyle="#ffffff";ctx.stroke();
     }
     ctx.restore();
+  }
+  // Assisted sketch modes use the full native geometry on the backend,
+  // and do not write anything until a normal create preview/apply succeeds.
+  function digitizeCurrent(d){
+    return d===state.digitize&&state.tool==="draw"&&
+      d.token===state.edit?.documentToken&&d.revision===state.edit?.revision&&
+      d.draftCount===state.drawPoints.length;
+  }
+  function updateDigitizePanel(message=""){
+    const d=state.digitize,panel=$("digitize-panel");
+    if(!panel)return;
+    panel.hidden=!d;
+    $("tool-follow-boundary").classList.toggle("active",d?.mode==="boundary");
+    $("tool-fill-empty").classList.toggle("active",d?.mode==="empty");
+    if(!d)return;
+    $("digitize-title").textContent=d.mode==="boundary"?"Podążaj wzdłuż granicy":"Wypełnij pusty obszar · 5310";
+    $("digitize-sources").hidden=d.mode!=="empty";
+    const path=d.paths?.[d.index||0];
+    const hint=d.mode==="boundary"
+      ?path?"Wariant "+(d.index+1)+"/"+d.paths.length+" · kod "+path.code+" · "+
+        path.points.length+" węzłów · "+display(Math.round(path.lengthM))+" m"
+        :d.start?"Kliknij punkt końcowy na tym samym konturze.":"Kliknij początek istniejącej granicy."
+      :path?"Znaleziono zamknięty obszar · "+(path.areaM2/10000).toFixed(4)+" ha."
+        :"Kliknij wewnątrz wolnego obszaru.";
+    $("digitize-status").textContent=message||hint;
+    $("digitize-status").classList.toggle("digitize-error",!!d.error&&!d.loading);
+    $("digitize-next").hidden=d.mode!=="boundary"||!(d.paths?.length>1);
+    $("digitize-next").disabled=!!d.loading;
+    $("digitize-accept").disabled=!!d.loading||!path;
+    $("digitize-accept").textContent=d.mode==="boundary"?"Dodaj odcinek":"Wkreśl poligon";
+    for(const id of ["digitize-5214","digitize-5216","digitize-uses"])
+      $(id).disabled=!!d.loading;
+  }
+  function cancelDigitize(){
+    state.digitize=null;state.drawHover=null;state.drawSnap=null;
+    updateDigitizePanel();notifyHost();requestDraw();
+  }
+  function startDigitize(mode){
+    if(!state.meta||!state.edit||state.editBusy||drawingAttributesOpen()||gcpView.open)return;
+    if(state.digitize?.mode===mode){cancelDigitize();return;}
+    if(mode==="empty"&&state.drawPoints.length){
+      inform("Zakończ lub anuluj obecny szkic przed wypełnianiem.",true);return;
+    }
+    if(state.tool!=="draw"&&state.drawPoints.length){
+      inform("Zakończ rozpoczęte rysowanie.",true);return;
+    }
+    if(state.fillDraft&&state.drawPoints.length){
+      inform("Zakończ wkreślanie przygotowanego obrysu.",true);return;
+    }
+    if(state.digitize)cancelDigitize();
+    if(state.leaderMode)leaveLeaderMode();
+    setTool("draw");
+    if(state.tool!=="draw")return;
+    const start=mode==="boundary"&&state.drawPoints.length?state.drawPoints.at(-1).slice():null;
+    state.digitize={mode,start,fromSketch:!!start,draftCount:state.drawPoints.length,
+      token:state.edit.documentToken,revision:state.edit.revision,index:0,paths:[]};
+    state.drawHover=null;state.drawSnap=null;
+    updateDigitizePanel();notifyHost();requestDraw();
+  }
+  function startBoundaryFollow(){startDigitize("boundary");}
+  function startEmptyFill(){startDigitize("empty");}
+  function nativeDigitizePoint(world){return [-world.y,world.x];}
+  function digitizeCandidateIds(start,end,tolerance){
+    const covers=(f,p)=>f.bbox[0]<=p[1]+tolerance&&f.bbox[2]>=p[1]-tolerance&&
+      f.bbox[1]<=-p[0]+tolerance&&f.bbox[3]>=-p[0]-tolerance;
+    return [...new Set(state.features.filter(f=>isVisible(f)&&covers(f,start)&&covers(f,end))
+      .map(f=>f.id))];
+  }
+  async function digitizeClick(world){
+    const d=state.digitize;
+    if(!d||d.loading)return;
+    if(!digitizeCurrent(d)){cancelDigitize();inform("Mapa zmieniła się. Włącz narzędzie ponownie.",true);return;}
+    d.error=false;d.paths=[];d.index=0;
+    const point=nativeDigitizePoint(world);
+    if(d.mode==="boundary"&&!d.start){
+      const snapped=drawingSnapAt(world);
+      d.start=nativeDigitizePoint(snapped.kind&&snapped.kind!=="start"?snapped.point:world);
+      updateDigitizePanel();requestDraw();return;
+    }
+    const context=editRequestBody();
+    let path,body;
+    if(d.mode==="boundary"){
+      const tolerance=Math.max(.002,Math.min(20,28/Math.max(state.scale,.000001)));
+      const candidateIds=digitizeCandidateIds(d.start,point,tolerance);
+      if(!candidateIds.length||candidateIds.length>128){
+        d.error=true;updateDigitizePanel("Brak wspólnej granicy lub za dużo obiektów. Przybliż mapę albo anuluj i wskaż początek ponownie.");requestDraw();return;
+      }
+      path="/api/digitize/boundary";
+      body={...context,start:d.start,end:point,candidateIds,tolerance,fromSketch:d.fromSketch};
+    }else{
+      const codes=["5310"];
+      if($("digitize-5214").checked)codes.push("5214");
+      if($("digitize-5216").checked)codes.push("5216");
+      if($("digitize-uses").checked)codes.push("5220","5230");
+      path="/api/digitize/empty";body={...context,point,codes};
+    }
+    d.loading=true;updateDigitizePanel("Wyznaczam obrys…");requestDraw();
+    try{
+      const result=await api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      if(!digitizeCurrent(d)||result.documentToken!==d.token||result.revision!==d.revision)return;
+      d.paths=d.mode==="boundary"?result.paths:[{points:result.points,areaM2:result.areaM2}];
+      d.index=0;
+    }catch(error){
+      if(!digitizeCurrent(d))return;
+      d.error=true;d.message=error.message;
+    }finally{
+      if(d===state.digitize){
+        d.loading=false;
+        if(!digitizeCurrent(d))cancelDigitize();
+        else{updateDigitizePanel(d.error?d.message:"");requestDraw();}
+      }
+    }
+  }
+  function nextDigitizePath(){
+    const d=state.digitize;
+    if(!d||d.loading||!d.paths?.length)return;
+    d.index=(d.index+1)%d.paths.length;updateDigitizePanel();requestDraw();
+  }
+  function acceptDigitize(){
+    const d=state.digitize,proposal=d?.paths?.[d.index];
+    if(!d||d.loading||!proposal)return;
+    if(!digitizeCurrent(d)){cancelDigitize();inform("Mapa zmieniła się.",true);return;}
+    const points=proposal.points.map(p=>p.slice());
+    if(d.mode==="empty"){
+      state.drawPoints=points;state.fillDraft=true;
+      cancelDigitize();finishDrawPolygon();return;
+    }
+    const combined=state.drawPoints.slice();
+    if(d.fromSketch){
+      const last=combined.at(-1);
+      if(!last||Math.hypot(last[0]-points[0][0],last[1]-points[0][1])>.0021){
+        inform("Początek nie jest na ostatnim węźle szkicu.",true);return;
+      }
+      combined.pop();
+    }
+    for(const p of points){
+      const last=combined.at(-1);
+      if(!last||Math.hypot(last[0]-p[0],last[1]-p[1])>.003)combined.push(p);
+    }
+    const first=combined[0],last=combined.at(-1);
+    const closes=combined.length>=4&&Math.hypot(first[0]-last[0],first[1]-last[1])<=.003;
+    if(closes)combined.pop();
+    if(combined.length>500){inform("Szkic przekroczyłby 500 węzłów. Wybierz krótszy wariant.",true);return;}
+    state.drawPoints=combined;cancelDigitize();
+    if(closes)finishDrawPolygon();
+    else inform("Dodano wspólną granicę. Rysuj dalej lub ponownie wybierz Podążaj.");
+  }
+  function drawDigitizeProposal(){
+    const d=state.digitize;
+    if(!d)return;
+    const path=d.paths?.[d.index||0];
+    ctx.save();ctx.strokeStyle="#00a994";ctx.lineWidth=3.5;
+    if(path){
+      const points=path.points.map(p=>[p[1],-p[0]]);
+      if(d.mode==="empty")points.push(points[0]);
+      addPath([points]);
+      if(d.mode==="empty"){ctx.fillStyle="rgba(0,169,148,.22)";ctx.fill();}
+      ctx.stroke();
+    }
+    if(d.mode==="boundary"&&d.start){
+      const start=path?.points[0]||d.start,p=worldToScreen(start[1],-start[0]);
+      ctx.fillStyle="#00a994";ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();
+    }
+    ctx.restore();
+  }
+  function updateFastDrawButton(){
+    const b=$("tool-fast-draw");
+    if(!b)return;
+    const fast=state.fastDraw?.mode!=="manual";
+    b.classList.toggle("active",fast);b.setAttribute("aria-pressed",String(fast));
+    b.title=fast?"Szybkie wkreślanie włączone · kliknij, aby zmienić":"Szybkie wkreślanie · ustawienia";
+  }
+  function openFastDraw(){
+    if(!state.meta||state.editBusy||state.digitize||drawingAttributesOpen()||state.drawPoints.length){
+      inform("Zakończ bieżący szkic przed zmianą trybu wkreślania.",true);return;
+    }
+    const prefs=state.fastDraw,last=state.lastDrawAttributes;
+    $("fast-draw-mode").value=prefs.mode;
+    $("fast-draw-code").value=prefs.mode==="manual"?(last?.code||$("create-code").value):prefs.code;
+    $("fast-draw-a1").value=prefs.mode==="manual"?(last?.a1||""):prefs.a1;
+    $("fast-draw-a2").value=prefs.mode==="manual"?(last?.a2||""):prefs.a2;
+    refreshFastDrawForm();
+    $("fast-draw-dialog").showModal();
+  }
+  function refreshFastDrawForm(){
+    const mode=$("fast-draw-mode").value;
+    if(mode==="auto")$("fast-draw-code").value="5310";
+    $("fast-draw-code").disabled=mode==="auto"||mode==="manual";
+    $("fast-draw-fields").hidden=mode!=="repeat";
+  }
+  function applyFastDraw(ev){
+    ev.preventDefault();
+    const mode=$("fast-draw-mode").value;
+    state.fastDraw={mode,code:$("fast-draw-code").value,a1:$("fast-draw-a1").value,a2:$("fast-draw-a2").value};
+    $("fast-draw-dialog").close();updateFastDrawButton();
+    if(mode!=="manual"){setTool("draw");inform("Szybkie wkreślanie włączone. Zakończenie obrysu zapisuje poligon bez okna atrybutów.");}
+    else inform("Wrócono do wkreślania z oknem atrybutów.");
+  }
+  async function commitFastPolygon(){
+    if(state.editBusy||state.drawPoints.length<3||state.tool!=="draw")return;
+    const prefs={...state.fastDraw},context=editRequestBody(),fill=!!state.fillDraft;
+    const fields=prefs.mode==="repeat"?Object.fromEntries([["A1",prefs.a1],["A2",prefs.a2]].filter(([,v])=>v)):{};
+    const operation={action:"create",code:fill?"5310":prefs.code,
+      fields,points:state.drawPoints.map(p=>p.slice()),mergeSameA1:false,cutContained:!fill,
+      ...(prefs.mode==="auto"?{autoCompartmentA1:true}:{})};
+    state.digitizeBusy=true;state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    const current=()=>context.documentToken===state.edit?.documentToken&&context.revision===state.edit?.revision&&state.tool==="draw";
+    let committed=false,failed=null;
+    try{
+      const request={...context,operation};
+      const preview=await api("/api/objects/preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(!current())return;
+      if(!preview.canApply||!preview.previewKey)throw Error(preview.message||"Nieprawidłowy obrys.");
+      const result=await api("/api/objects/apply",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...request,previewKey:preview.previewKey})});
+      if(!current())return;
+      committed=true;
+      updateEditState(result);
+      state.lastDrawAttributes={code:operation.code,a1:preview.assignedA1||fields.A1||"",a2:fields.A2||""};
+      state.drawPoints=[];state.drawHover=null;state.drawSnap=null;state.drawCursorWorld=null;
+      state.fillDraft=false;state.objectPreview=null;state.pinned.clear();state.active=null;state.detail=null;
+      await refreshEditedDocument(null,{documentToken:result.documentToken,revision:result.revision});
+      updateSelectionCount();
+      inform("Utworzono poligon"+(preview.assignedA1?" · A1: "+preview.assignedA1:"")+". Rysuj następny.");
+    }catch(error){failed=error;}
+    finally{
+      if(context.documentToken===state.edit?.documentToken){
+        state.digitizeBusy=false;state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);
+        if(failed){
+          if(!committed&&current()){
+            state.fastDraw={...prefs,mode:"manual"};updateFastDrawButton();
+            $("create-code").value=operation.code;
+            $("create-a1").value=fields.A1||"";$("create-a2").value=fields.A2||"";
+            finishDrawPolygon(true);
+            $("create-summary").textContent="Nie zapisano automatycznie: "+failed.message+" Popraw atrybuty lub obrys.";
+            inform("Szybkie wkreślanie zatrzymane: "+failed.message,true);
+          }else inform("Nie udało się odświeżyć widoku: "+failed.message,true);
+        }
+        requestDraw();
+      }
+    }
   }
   function magneticMove(ids,rawDx,rawDy) {
     if(!$("opt-snap")?.checked)return null;
@@ -5891,6 +6157,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(tool!==state.tool&&drawingAttributesOpen()){
       closeDrawingAttributes(null,true);state.drawPoints=[];state.lineEditId=null;
     }
+    if(tool!=="draw"&&state.digitize)cancelDigitize();
+    if(tool!=="draw"){state.fillDraft=false;if($("create-code"))$("create-code").disabled=false;if($("create-merge-a1"))$("create-merge-a1").disabled=false;}
     state.tool=tool;
     if(tool!=="select"&&state.compartmentPicking){
       state.compartmentPicking=false;
@@ -7323,7 +7591,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     renderScreenLabels(features);drawGcpMapMarkers();
     drawSheetItems();
     drawExportAreaOverlay();
-    drawDraftPolygon();drawMagnetMarker();drawVertexTool();
+    drawDigitizeProposal();drawDraftPolygon();drawMagnetMarker();drawVertexTool();
     drawBlockRectangle();
     updateScaleReadout();
     $("count-visible").textContent=display(features.length);
@@ -10368,6 +10636,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     $("shortcut-save").disabled=shortcutSaving||conflicts.size>0;
     $("shortcut-reset").disabled=shortcutSaving;$("shortcut-close").disabled=shortcutSaving;
     $("shortcut-search").disabled=shortcutSaving;
+    $("shortcut-status").classList.toggle("shortcut-conflict-message",conflicts.size>0);
     $("shortcut-status").textContent=conflicts.size?
       "Konflikt: ten sam skrót ma więcej niż jedna funkcja. Usuń lub zmień przypisanie.":
       shortcutCapture?"Naciśnij nowy skrót klawiszowy…":"Kliknij skrót, aby go zmienić; „×” usuwa przypisanie.";
@@ -10445,7 +10714,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
                    .includes(query.toLocaleLowerCase("pl-PL")))){
       const row=document.createElement("button");row.className="command-row";
       const title=document.createElement("span");title.textContent=command.name;
-      const hint=document.createElement("span");hint.textContent=shortcutForHint(command.hint);
+      const hint=document.createElement("span");hint.textContent=command.shortcutId?shortcutLabel(command.shortcutId):shortcutForHint(command.hint);
       row.append(title,hint);row.addEventListener("click",()=>{
         dialog.close();command.run();
       });target.append(row);
@@ -10502,6 +10771,12 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     const action=shortcutCatalog.find(a=>shortcutBindings[a.id]===key)?.id;
     if(!action)return;
     const run=fn=>{ev.preventDefault();if(!ev.repeat)fn();};
+    if(state.digitize){
+      if(action==="cancel")run(cancelDigitize);
+      else if(action==="followBoundary")run(startBoundaryFollow);
+      else if(action==="fillEmpty")run(startEmptyFill);
+      return;
+    }
     if(action==="copy"&&state.tool==="select"&&!pendingSheet&&!state.compartmentPicking&&
        !state.blockRectPicking&&!gcpView.open&&!state.editBusy&&selectedObjectIds().length&&!window.getSelection()?.toString()){
       run(copyMapSelection);return;
@@ -10586,6 +10861,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       select:()=>setTool("select"),advanced:openAdvancedSelection,pin:pinActive,
       find:openFindDialog,replace:openReplaceDialog,bulk:openBulkEditor,
       move:()=>setTool("move"),draw:()=>setTool("draw"),line:()=>setTool("line"),
+      followBoundary:()=>startBoundaryFollow(),fillEmpty:()=>startEmptyFill(),fastDraw:()=>openFastDraw(),
       lineEdit:startEditLine,nodes:()=>setTool("nodes"),merge:mergePolygons,split:startSplit,
       deleteObjects,duplicate:quickDuplicate,labelSettings:openLabelSettings,
       labelMove:()=>setTool("labels"),leaderMode:toggleLeaderMode,
@@ -10645,6 +10921,18 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("tool-label-move",()=>setTool("labels"));
   link("tool-label-config",openLabelSettings);
   link("tool-new-polygon",()=>setTool("draw"));
+  link("tool-follow-boundary",startBoundaryFollow);
+  link("tool-fill-empty",startEmptyFill);
+  link("tool-fast-draw",openFastDraw);
+  link("digitize-cancel",cancelDigitize);
+  link("digitize-next",nextDigitizePath);
+  link("digitize-accept",acceptDigitize);
+  for(const id of ["digitize-5214","digitize-5216","digitize-uses"])
+    $(id).addEventListener("change",()=>{const d=state.digitize;if(d?.mode==="empty"&&!d.loading){d.paths=[];d.error=false;updateDigitizePanel();requestDraw();}});
+  link("fast-draw-cancel",()=>$("fast-draw-dialog").close());
+  $("fast-draw-mode").addEventListener("change",refreshFastDrawForm);
+  $("fast-draw-form").addEventListener("submit",applyFastDraw);
+  updateFastDrawButton();
   link("tool-draw-snap",toggleDrawMagnet);
   link("tool-merge",mergePolygons);
   link("tool-split",startSplit);
