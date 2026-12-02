@@ -279,7 +279,8 @@ def test_ui_has_opt_in_preview_before_apply():
     assert "state.bulkPreview" in js
     assert "Dodane brakujące pola" in js
     assert "Tylko jeśli pole już istnieje" not in html
-    assert 'ev.shiftKey&&ev.key.toLowerCase()==="e"' in js
+    assert '"id":"bulk"' in js and '"key":"Ctrl+Shift+E"' in js
+    assert "bulk:openBulkEditor" in js
 
 
 @pytest.mark.parametrize("eol", ["\r\n", "\n"])

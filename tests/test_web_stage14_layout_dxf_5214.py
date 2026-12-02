@@ -152,7 +152,8 @@ def test_browser_pdf_controls_a1_and_delete_are_explicit():
     assert "window.confirm" not in block
     assert "window.prompt" not in block
     assert 'selectedObjectIds().length' in js
-    assert "if(ev.key===\"Delete\"" in js
+    assert 'action==="deleteContext"&&selectedObjectIds().length' in js
+    assert "run(deleteObjects)" in js
     assert 'pdfLayoutOptions()' in js
     assert '"/api/export/pdf"' in js
 

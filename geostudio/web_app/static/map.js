@@ -9748,25 +9748,13 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   },true);
   window.addEventListener("keydown",ev=>{
     if(ev.defaultPrevented||shortcutModalOpen()||shortcutTyping(ev)||drawingAttributesOpen())return;
-    if(matchShortcut(ev,"cancel")&&state.leaderMode){
-      resetTransientDrags();
-      leaveLeaderMode();
-      inform("Tryb wysięgników wyłączony.");
-      return;
-    }
-    if(matchShortcut(ev,"cancel")&&(state.drag||state.labelDrag||state.anchorDrag)){
-      resetTransientDrags();
-      state.editBusy=false;state.editBusySince=0;
-      updateEditState(state.edit);
-      inform("Odblokowano mapę.");
-      return;
-    }
     if(!state.leaderMode||!state.edit||state.editBusy)return;
     const left=matchShortcut(ev,"leaderLeft"),right=matchShortcut(ev,"leaderRight");
     if(!left&&!right)return;
+    ev.preventDefault();
+    if(ev.repeat)return;
     const selected=state.labelSelected;
     if(!selected){inform("Najpierw chwyć etykietę A1 lub A2.",true);return;}
-    ev.preventDefault();
     flipLeaderSide(selected,left);
   });
 
@@ -10524,6 +10512,11 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(gcpView.open&&action==="deleteContext"){
       run(()=>{if(!$("raster-gcp-delete-selected").disabled)$("raster-gcp-delete-selected").click();});return;
     }
+    // Calibration must never receive a geometry deletion, even when keys are remapped.
+    if(gcpView.open&&["deleteSecondary","deleteObjects"].includes(action)){
+      ev.preventDefault();return;
+    }
+    if(state.editBusy&&action!=="cancel")return;
     if(action==="finishSketch"&&["draw","cut","line","line-edit","link"].includes(state.tool)){
       run(finishGeometryDrawing);return;
     }
@@ -10540,10 +10533,11 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(action==="cancel"&&state.leaderMode){
       run(()=>{resetTransientDrags();leaveLeaderMode();inform("Tryb wysięgników wyłączony.");});return;
     }
-    if(action==="cancel"&&(state.drag||state.labelDrag||state.anchorDrag)){
-      run(resetTransientDrags);return;
+    if(action==="cancel"&&(state.drag||state.labelDrag||state.anchorDrag||state.vertexDrag||state.moveGhost)){
+      run(()=>{resetTransientDrags();inform("Odblokowano mapę.");});return;
     }
     if(action==="cancel"){
+      if(state.editBusy){ev.preventDefault();return;}
       if(dialog.open){dialog.close();return;}
       if(state.tool==="link"){
         // Esc w trybie Łącznik anuluje CAŁĄ akcję i wychodzi z narzędzia,
@@ -10563,7 +10557,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
           state.drawSnap=null;
           requestDraw();
           inform("Cofnięto ostatni punkt. Pozostało "+
-            state.drawPoints.length+". Rysuj dalej; S kończy narzędzie.");
+            state.drawPoints.length+". Rysuj dalej; "+shortcutLabel("select")+" kończy narzędzie.");
         }else{
           setTool("select");
           inform("Rysowanie anulowane — szkic nie miał punktów.");
@@ -11072,6 +11066,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
   });
   function toggleLeaderMode(){
+    if(!state.edit||state.editBusy)return;
     state.leaderMode=!state.leaderMode;
     $("labels-mode").setAttribute("aria-pressed",state.leaderMode?"true":"false");
     // Tryb wysięgników NIE przejmuje narzędzia: działa jako nakładka, więc

@@ -68,3 +68,61 @@ assert.ok(!f.matchShortcut({key:"s"},"leaderMode"));
 """
     result=subprocess.run([node,"-e",script,str(STATIC/"map.js")],capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_dispatcher_respects_remap_and_calibration_context():
+    node=shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required")
+    script=r"""
+const fs=require("node:fs"),assert=require("node:assert/strict");
+const text=fs.readFileSync(process.argv[1],"utf8");
+const catalog=text.slice(text.indexOf("  const shortcutCatalog="),text.indexOf("  const commands = ["));
+const start=text.indexOf('  document.addEventListener("keydown",ev=>{\n    if($("literowanie-dialog")?.open||$("val-dialog")?.open||$("reconciliation-dialog")?.open)return;\n    const attributeDialog');
+const end=text.indexOf("  const toolbar=",start);
+assert.ok(start>=0&&end>start);
+const calls=[];
+let handler;
+const document={querySelector:()=>null,addEventListener:(name,fn)=>{handler=fn;}};
+const window={getSelection:()=>({toString:()=>""})};
+const state={edit:{documentToken:"map"},meta:{},tool:"select",editBusy:false,detail:{},selectedVertex:null,
+  mapClipboard:{token:"map"}};
+const gcpView={open:false};
+const fn=name=>()=>calls.push(name);
+const $=id=>({open:false,disabled:false,click:fn(id),focus(){},select(){}});
+const names=["copyMapSelection","pasteMapSelection","deleteSelectedVertex","deleteObjects","setTool","startEditLine",
+"openCommands","chooseMap","openLayoutDialog","downloadMapCopy","historyStep","openHistoryDialog","openShortcutDialog",
+"toggleFocus","fitToMap","openAdvancedSelection","pinActive","openFindDialog","openReplaceDialog","openBulkEditor",
+"mergePolygons","startSplit","quickDuplicate","openLabelSettings","toggleLeaderMode","openLiterowanie","openCompartmentPanel",
+"openTopologyPanel","openReconciliation","openValDialog","openExcelDialog","openCopyEditor","openUnderlayDialog",
+"openRasterDialog","openCrsDialog","toggleLabels","toggleGrid","showAllLayers","toggleTheme","clearPanelSelections",
+"clearAdvancedSelection","toggleInspectorEdit","toggleDrawMagnet","finishGeometryDrawing","resetTransientDrags","inform",
+"leaveLeaderMode","requestDraw","finishExportAreaSelection"];
+const ui=new Function("document","window","state","gcpView","$","drawingAttributesOpen","activeTrace","pendingSheet",
+"selectedObjectIds","dialog",...names,catalog+text.slice(start,end)+";return shortcutBindings;")(
+ document,window,state,gcpView,$,()=>null,null,null,()=>["f0"],{open:false},
+ ...names.map(name=>name==="setTool"?tool=>{state.tool=tool;calls.push(tool);}:fn(name)));
+function key(key,extra={}){
+  const ev={key,target:{closest:()=>null,isContentEditable:false},preventDefault(){this.defaultPrevented=true;},
+    stopPropagation(){},...extra};
+  handler(ev);return ev;
+}
+key("c",{ctrlKey:true});assert.deepEqual(calls.splice(0),["copyMapSelection"]);
+ui.copy="F8";key("c",{ctrlKey:true});assert.deepEqual(calls.splice(0),[]);
+key("F8");assert.deepEqual(calls.splice(0),["copyMapSelection"]);
+ui.paste="F9";key("v",{ctrlKey:true});assert.deepEqual(calls.splice(0),[]);
+key("F9");assert.deepEqual(calls.splice(0),["pasteMapSelection"]);
+key("s");assert.deepEqual(calls.splice(0),["select"]);
+key("S",{shiftKey:true});assert.deepEqual(calls.splice(0),["toggleLeaderMode"]);
+key("F8",{target:{closest:()=>({}),isContentEditable:false}});assert.deepEqual(calls.splice(0),[]);
+gcpView.open=true;ui.deleteContext="F10";ui.deleteObjects="F11";ui.focus="";
+key("F10");assert.deepEqual(calls.splice(0),["raster-gcp-delete-selected"]);
+key("F11");key("Backspace");assert.deepEqual(calls.splice(0),[]);
+gcpView.open=false;
+key("F10");assert.deepEqual(calls.splice(0),["deleteObjects"]);
+state.editBusy=true;key("F10");assert.deepEqual(calls.splice(0),[]);
+state.drag={};key("Escape");assert.deepEqual(calls.splice(0),["resetTransientDrags","inform"]);
+assert.equal(state.editBusy,true);
+"""
+    result=subprocess.run([node,"-e",script,str(STATIC/"map.js")],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,result.stdout+result.stderr

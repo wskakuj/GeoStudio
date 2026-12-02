@@ -38,6 +38,7 @@ def test_block_rectangle_pointer_lifecycle_and_exact_release_position():
     script = r"""
 const assert=require("node:assert/strict"),fs=require("node:fs");
 const code=fs.readFileSync(process.argv[1],"utf8");
+const shortcuts=code.slice(code.indexOf("  const shortcutCatalog="),code.indexOf("  const commands = ["));
 const part=code.slice(code.indexOf("  function startBlockRectangle(){"),
                       code.indexOf("  function selectedObjectIds()"));
 function target(){
@@ -51,6 +52,7 @@ function target(){
     }};
 }
 const canvas=target(),window=target(),document=target();
+document.querySelector=()=>null;
 let capture=null;
 canvas.setPointerCapture=id=>{capture=id;};
 canvas.hasPointerCapture=id=>capture===id;
@@ -66,7 +68,7 @@ const labelCtx={save(){},restore(){},setLineDash(){},
 const tool=new Function("$","state","canvas","shell","window","document","gcpView",
  "drawingAttributesOpen","activeTrace","requestDraw","inform","eventCoords",
  "screenToWorld","selectByCode","labelCtx",
- part+";return {startBlockRectangle,cancelBlockRectangle,installBlockRectangleCapture,drawBlockRectangle};")(
+ shortcuts+part+";return {startBlockRectangle,cancelBlockRectangle,installBlockRectangleCapture,drawBlockRectangle,shortcutBindings};")(
  id=>elements[id],state,canvas,shell,window,document,{open:false},()=>false,null,
  ()=>draws++,m=>notices.push(m),ev=>({x:ev.x,y:ev.y}),(x,y)=>({x:x*2,y:-y*2}),
  async b=>selected.push(b),labelCtx);
@@ -100,6 +102,11 @@ function idle(){
     await canvas.emit(event);idle();
   }
   start();await canvas.emit("pointerdown");await document.emit("keydown",{key:"Escape"});idle();
+  tool.shortcutBindings.cancel="F8";
+  start();await canvas.emit("pointerdown");
+  await document.emit("keydown",{key:"Escape"});assert.equal(state.blockRectPicking,true);
+  await document.emit("keydown",{key:"F8"});idle();
+  tool.shortcutBindings.cancel="Escape";
   start();await window.emit("blur");idle();
   start();await canvas.emit("pointerdown");document.hidden=true;
   await document.emit("visibilitychange");idle();

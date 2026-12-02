@@ -25,8 +25,12 @@ def test_blur_and_hidden_window_reset_drags():
 
 
 def test_escape_unsticks_the_map():
-    assert 'ev.key==="Escape"&&(state.drag||state.labelDrag||state.anchorDrag||state.editBusy)' in JS
-    assert 'inform("Odblokowano mapę.");' in JS
+    assert 'action==="cancel"&&(state.drag||state.labelDrag||state.anchorDrag||state.vertexDrag||state.moveGhost)' in JS
+    assert 'resetTransientDrags();inform("Odblokowano mapę.");' in JS
+    # Cancel resets pointer state, not the lock protecting an in-flight write.
+    start=JS.index('if(action==="cancel"&&(state.drag')
+    block=JS[start:JS.index('if(action==="cancel"){',start)]
+    assert "state.editBusy=false" not in block
 
 
 def test_anchor_drag_does_not_reload_the_document():
@@ -47,9 +51,10 @@ def test_leader_mode_miss_falls_through_to_normal_click():
     assert "W trybie wysięgników pudło w etykietę NIE blokuje mapy" in JS
 
 
-def test_s_key_toggles_leader_mode():
-    assert 'if(ev.key.toLowerCase()!=="s"||!state.edit)return;' in JS
-    assert "toggleLeaderMode();" in JS
+def test_leader_mode_has_independent_configurable_shortcut():
+    assert '"id":"leaderMode"' in JS and '"key":"Shift+S"' in JS
+    assert "leaderMode:toggleLeaderMode" in JS
+    assert "select:()=>setTool(\"select\")" in JS
 
 
 def test_all_visible_wms_layers_refresh():

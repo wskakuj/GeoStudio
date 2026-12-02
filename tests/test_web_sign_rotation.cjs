@@ -93,8 +93,10 @@ function environment(){
   const reconEnd=js.indexOf('  function reconSourceUI(){',reconStart);
   assert.ok(reconStart>=0&&reconEnd>reconStart);
   const invalidateRecon=js.slice(reconStart,reconEnd);
-  vm.runInNewContext(update+invalidateRecon+refresh+autoCleanup+cancelBlock+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
-    select:id=>{selectedSheet=id;},draft:()=>sheetAngleDraft,rotating:()=>sheetRotate};`,context);
+  const shortcuts=js.slice(js.indexOf("  const shortcutCatalog="),js.indexOf("  const commands = ["));
+  const hints=js.slice(js.indexOf("  function updateHistoryShortcutHints(){"),js.indexOf("  function syncShortcutHints(){"));
+  vm.runInNewContext(shortcuts+hints+update+invalidateRecon+refresh+autoCleanup+cancelBlock+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
+    select:id=>{selectedSheet=id;},draft:()=>sheetAngleDraft,rotating:()=>sheetRotate,shortcutBindings};`,context);
   context.test.select('one');
   function dispatch(type,extra={}){
     const ev={target:canvas,pointerId:7,button:0,clientX:0,clientY:0,shiftKey:false,
@@ -141,6 +143,17 @@ function environment(){
     e.test.select(null);await e.flush();
     assert.equal(e.requests[0].body.items[0].angle,20,'Delayed save uses original sign, not current selection');
     assert.equal(e.requests.length,1,'Repeated keys make one history operation');
+  }
+  {
+    const e=environment();
+    e.test.shortcutBindings.rotateRight="F8";
+    e.dispatch('keydown',{key:']',code:'BracketRight'});
+    assert.equal(e.test.liveSheetPreview(),null,'Old rotation key is inactive after remapping');
+    e.dispatch('keydown',{key:'F8'});
+    assert.equal(e.test.liveSheetPreview().angle,5);
+    await e.flush();
+    assert.equal(e.requests.length,1);
+    assert.equal(e.requests[0].body.items[0].angle,5);
   }
   {
     const e=environment();e.dispatch('keydown',{key:']',code:'BracketRight'});

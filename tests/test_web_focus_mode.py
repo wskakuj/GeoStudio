@@ -72,7 +72,8 @@ def test_focus_logic_toggles_all_three_panels():
     assert 'link("panel-collapse-left",()=>togglePanel("left"));' in JS
     assert 'link("panel-collapse-right",()=>togglePanel("right"));' in JS
     assert 'link("ribbon-collapse",()=>togglePanel("ribbon"));' in JS
-    assert 'if(ev.key==="F11"' in JS
+    assert '"id":"focus"' in JS and '"key":"F11"' in JS
+    assert "focus:toggleFocus" in JS
 
 
 def test_focus_restores_the_saved_layout():
