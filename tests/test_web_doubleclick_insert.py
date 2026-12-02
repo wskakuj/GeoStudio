@@ -157,7 +157,7 @@ def test_partial_diagonal_uses_exact_grid():
         assert (5.,5.) in [(p.x,p.y) for p in after.by_id[uid].points]
 
 
-def test_partial_shallow_diagonal_snaps_to_near_grid_or_rejects():
+def test_partial_shallow_diagonal_prefers_near_exact_grid():
     source=(MapBuilder()
         .object("5310","A",{},[(0,0),(10,.2),(0,10)])
         .object("5310","B",{},[(2,.04),(8,.16),(8,-2)])
@@ -171,11 +171,52 @@ def test_partial_shallow_diagonal_snaps_to_near_grid_or_rejects():
     for uid in ("A","B"):
         assert (5.,.1) in [(p.x,p.y) for p in after.by_id[uid].points]
         assert geometry_of(after.by_id[uid]).symmetric_difference(geometry_of(before.by_id[uid])).area<1e-9
+
+
+@pytest.mark.parametrize("fid",["f0","f1"])
+@pytest.mark.parametrize("reverse",[False,True])
+def test_partial_diagonal_without_exact_grid_inserts_anchors_and_shared_node(fid,reverse):
+    # This click was rejected in 2.0.159: the nearest exact lattice point
+    # is 13 mm away, despite the real common edge being several metres long.
+    ar=[(0,0),(10,.2),(0,10)]
+    br=[(2,.04),(8,.16),(8,-2)]
+    if reverse:
+        ar=[ar[1],ar[0],ar[2]]
+        br=[br[1],br[0],br[2]]
+    source=(MapBuilder()
+        .object("5310","A",{"A1":"70a","A2":"x"},ar)
+        .object("5310","B",{"A1":"70b","A2":"y"},br)
+        .object("5216","C",{},[(0,0),(10,.2),(10,20),(0,20)])
+        .build())
+    from geostudio.web_app.geometry_6a import geometry_of
+    before=GeoMap(source)
     ws=get_ws(source)
-    with pytest.raises(ValueError,match="siatki MAP"):
-        ws.insert_vertex("f0",0,5.013,.10026,shared=False,**auth(ws))
+    result=ws.insert_vertex(fid,0,5.013,.10026,shared=False,**auth(ws))
+    assert set(result["affected"])=={"A","B"}
+    target=(result["newVertex"]["x"],result["newVertex"]["y"])
+    assert target==(5.013,.1)
+    after=GeoMap(ws.export_copy(auth(ws)["document_token"])[1])
+    shapes=[geometry_of(after.by_id[uid]) for uid in ("A","B")]
+    old=[geometry_of(before.by_id[uid]) for uid in ("A","B")]
+    assert shapes[0].intersection(shapes[1]).area<1e-9
+    assert old[0].union(old[1]).symmetric_difference(shapes[0].union(shapes[1])).area<1e-9
+    assert len(after.by_id["A"].points)==len(before.by_id["A"].points)+3
+    assert len(after.by_id["B"].points)==len(before.by_id["B"].points)+1
+    for uid in ("A","B"):
+        points=[(p.x,p.y) for p in after.by_id[uid].points]
+        assert points.count(target)==1
+        assert {(2,.04),(8,.16)}<=set(points)
+        assert before.by_id[uid].fields==after.by_id[uid].fields
+    chosen=after.by_id["A" if fid=="f0" else "B"]
+    p=chosen.points[result["insertedVertexIndex"]]
+    assert (p.x,p.y)==target
+    assert records(before,"C")==records(after,"C")
+    assert after.checksum_valid
+    changed=ws.export_copy(auth(ws)["document_token"])[1]
+    ws.step_history("undo",**auth(ws))
     assert ws.export_copy(auth(ws)["document_token"])[1]==source
-    assert not ws.editing_status()["canUndo"]
+    ws.step_history("redo",**auth(ws))
+    assert ws.export_copy(auth(ws)["document_token"])[1]==changed
 
 
 def test_auto_insert_reuses_existing_neighbor_vertex():

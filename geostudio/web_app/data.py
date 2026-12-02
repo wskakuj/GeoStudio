@@ -33,7 +33,8 @@ from geostudio.web_app.geometry_6a import (polygon_of, geometry_of, visible_diff
     shape_parts, split_simple, merge_simple, merge_multipart, rings_from_shape,
     creation_overlap)
 from geostudio.web_app.ring_nodes import (enclave_neighbors, enclave_collapse_target,
-    edit_multipart, before_shapes, validate_added_area, shared_5310_insert_plan)
+    edit_multipart, before_shapes, validate_added_area, shared_5310_insert_plan,
+    validate_shared_5310_insert)
 from geostudio.interactions import find_snap, closest_point_on_edge, polygon_is_valid
 from .line_nodes import (is_line_node_object, node_info, source_position,
                          line_plan, apply_line_plan, MAX_LINE_NODES)
@@ -3363,17 +3364,21 @@ class PreviewWorkspace:
                    hypot(px - b.x, py - b.y)) < 0.006:
                 raise ValueError("Kliknięto zbyt blisko istniejącego węzła.")
             neighbors = []
+            insertions = None
             nearby=self._index.nearby(px,py,.01)
             enclave=enclave_neighbors(self._doc,obj,segment_index,nearby)
             if obj.code=="5310":
                 (px,py),plan=shared_5310_insert_plan(obj,segment_index,projected,nearby)
-                for other,i in plan:
+                insertions=[]
+                for other,i,path in plan:
                     if (not other.uid or self._uid_counts.get(other.uid)!=1 or
                             self._doc.by_id.get(other.uid) is not other):
                         raise ValueError("Niejednoznaczny identyfikator sąsiedniego wydzielenia.")
-                    neighbors.append((other.uid,i))
-                # Keep reports deterministic even across spatial-index tiles.
+                    insertions.append((other.uid,i,path))
+                    if other is not obj:
+                        neighbors.append((other.uid,i))
                 neighbors.sort(key=lambda pair:self._doc.by_id[pair[0]].start)
+                insertions.sort(key=lambda item:(item[0]!=obj.uid,self._doc.by_id[item[0]].start))
             elif shared or enclave:
                 # This checks the SOURCE geometry, not potentially altered
                 # indexes. One candidate edge per neighbor or abort.
@@ -3405,24 +3410,34 @@ class PreviewWorkspace:
                             raise ValueError(
                                 "Niejednoznaczny identyfikator sąsiedniego poligonu.")
                         neighbors.append((other.uid, candidates[0]))
-            before=before_shapes(self._doc,[obj.uid,*[uid for uid,_ in neighbors]])
+            affected=[obj.uid,*[uid for uid,_ in neighbors]]
+            if insertions is None:
+                insertions=[(uid,i,[(px,py)]) for uid,i in [(obj.uid,segment_index),*neighbors]]
+            selected_index=segment_index+1+insertions[0][2].index((px,py))
+            shared_5310=obj.code=="5310" and len(insertions)>1
+            before=({uid:geometry_of(self._doc.by_id[uid]) for uid in affected}
+                    if shared_5310 else before_shapes(self._doc,affected))
             foreign_before = self._foreign_code_digest(self._doc, obj.code)
             with self._history.begin(
                 "Dodanie węzła " + obj.code,
                 selection_before=(obj.uid,),
             ):
-                for uid,edge_index in [(obj.uid,segment_index),*neighbors]:
+                for uid,edge_index,path in insertions:
                     if len(self._doc.by_id[uid].ring_indices)>1:
-                        edit_multipart(self._doc,uid,insert=(edge_index,[(px,py)]))
+                        edit_multipart(self._doc,uid,insert=(edge_index,path))
+                    elif obj.code=="5310":
+                        # All coordinates were projected/rounded together by
+                        # the planner; don't independently re-project bends.
+                        self._doc.insert_polygon_edge_path(uid,edge_index,path)
                     else:
-                        self._doc.insert_polygon_vertex(uid, edge_index, px, py)
+                        self._doc.insert_polygon_vertex(uid,edge_index,px,py)
                 if obj.code=="5310":
-                    # The simple-ring writer projects again before rounding.
-                    # Never commit even a 1 mm discrepancy between records.
-                    for uid,edge_index in [(obj.uid,segment_index),*neighbors]:
-                        inserted=self._doc.by_id[uid].points[edge_index+1]
-                        if (inserted.x,inserted.y)!=(px,py):
+                    for uid,edge_index,path in insertions:
+                        inserted=self._doc.by_id[uid].points[edge_index+1:edge_index+1+len(path)]
+                        if [(p.x,p.y) for p in inserted]!=path:
                             raise ValueError("Nie można zapisać identycznych współrzędnych wspólnego węzła 5310.")
+                    if shared_5310:
+                        validate_shared_5310_insert(self._doc,before)
                 validate_added_area(self._doc,before,obj.code)
                 if self._foreign_code_digest(self._doc, obj.code) != foreign_before:
                     raise ValueError(
@@ -3433,7 +3448,7 @@ class PreviewWorkspace:
             return {
                 **self._editing_status(), "changed": True,
                 "sourceCode": obj.code, "foreignCodesProtected": True,
-                "insertedVertexIndex": segment_index + 1,
+                "insertedVertexIndex": selected_index,
                 "insertedSameCodeVertices": len(neighbors),
                 "newVertex": {"x": px, "y": py},
                 "affected": uids,
