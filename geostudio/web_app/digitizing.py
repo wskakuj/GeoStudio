@@ -4,7 +4,7 @@ Never invent closure across gaps or write source geometry. Every accepted
 outline goes through the ordinary transactional create operation.
 """
 from math import hypot, isfinite
-from shapely.geometry import Point, LineString, Polygon
+from shapely.geometry import Point, LineString, Polygon, MultiPoint
 from shapely.ops import substring, unary_union, polygonize_full
 from shapely.errors import GEOSException
 
@@ -116,6 +116,7 @@ def empty_face(doc,point,codes):
     selected=set(codes)
     lines=[]
     occupied=[]
+    malformed=[]
     count=0
     try:
         for obj in doc.objects:
@@ -127,11 +128,24 @@ def empty_face(doc,point,codes):
             if obj.code=="5310" and obj.is_closed:
                 try:
                     shape=geometry_of(obj)
-                except (ValueError,GEOSException) as exc:
-                    raise ValueError("Nieprawidłowy obrys 5310 w sieci. Najpierw popraw topologię.") from exc
-                if shape.covers(seed):
-                    raise ValueError("Wskazane miejsce jest już zajęte przez 5310 lub leży na jego granicy.")
-                occupied.append(shape)
+                except (ValueError,GEOSException):
+                    # An unrelated malformed legacy object must not disable
+                    # digitizing throughout the entire document. Never repair
+                    # or invent its occupied area: use its conservative native
+                    # extent as a local exclusion zone.
+                    extent=MultiPoint([(p.x,p.y) for p in obj.points]).envelope
+                    if extent.is_empty:
+                        raise ValueError("Nie można ustalić położenia nieprawidłowego obrysu 5310.")
+                    label=obj.uid or "(bez ID)"
+                    if extent.covers(seed):
+                        raise ValueError(
+                            f"Wskazane miejsce leży w zasięgu nieprawidłowego obrysu 5310 (ID: {label}). "
+                            "Popraw topologię tego obiektu.")
+                    malformed.append((extent,label))
+                else:
+                    if shape.covers(seed):
+                        raise ValueError("Wskazane miejsce jest już zajęte przez 5310 lub leży na jego granicy.")
+                    occupied.append(shape)
             lines.extend(_line_parts(obj))
         if not lines:
             raise ValueError("Brak granic do wypełnienia.")
@@ -144,6 +158,11 @@ def empty_face(doc,point,codes):
         if len(choices)!=1:
             raise ValueError("Nie znaleziono zamkniętego pustego obszaru. Sprawdź szczeliny lub kody granic.")
         face=choices[0]
+        for extent,label in malformed:
+            if face.intersects(extent):
+                raise ValueError(
+                    f"Wybrany obszar styka się z zasięgiem nieprawidłowego obrysu 5310 (ID: {label}). "
+                    "Popraw topologię tego obiektu.")
         if face.interiors:
             raise ValueError("Obszar zawiera wewnętrzne wyspy/otwory. Wymaga ręcznego wkreślania.")
         coords=_rounded(list(face.exterior.coords)[:-1])
@@ -154,6 +173,12 @@ def empty_face(doc,point,codes):
         fitted=Polygon(coords)
         if not fitted.is_valid or fitted.area<=1e-6 or not fitted.contains(seed):
             raise ValueError("Obrys jest nieprawidłowy po zaokrągleniu MAP.")
+        # Repeat after MAP-grid rounding, which can move a boundary.
+        for extent,label in malformed:
+            if fitted.intersects(extent):
+                raise ValueError(
+                    f"Obrys po zaokrągleniu styka się z nieprawidłowym 5310 (ID: {label}). "
+                    "Popraw topologię tego obiektu.")
         if any(creation_overlap(fitted,shape) for shape in occupied):
             raise ValueError("Obrys nakłada się na istniejący 5310.")
         return coords
