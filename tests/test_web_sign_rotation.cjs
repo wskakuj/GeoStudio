@@ -95,8 +95,18 @@ function environment(){
   const invalidateRecon=js.slice(reconStart,reconEnd);
   const shortcuts=js.slice(js.indexOf("  const shortcutCatalog="),js.indexOf("  const commands = ["));
   const hints=js.slice(js.indexOf("  function updateHistoryShortcutHints(){"),js.indexOf("  function syncShortcutHints(){"));
-  vm.runInNewContext(shortcuts+hints+update+invalidateRecon+refresh+autoCleanup+cancelBlock+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
-    select:id=>{selectedSheet=id;},draft:()=>sheetAngleDraft,rotating:()=>sheetRotate,shortcutBindings};`,context);
+  // Revision changes now close the object-local quick editor. Load its
+  // real state and close helper alongside the real updateEditState rather
+  // than letting a missing lexical variable abort a saved sheet rotation.
+  const quickState=js.match(/^  let quickPopup=null,quickSession=null,quickEpoch=0;$/m)?.[0];
+  const quickStart=js.indexOf("  function closeQuickPopup(force=false){");
+  const quickEnd=js.indexOf("  function quickElement(",quickStart);
+  assert.ok(quickState&&quickStart>=0&&quickEnd>quickStart);
+  const quickClose=js.slice(quickStart,quickEnd);
+  vm.runInNewContext(quickState+"\n"+quickClose+shortcuts+hints+update+invalidateRecon+refresh+autoCleanup+cancelBlock+calibration+js.slice(start,end)+`\nthis.test={sheetItems,liveSheetPreview,commitSheetAngle,openVisualCalibration,refreshEditedDocument,
+    select:id=>{selectedSheet=id;},draft:()=>sheetAngleDraft,rotating:()=>sheetRotate,shortcutBindings,
+    openQuickEditor:()=>{quickSession={kind:"edit"};quickPopup={removed:false,remove(){this.removed=true;}};return quickPopup;},
+    quickEditorOpen:()=>!!quickPopup};`,context);
   context.test.select('one');
   function dispatch(type,extra={}){
     const ev={target:canvas,pointerId:7,button:0,clientX:0,clientY:0,shiftKey:false,
@@ -125,6 +135,19 @@ function environment(){
     assert.equal(e.state.reconByFid.size,0);
     assert.equal(e.state.reconOverlay,false);
     assert.equal(e.$('recon-save').disabled,true,'Stale reconciliation cannot be exported');
+  }
+  {
+    // An in-flight edit may finish while another local UI is open.
+    // The true revision handler must discard that stale editor and still
+    // finish updating the rotation and native sign group.
+    const e=environment(),popup=e.test.openQuickEditor();
+    e.$('sheet-angle').dispatch('change',{target:{valueAsNumber:90,value:'90'}});
+    await e.flush();
+    assert.equal(e.requests.length,1);
+    assert.equal(e.state.edit.sheetItems[0].angle,90);
+    assert.equal(popup.removed,true);
+    assert.equal(e.test.quickEditorOpen(),false);
+    assert.deepEqual(e.state.edit.sheetGroups,{one:['native-one']});
   }
   {
     const e=environment(),box=Sheet.frame(e.state.edit.sheetItems[0],identity,1);
