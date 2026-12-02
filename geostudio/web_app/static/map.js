@@ -3805,14 +3805,54 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     ctx.fillStyle="#ffffff";ctx.fillText(label,left+6,top+13);
     ctx.restore();
   }
+  function committedDrawCollisions(points){
+    if(state.tool!=="draw"||drawingCode()!=="5310"||points.length<2){
+      state.drawCollisionCache=null;return [];
+    }
+    const helper=window.GeoStudioDrawingSnap;
+    if(!helper?.draftCollisionSegments)return [];
+    const key=JSON.stringify(points),prior=state.drawCollisionCache;
+    const sameSketch=prior&&prior.source===state.drawPoints&&
+      prior.token===state.edit?.documentToken&&prior.revision===state.edit?.revision;
+    if(sameSketch&&prior.key===key&&prior.features===state.features)return prior.flags;
+    const flags=helper.draftCollisionSegments(points,state.features);
+    // Viewport streaming can remove an already checked neighbor. Retain
+    // warnings for unchanged prefixes at the same document revision, but
+    // never transfer them to a new/changed edge or another sketch.
+    if(sameSketch){
+      const n=Math.min(points.length,prior.points.length);
+      for(let i=0;i<n;i++){
+        if(points[i][0]!==prior.points[i][0]||points[i][1]!==prior.points[i][1])break;
+        if(i>0&&prior.flags[i-1])flags[i-1]=true;
+      }
+    }
+    state.drawCollisionCache={key,points,flags,source:state.drawPoints,features:state.features,
+      token:state.edit?.documentToken,revision:state.edit?.revision};
+    return flags;
+  }
   function drawDraftPolygon() {
     if(!["draw","cut","line","line-edit","link"].includes(state.tool)||
-       !state.drawPoints.length)return;
+       !state.drawPoints.length){state.drawCollisionCache=null;return;}
     const points=state.drawPoints.map(p=>[p[1],-p[0]]);
+    const flags=committedDrawCollisions(points);
     ctx.save();
     ctx.strokeStyle="#0398cb";ctx.lineWidth=2.5;
     ctx.setLineDash([5,4]);
-    addPath([points]);ctx.stroke();
+    if(!flags.some(Boolean)){addPath([points]);ctx.stroke();}
+    else{
+      // Draw runs of correct and colliding edges separately, so a red
+      // warning cannot revert to blue after the next click or mouse move.
+      for(let i=0;i<flags.length;){
+        const red=flags[i];let end=i+1;
+        while(end<flags.length&&flags[end]===red)end++;
+        ctx.strokeStyle=red?"#df2638":"#0398cb";
+        ctx.lineWidth=red?3.5:2.5;
+        ctx.setLineDash(red?[]:[5,4]);
+        addPath([points.slice(i,end+1)]);ctx.stroke();
+        i=end;
+      }
+      ctx.setLineDash([5,4]);
+    }
     if(state.drawHover&&!state.digitize){
       const end=[state.drawHover.y,-state.drawHover.x];
       const route=automaticFollowRoute(state.drawSnap,state.drawHoverAlt);
