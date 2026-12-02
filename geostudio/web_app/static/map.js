@@ -138,7 +138,8 @@
     return action?shortcutLabel(action.id):hint;
   }
   function shortcutTyping(event){
-    return !!event.target?.closest?.("input,textarea,select,[contenteditable=true]")||
+    return /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName||"")||
+      !!event.target?.closest?.("input,textarea,select,[contenteditable=true]")||
       !!event.target?.isContentEditable;
   }
   function shortcutModalOpen(){

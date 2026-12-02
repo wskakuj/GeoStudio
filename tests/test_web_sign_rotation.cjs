@@ -62,7 +62,7 @@ function environment(){
   const gcpView={open:false,fitSerial:0},raster={image:{},gcps:[],affine:null};
   const shell={classList:{remove(){}}};
   const context={window,document,canvas,shell,state,$,gcpView,raster,GeoStudioSheet:Sheet,console,
-    updateGcpUi(){},closeDrawingAttributes(){},floatingWindows:{calibration:{show(){}}},
+    updateGcpUi(){},drawingAttributesOpen(){return blocked;},closeDrawingAttributes(){},floatingWindows:{calibration:{show(){}}},
     worldToScreen:identity,screenToWorld:identity,eventCoords:ev=>({x:ev.clientX,y:ev.clientY}),
     requestDraw(){},inform(){},editRequestBody:()=>({documentToken:state.edit.documentToken,revision:state.edit.revision}),
     api:async(url,options)=>{
