@@ -997,6 +997,31 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.post("/api/digitize/boundary")
+    async def digitize_boundary(request: Request):
+        payload=await edit_payload(request,32*1024)
+        try:
+            return await run_in_threadpool(state.digitize_boundary,
+                payload.get("start"),payload.get("end"),payload.get("candidateIds"),
+                payload.get("tolerance"),payload.get("fromSketch"),
+                document_token=payload.get("documentToken"),revision=payload.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/digitize/empty")
+    async def digitize_empty(request: Request):
+        payload=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.digitize_empty,payload.get("point"),
+                payload.get("codes"),document_token=payload.get("documentToken"),
+                revision=payload.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.post("/api/objects/preview")
     async def objects_preview(request: Request):
         payload = await edit_payload(request, 256 * 1024)

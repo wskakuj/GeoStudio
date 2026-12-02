@@ -2264,6 +2264,38 @@ class PreviewWorkspace:
             return {**self._editing_status(),"changed":True,"createdUids":created,
                     "createdIds":[self._object_id[id(self._doc.by_id[uid])] for uid in created]}
 
+    def digitize_boundary(self, start, end, candidate_ids, tolerance, from_sketch,
+                          *, document_token, revision):
+        from .digitizing import boundary_paths
+        with self._lock:
+            self._require_edit(document_token,revision)
+            if (not isinstance(candidate_ids,list) or not 1<=len(candidate_ids)<=128
+                    or any(not isinstance(fid,str) for fid in candidate_ids)
+                    or len(set(candidate_ids))!=len(candidate_ids)):
+                raise ValueError("Za dużo możliwych granic lub brak granicy. Przybliż mapę.")
+            objects=[]
+            for fid in candidate_ids:
+                entry=self._lookup.get(fid)
+                if entry is None:
+                    raise RuntimeError("Granica nie jest już dostępna.")
+                objects.append((fid,entry.obj))
+            paths=boundary_paths(objects,start,end,tolerance,from_sketch)
+            return {"paths":paths,"documentToken":document_token,"revision":revision}
+
+    def digitize_empty(self, point, codes, *, document_token, revision):
+        from .digitizing import empty_face
+        with self._lock:
+            self._require_edit(document_token,revision)
+            coords=empty_face(self._doc,point,codes)
+            # Same preflight used for actual native creation, but no preview
+            # key is stored and no write is made until the user accepts.
+            op={"action":"create","code":"5310","points":coords,"fields":{},
+                "mergeSameA1":False,"cutContained":False}
+            self._object_operation_plan(op,document_token=document_token,revision=revision)
+            from shapely.geometry import Polygon
+            return {"points":coords,"areaM2":Polygon(coords).area,
+                    "documentToken":document_token,"revision":revision}
+
     def _object_operation_plan(self, payload: dict, *, document_token: str,
                                revision: int) -> dict:
         """Preflight copy/delete/create against the exact current MAP revision."""
@@ -2281,7 +2313,7 @@ class PreviewWorkspace:
             "copy":{"action","ids","dx","dy"},
             "delete":{"action","ids"},
             "create":{"action","code","points","fields","clipRasterOverlap",
-                      "mergeSameA1","cutContained"},
+                      "mergeSameA1","cutContained","autoCompartmentA1"},
         }[action]
         if set(payload)-allowed_keys:
             raise ValueError("Nieznane pola polecenia.")
@@ -2290,6 +2322,7 @@ class PreviewWorkspace:
         cut_parent=None
         code_counts=Counter()
         coordinates=[]
+        created_fields=None
         if action in {"copy","delete"}:
             ids=payload.get("ids")
             if (not isinstance(ids,list) or not ids or
@@ -2372,6 +2405,17 @@ class PreviewWorkspace:
             candidate=Polygon(coordinates)
             if not candidate.is_valid or candidate.is_empty:
                 raise ValueError("Poligon ma niepoprawny obrys lub za małe pole.")
+            auto_a1=payload.get("autoCompartmentA1",False)
+            if type(auto_a1) is not bool:
+                raise ValueError("Nieprawidłowa opcja numeru oddziału.")
+            created_fields=dict(fields)
+            if auto_a1:
+                if (code!="5310" or "A1" in fields or payload.get("mergeSameA1")
+                        or payload.get("clipRasterOverlap")):
+                    raise ValueError("Automatyczny A1 wymaga 5310 bez ręcznego A1 i scalania.")
+                from .digitizing import compartment_number
+                created_fields["A1"]=compartment_number(self._doc,candidate)
+                adjusted["assignedA1"]=created_fields["A1"]
             obstacles=[]
             for other in self._index.nearby(*center,radius):
                 if not other.is_closed or other.code!=code:
@@ -2430,7 +2474,7 @@ class PreviewWorkspace:
             canonical,sort_keys=True,ensure_ascii=False,
             separators=(",",":")).encode("utf-8")).hexdigest()
         return {"action":action,"selected":selected,"coords":coordinates,
-                "cut_parent":cut_parent,"report":{"action":action,"selected":len(selected),
+                "fields":created_fields,"cut_parent":cut_parent,"report":{"action":action,"selected":len(selected),
                           "codes":dict(sorted(code_counts.items())),
                           "vertexCount":(len(coordinates) if action=="create"
                             else sum(len(o.points) for o in selected)),
@@ -2738,7 +2782,7 @@ class PreviewWorkspace:
                         expected_prefix=b"".join(self._doc.lines)
                     created=[self._doc.append_polygon(
                         plan["coords"],code=payload["code"],
-                        fields=payload["fields"])]
+                        fields=plan["fields"])]
                     self._raise_to_top(created)
                     if cut_parent:
                         child=geometry_of(self._doc.by_id[created[0]])

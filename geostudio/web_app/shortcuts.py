@@ -64,7 +64,10 @@ DEFAULTS = {
     "grid": "",
     "allLayers": "",
     "theme": "",
-    "clearSelection": ""
+    "clearSelection": "",
+    "followBoundary": "",
+    "fillEmpty": "",
+    "fastDraw": ""
 }
 
 KEY = re.compile(r"(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Escape|Enter|Delete|Backspace|Insert|Home|End|PageUp|PageDown|Space|Arrow(?:Up|Down|Left|Right)|[\[\]/\\=,.;'`-])\Z")
