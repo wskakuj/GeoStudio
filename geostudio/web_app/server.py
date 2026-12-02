@@ -1204,6 +1204,29 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except ValueError as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.post("/api/compartments/export")
+    async def prepare_compartment_export(request: Request):
+        data = await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.prepare_compartment_export,
+                data.get("documentToken"), data.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/compartments/export/download")
+    async def download_compartment_export(documentToken: str, revision: int, ticket: str):
+        try:
+            name, content = await run_in_threadpool(
+                state.download_compartment_export, documentToken, revision, ticket)
+        except (RuntimeError, LookupError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return Response(content, media_type="application/zip", headers={
+            "Content-Disposition": "attachment; filename=" + name})
+
     @app.post("/api/compartments/name")
     async def rename_compartment(request: Request):
         data=await edit_payload(request)

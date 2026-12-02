@@ -7369,6 +7369,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("compartment-pick").setAttribute("aria-pressed",String(!!state.compartmentPicking));
     $("compartment-pick").textContent=state.compartmentPicking?"Kliknij obszar na mapie…":"Wybierz obszar na mapie";
     $("compartment-refresh").disabled=!!busy;
+    $("compartment-export").disabled=!!busy||!report?.areas.length;
     $("compartment-results").hidden=!report;
     if(!report){
       if(state.compartmentFailed!==state.edit?.revision)
@@ -7645,6 +7646,45 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       inform(result.compartmentNotice||"Dodano numer oddziału 6900.");
     }catch(error){inform("Nie dodano numeru: "+error.message,true);}
     finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);}
+  }
+  async function exportCompartmentMaps(){
+    if(!compartmentCurrent()||!state.compartmentReport.areas.length||state.editBusy)return;
+    const count=state.compartmentReport.areas.length;
+    if(!window.confirm("Przygotować ZIP z "+count+" osobnymi mapami MAP?\n\n"+
+      "Obiekty przecinające granice (poza 5310) są kopiowane w całości; "+
+      "nieprzypisane wydzielenia i obiekty trafią do DO_SPRAWDZENIA.MAP. "+
+      "Długie linie 5214 mogą wykraczać poza obszar. W ZIP znajdzie się raport. "+
+      "Rastry i dodatkowe ustawienia GeoStudio nie są kopiowane. Oryginał pozostanie bez zmian."))return;
+    const request=editRequestBody();
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);renderCompartmentAreas();
+    const status=$("compartment-export-status");
+    status.textContent="Przygotowuję pliki MAP…";
+    try{
+      const ready=await api("/api/compartments/export",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(request)});
+      if(!compartmentCurrent(ready))throw Error("Mapa zmieniła się podczas eksportu.");
+      status.textContent="Oddziały: "+display(ready.compartments)+
+        " · Do sprawdzenia: "+display(ready.reviewObjects)+
+        " · W kilku MAP: "+display(ready.sharedObjects)+
+        " · Poza granicą: "+display(ready.extendingObjects)+".";
+      let saved=false;
+      const native=nativeAPI();
+      if(native?.save_generated_export){
+        const result=await native.save_generated_export(ready.ticket);
+        saved=!!result&&!result.cancelled;
+      }else{
+        const params=new URLSearchParams({documentToken:ready.documentToken,revision:String(ready.revision),ticket:ready.ticket});
+        const response=await documentFetch("/api/compartments/export/download?"+params,
+          {headers:{"X-GeoStudio-Token":token},cache:"no-store"});
+        if(!response.ok)throw Error((await response.json().catch(()=>({}))).detail||"Nie można pobrać ZIP.");
+        saved=await downloadLayoutFile(await response.blob(),ready.filename);
+      }
+      status.textContent+=(saved?" Zapisano ZIP — sprawdź raport.":" Anulowano zapis.");
+      if(saved)inform("Zapisano osobne MAP oddziałów w ZIP.");
+    }catch(error){status.textContent="Nie zapisano oddziałów: "+error.message;inform(status.textContent,true);}
+    finally{if(state.edit?.documentToken===request.documentToken){
+      state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);renderCompartmentAreas();
+    }}
   }
   function drawCompartmentAreas(){
     if(state.exporting||(!state.compartmentEnabled&&state.inspectorTab!=="compartments")||
@@ -11671,6 +11711,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("compartment-chip",openCompartmentPanel);
   link("compartment-pick",toggleCompartmentPicking);
   link("compartment-refresh",()=>refreshCompartmentAreas(true));
+  link("compartment-export",exportCompartmentMaps);
   $("compartment-isolate").addEventListener("change",()=>setCompartmentIsolation($("compartment-isolate").checked));
   link("compartment-select-divisions",selectCompartmentDivisions);
   link("compartment-add-number",addNumberInCompartment);
