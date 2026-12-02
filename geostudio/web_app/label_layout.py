@@ -82,6 +82,50 @@ def text_size(text: str, scale: int = 5000, *, fraction: bool = False) -> tuple[
     return width, height
 
 
+def rendered_label_metrics(label, ratio: float = 1.0) -> tuple[float, float, float]:
+    """Estimate the interactive renderer's padded box in native world units.
+
+    Match labelFontSize/labelTextRows in map.js, including style overrides,
+    compilation/source ratio, six rows, 100 characters and vertical spacing.
+    Width is a conservative font-independent estimate, not pixel measurement.
+    """
+    base = max(8., min(36., float(label.get("size") or 16)))
+    styled = round(max(8., min(40., base * max(.1, min(10., ratio)))), 1)
+    glyph = styled * LABEL_REF_SCALE * .0254 / 96
+    rows = str(label.get("text") or "").split("\n")[:6]
+    def width_of(row):
+        return sum(.40 if c in "ilI1.,:;|! '"
+                   else .92 if c in "WMwm@%&"
+                   else .70 if label.get("bold") else .64
+                   for c in row[:100])
+    pad = glyph * 3 / 16
+    width = max((width_of(row) for row in rows), default=0.) * glyph + 2 * pad
+    height = len(rows) * 1.20 * glyph + 2 * pad
+    return width, height, glyph
+
+
+def rendered_label_boxes(labels, ratio: float = 1.0, *, stack=False):
+    """Existing description rectangles (same native axis order as LabelBox)."""
+    metrics = {label["field"]: rendered_label_metrics(label, ratio) for label in labels}
+    default = [label for label in labels if stack and not label.get("manuallyPlaced")]
+    offsets = {}
+    total = sum(metrics[label["field"]][1] - metrics[label["field"]][2] * 3 / 8
+                for label in default)
+    used = 0.
+    for label in default:
+        _, height, glyph = metrics[label["field"]]
+        height -= glyph * 3 / 8
+        offsets[label["field"]] = used + height / 2 - total / 2
+        used += height
+    result = {}
+    for label in labels:
+        width, height, glyph = metrics[label["field"]]
+        offset = 0. if label.get("manuallyPlaced") else offsets.get(
+            label["field"], (label.get("offset") or 0.) * glyph / (label.get("size") or 16))
+        result[label["field"]] = LabelBox(-label["y"] - offset, label["x"], width, height)
+    return result
+
+
 def polylabel(polygon, precision: float = 0.5) -> tuple[float, float]:
     """Pole of Inaccessibility — punkt najdalszy od krawędzi poligonu.
 
@@ -108,55 +152,46 @@ def polylabel(polygon, precision: float = 0.5) -> tuple[float, float]:
             return -boundary.distance(point)
         return boundary.distance(point)
 
-    def potential(x: float, y: float, half: float) -> float:
-        # Tanie GÓRNE oszacowanie: odległość do ramki zasięgu (nigdy nie zaniża
-        # odległości do granicy) + połowa przekątnej komórki. Prawdziwy dystans
-        # liczymy tylko dla komórek, które mają szansę wygrać.
-        dx = max(minx - x, 0.0, x - maxx)
-        dy = max(miny - y, 0.0, y - maxy)
-        return math.hypot(dx, dy) + half * 1.4142135623730951
-
-
-    minx, miny, maxx, maxy = polygon.bounds
+    # True upper bound: signed distance is 1-Lipschitz. The old
+    # distance-to-bounding-box bound evaluated to zero inside the box,
+    # prematurely pruning cells even when a better centre existed.
     width, height = maxx - minx, maxy - miny
     if width <= 0 or height <= 0:
         return (minx, miny)
     precision = max(precision, min(2.0, max(width, height) / 200))
-
-    # Punkt startowy MUSI leżeć wewnątrz: centroid poligonu wklęsłego
-    # (np. litery L) potrafi wypaść poza obrys.
     start = polygon.representative_point()
     best = (signed_distance(start.x, start.y), start.x, start.y)
-    if best[0] < 0:
-        best = (0.0, start.x, start.y)
-    cell = min(width, height) / 2
+    middle = signed_distance(centroid.x, centroid.y)
+    if middle > best[0]:
+        best = (middle, centroid.x, centroid.y)
+    # Bound initial cells for extremely long narrow parcels.
+    cell = max(min(width, height) / 2, max(width, height) / 128)
     heap: list = []
+
+    def push(cx, cy, half):
+        value = signed_distance(cx, cy)
+        heappush(heap, (-(value + half * math.sqrt(2)), cx, cy, half, value))
+
     x = minx
     while x < maxx:
         y = miny
         while y < maxy:
-            cx, cy = x + cell / 2, y + cell / 2
-            heappush(heap, (-potential(cx, cy, cell / 2), cx, cy, cell / 2))
+            push(x + cell / 2, y + cell / 2, cell / 2)
             y += cell
         x += cell
 
     guard = 0
     while heap and guard < 4000:
         guard += 1
-        _, cx, cy, half = heappop(heap)
-        # Potencjał to GÓRNE oszacowanie: pomijamy komórkę tylko wtedy, gdy
-        # nawet on nie przebije dotychczasowego najlepszego wyniku.
-        if potential(cx, cy, half) <= best[0]:
-            continue
-        value = signed_distance(cx, cy)
+        neg_bound, cx, cy, half, value = heappop(heap)
         if value > best[0]:
             best = (value, cx, cy)
-        if half > precision:
-            quarter = half / 2
-            for dx in (-quarter, quarter):
-                for dy in (-quarter, quarter):
-                    nx, ny = cx + dx, cy + dy
-                    heappush(heap, (-potential(nx, ny, quarter), nx, ny, quarter))
+        if -neg_bound <= best[0] + precision or half <= precision / 2:
+            continue
+        quarter = half / 2
+        for dx in (-quarter, quarter):
+            for dy in (-quarter, quarter):
+                push(cx + dx, cy + dy, quarter)
     return (best[1], best[2])
 
 
@@ -257,7 +292,7 @@ def _column_spots(shape, north: float, east: float):
 
 
 def layout_object(shape, a1: str, a2: str, *, scale: int,
-                  occupied: list, boundaries=None, foreign=None) -> dict | None:
+                  occupied: list, boundaries=None, foreign=None, sizes=None) -> dict | None:
     """Planuje etykiety A1/A2 dla poligonu — każda na SWOIM miejscu.
 
     Klient rysuje etykietę dokładnie tam, gdzie wskazuje rekord L, więc A1 i A2
@@ -268,6 +303,7 @@ def layout_object(shape, a1: str, a2: str, *, scale: int,
     if shape is None or shape.is_empty:
         return None
     margin = 0.35 * GLYPH_H_M
+    sizes = sizes or {}
     boundaries = boundaries or []
     foreign = foreign or []
     north, east = polylabel(shape, precision=max(0.25, scale / 20000))
@@ -281,7 +317,7 @@ def layout_object(shape, a1: str, a2: str, *, scale: int,
     for field, text, fraction in (("A1", a1, False), ("A2", a2, True)):
         if not text:
             continue
-        width, height = text_size(text, scale, fraction=fraction)
+        width, height = sizes.get(field) or text_size(text, scale, fraction=fraction)
         placed = None
         for margin_scale in (1.0, 0.55, 0.25):
             for cand_n, cand_e in _column_spots(shape, north, east):
@@ -323,19 +359,33 @@ def layout_object(shape, a1: str, a2: str, *, scale: int,
             "inside": boxes, "external": external}
 
 
-def candidate_positions(shape, width: float, height: float, *, steps=12,
-                        distances=4, scale: int = 5000):
-    """Kandydaci poza poligonem: promienie w 16 kierunkach × kilka odległości."""
+def candidate_positions(shape, width: float, height: float, *, steps=16,
+                        distances=12, scale: int = 5000, anchor=None):
+    """Nearby exterior candidates measured from the actual anchor.
+
+    A long narrow strip must not push its descriptions hundreds of metres
+    away just because its longest side is large. Start beyond the expanded
+    bounding box in each direction and then examine progressively farther
+    rings. Keep the legacy nominal scale argument for callers.
+    """
     minx, miny, maxx, maxy = shape.bounds
-    reach = max(maxx - minx, maxy - miny) / 2
-    base = max(width, height)
-    factor = max(0.2, scale / 5000)
+    north, east = anchor if anchor is not None else (shape.centroid.x, shape.centroid.y)
+    minx -= height / 2
+    maxx += height / 2
+    miny -= width / 2
+    maxy += width / 2
+    gap = max(1.0, height * .35)
     for index in range(steps):
         angle = 2 * math.pi * index / steps
         dx, dy = math.cos(angle), math.sin(angle)
+        reach_n = ((maxx - north) / dx if dx > 1e-9 else
+                   (minx - north) / dx if dx < -1e-9 else math.inf)
+        reach_e = ((maxy - east) / dy if dy > 1e-9 else
+                   (miny - east) / dy if dy < -1e-9 else math.inf)
+        reach = min(reach_n, reach_e)
         for step in range(1, distances + 1):
-            distance = reach + base / 2 + step * 0.8 * height * factor
-            yield (dx * distance, dy * distance, distance)
+            distance = max(0., reach) + gap * step
+            yield dx * distance, dy * distance, distance
 
 
 def score_candidate(box_: LabelBox, anchor: tuple[float, float], distance: float,
@@ -362,81 +412,111 @@ def _external_spot(shape, anchor, width: float, height: float,
                    occupied: list, boundaries: list, foreign: list,
                    scale: int):
     """Najlepsze miejsce na zewnątrz dla pojedynczego napisu."""
+    from shapely.geometry import LineString
+
     best = None
-    fallback = None
+    # The renderer's leader flag determines which horizontal edge the line
+    # starts at. Do not select a route that traverses another description.
     for dx, dy, distance in candidate_positions(shape, width, height,
-                                               scale=scale):
+                                               scale=scale, anchor=anchor):
         candidate = LabelBox(anchor[0] + dx, anchor[1] + dy, width, height)
-        if fallback is None:
-            fallback = candidate
+        if candidate.rect.intersects(shape):
+            continue
         if not _clear_of(candidate, occupied, boundaries, foreign, shape):
+            continue
+        start = (candidate.cx, candidate.cy + width / 2 if dy >= 0 else
+                 candidate.cy - width / 2)
+        leader = LineString([start, anchor])
+        if any(leader.intersects(other) for other in occupied):
             continue
         cost = score_candidate(candidate, anchor, distance, occupied,
                                boundaries, foreign)
+        # Penalize a line crossing someone else's polygon. This is a soft
+        # penalty: in a dense map every route may cross a boundary.
+        for region in foreign:
+            if region is not shape and leader.intersects(region):
+                cost += W_LEADER_CROSS
         if best is None or cost < best[0]:
             best = (cost, candidate)
-    return best[1] if best is not None else fallback
+    # Never knowingly choose a colliding fallback just to place every label.
+    return best[1] if best is not None else None
 
 
 def auto_layout_5310_labels(objects, *, scale: int = 5000,
-                            selected_ids=None) -> dict:
-    """Układa etykiety A1/A2 dla listy poligonów 5310.
+                            selected_ids=None, label_sizes=None,
+                            existing_boxes=None, fixed_boxes=()) -> dict:
+    """Plan all requested A1/A2 placements without changing any geometry.
 
-    ``objects`` to sekwencja ``(uid, shape, base, a1, a2)``. Zwraca słownik
-    ``{"changes": [...], "stats": {...}}``; każda zmiana opisuje oba sloty
-    w jednostkach względnych wobec punktu bazowego poligonu.
+    Every 5310 boundary, including outside the selected scope, is an
+    obstacle. Existing labels of other objects (and extra fields) are
+    reserved. Release only this object's current labels while testing it.
+    If no complete collision-free placement exists, retain its old
+    positions, count unresolved descriptions, and continue.
     """
-    occupied: list = []
+    label_sizes = label_sizes or {}
+    existing_boxes = existing_boxes or {}
+    occupied = list(fixed_boxes)
+    for boxes in existing_boxes.values():
+        occupied.extend(boxes)
     boundaries: list = []
     foreign: list = []
     entries = []
     for uid, shape, base, a1, a2 in objects:
-        if selected_ids is not None and uid not in selected_ids:
-            continue
         if shape is None or shape.is_empty:
             continue
-        if not (a1 or a2):
-            continue
-        entries.append((uid, shape, base, a1, a2))
         boundaries.append(shape.boundary)
         foreign.append(shape)
+        if selected_ids is not None and uid not in selected_ids:
+            continue
+        if a1 or a2:
+            entries.append((uid, shape, base, a1, a2))
 
     changes = []
-    inside_count = 0
-    leader_count = 0
-    # Najpierw duże poligony (łatwe), potem trudne.
-    entries.sort(key=lambda item: -item[1].area)
+    inside_count = leader_count = unresolved = 0
+    entries.sort(key=lambda item: (-item[1].area, str(item[0])))
     for uid, shape, base, a1, a2 in entries:
-        plan = layout_object(shape, a1, a2, scale=scale, occupied=occupied,
-                             boundaries=boundaries, foreign=foreign)
+        sizes = label_sizes.get(uid, {})
+        own_rects = {id(rect) for rect in existing_boxes.get(uid, ())}
+        trial = [rect for rect in occupied if id(rect) not in own_rects]
+        plan = layout_object(shape, a1, a2, scale=scale, occupied=trial,
+                             boundaries=boundaries, foreign=foreign, sizes=sizes)
         if not plan:
+            unresolved += int(bool(a1)) + int(bool(a2))
             continue
-        labels: dict = {}
+        labels = {}
         anchor = plan["anchor"]
+
+        def position(box_):
+            dx, dy = round(box_.cx - base[0], 3), round(box_.cy - base[1], 3)
+            # Zero offsets are interpreted as automatic stacking by the
+            # renderer. A millimetre preserves the planned explicit position.
+            return {"dx": dx if dx or dy else .001, "dy": dy}
+
         for field, box_ in plan["inside"].items():
-            labels[field] = {"dx": round(box_.cx - base[0], 3),
-                             "dy": round(box_.cy - base[1], 3),
-                             "flags": FLAG_PLAIN}
-        if plan["inside"]:
-            inside_count += 1
+            labels[field] = {**position(box_), "flags": FLAG_PLAIN}
+        leaders = 0
         for field in plan["external"]:
             text = a1 if field == "A1" else a2
-            width, height = text_size(text, scale, fraction=(field == "A2"))
-            spot = _external_spot(shape, anchor, width, height, occupied,
+            width, height = sizes.get(field) or text_size(text, scale, fraction=(field == "A2"))
+            spot = _external_spot(shape, anchor, width, height, trial,
                                   boundaries, foreign, scale)
             if spot is None:
-                continue
-            occupied.append(spot.rect)
+                break
+            trial.append(spot.rect)
             east = spot.cy - anchor[1]
-            labels[field] = {
-                "dx": round(spot.cx - base[0], 3),
-                "dy": round(spot.cy - base[1], 3),
-                "flags": FLAG_RIGHT if east >= 0 else FLAG_LEFT,
-                "anchor": (round(anchor[0] - base[0], 3),
-                           round(anchor[1] - base[1], 3)),
-            }
-            leader_count += 1
+            labels[field] = {**position(spot),
+                             "flags": FLAG_RIGHT if east >= 0 else FLAG_LEFT,
+                             "anchor": (round(anchor[0] - base[0], 3),
+                                        round(anchor[1] - base[1], 3))}
+            leaders += 1
+        if len(labels) != int(bool(a1)) + int(bool(a2)):
+            unresolved += int(bool(a1)) + int(bool(a2))
+            continue
+        occupied = trial
+        inside_count += bool(plan["inside"])
+        leader_count += leaders
         changes.append({"uid": uid, "mode": plan["mode"], "labels": labels})
     return {"changes": changes,
-            "stats": {"objects": len(entries), "inside": inside_count,
-                      "leaders": leader_count}}
+            "stats": {"objects": len(entries), "placed": len(changes),
+                      "inside": inside_count, "leaders": leader_count,
+                      "unresolved": unresolved}}

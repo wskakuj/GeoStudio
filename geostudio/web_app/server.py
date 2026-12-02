@@ -1340,7 +1340,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     async def auto_layout_5310(request: Request):
         data=await edit_payload(request)
         try:
-            return state.auto_layout_5310_labels(
+            return await run_in_threadpool(state.auto_layout_5310_labels,
                 data.get("scope", "all"),
                 data.get("scale", 5000),
                 data.get("ids"),
