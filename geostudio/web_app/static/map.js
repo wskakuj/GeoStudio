@@ -3738,7 +3738,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const route=state.autoFollow5310===true?automaticFollowRoute(snapped,ev.altKey):null;
     if(state.tool==="draw"&&snapped.kind==="start"&&
        state.drawPoints.length>=3){
-      if(route)for(const p of route.slice(1,-1))state.drawPoints.push([-p[1],p[0]]);
+      if(route)for(const p of route.slice(1,-1))state.drawPoints.push([-p[1]+0,p[0]+0]);
       state.drawSnap=null;state.drawHover=null;
       finishDrawPolygon();
       requestDraw();return;
@@ -3751,12 +3751,12 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       }
       state.drawSnap=null;state.drawHover=null;finishGeometryDrawing();requestDraw();return;
     }
-    const next=[Math.round(-snapped.point.y*1000)/1000,
-                Math.round(snapped.point.x*1000)/1000];
+    const next=[Math.round(-snapped.point.y*1000)/1000+0,
+                Math.round(snapped.point.x*1000)/1000+0];
     const last=state.drawPoints[state.drawPoints.length-1];
     if(!last||Math.hypot(next[0]-last[0],next[1]-last[1])>0.003){
       if(route&&state.drawPoints.length+route.length-1<=500){
-        for(const p of route.slice(1))state.drawPoints.push([-p[1],p[0]]);
+        for(const p of route.slice(1))state.drawPoints.push([-p[1]+0,p[0]+0]);
       }else if(state.drawPoints.length<500)state.drawPoints.push(next);
       else inform("Osiągnięto limit 500 węzłów.",true);
     }
