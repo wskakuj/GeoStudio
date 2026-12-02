@@ -278,3 +278,63 @@ def test_mixed_leader_anchor_is_not_under_inside_description():
     point = Point(11 + ax, 200 + ay)
     assert strip.contains(point)
     assert not rect.intersects(point)
+
+
+def test_workspace_layout_ignores_labels_of_other_codes():
+    from conftest import MapBuilder
+    from geostudio.web_app.data import PreviewWorkspace
+    from geostudio.web_app.label_layout import rendered_label_boxes
+    from geostudio.geomap import label_records
+
+    # These overlapping lower-priority descriptions occupy the centre of
+    # the 5310. Their presence must have no effect on its final L records.
+    contour = [(0, 0), (0, 100), (100, 100), (100, 0)]
+    foreign = [("5216", "PARCEL", {"A2": "DZIALKA-" * 8}),
+               ("5220", "USE1", {"A2": "UZYTEK-" * 8}),
+               ("5230", "USE2", {"A2": "LAS-" * 12}),
+               ("6900", "NUMBER", {"TX": "88"})]
+    for scope in ("all", "selected"):
+        layouts = []
+        for with_foreign in (False, True):
+            builder = MapBuilder(ext=(5000, 0, 0, 100, 100))
+            builder.object("5310", "FOREST", {"A1": "12a"}, contour)
+            if with_foreign:
+                for code, uid, fields in foreign:
+                    builder.object(code, uid, fields, contour)
+            ws = PreviewWorkspace()
+            ws.load_map(builder.build(), "priority.MAP")
+            status = ws.editing_status()
+            other_records = {}
+            reserved = []
+            if with_foreign:
+                for entry in ws._entries:
+                    if entry.obj.code == "5310":
+                        continue
+                    obj = entry.obj
+                    other_records[obj.uid] = ws._doc.lines[obj.start:obj.end].copy()
+                    reserved.extend(b.rect for b in rendered_label_boxes(
+                        ws._labels(entry), ws._current_compilation_scale()
+                        / ws._source_compilation_scale).values())
+                assert reserved, "fixture must contain actual lower-priority labels"
+
+            result = ws.auto_layout_5310_labels(scope, 5000,
+                ["f0"] if scope == "selected" else None,
+                document_token=status["documentToken"], revision=status["revision"])
+            assert result["changed"]
+            assert result["stats"]["placed"] == 1
+            assert result["stats"]["leaders"] == 0
+            assert result["stats"]["unresolved"] == 0
+            obj = ws._doc.by_id["FOREST"]
+            layouts.append(label_records(ws._doc.lines[obj.start:obj.end]))
+            if with_foreign:
+                # The actual planned description overlaps a lower-priority
+                # label. This is intentionally allowed, not an empty test.
+                entry = next(e for e in ws._entries if e.obj.uid == "FOREST")
+                planned = rendered_label_boxes(ws._labels(entry),
+                    ws._current_compilation_scale() / ws._source_compilation_scale,
+                    stack=True)["A1"].rect
+                assert any(planned.intersects(rect) for rect in reserved)
+                for uid, lines in other_records.items():
+                    other = ws._doc.by_id[uid]
+                    assert ws._doc.lines[other.start:other.end] == lines
+        assert layouts[0] == layouts[1]

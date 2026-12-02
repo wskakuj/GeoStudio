@@ -768,13 +768,18 @@ class PreviewWorkspace:
             ratio = self._current_compilation_scale() / self._source_compilation_scale
             for entry in self._entries:
                 obj = entry.obj
+                # A1/A2 of 5310 have visual priority. Descriptions of
+                # parcels, land uses, sheet elements and other codes
+                # must not displace them or force a leader.
+                if obj.code != "5310":
+                    continue
                 current = self._labels(entry)
-                boxes = rendered_label_boxes(current, ratio, stack=obj.code == "5310")
-                target = (obj.code == "5310" and obj.is_closed and obj.uid and
+                boxes = rendered_label_boxes(current, ratio, stack=True)
+                target = (obj.is_closed and obj.uid and
                           self._uid_counts.get(obj.uid) == 1 and
                           (wanted is None or entry.fid in wanted))
                 shape = None
-                if obj.code == "5310" and obj.is_closed:
+                if obj.is_closed:
                     try:
                         shape = geometry_of(obj)
                     except ValueError:
