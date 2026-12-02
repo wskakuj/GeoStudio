@@ -141,6 +141,21 @@ def save_number_size(settings: Path, size) -> float:
     return float(size)
 
 
+def read_shortcut_preferences(settings: Path) -> dict:
+    from .shortcuts import defaults, validate_bindings
+    try:
+        return validate_bindings(_read_preferences(settings).get("keyboard_shortcuts",defaults()))
+    except (ValueError,TypeError):
+        return defaults()
+
+
+def save_shortcut_preferences(settings: Path, bindings) -> dict:
+    from .shortcuts import validate_bindings
+    cleaned=validate_bindings(bindings)
+    _save_preferences(settings,{"keyboard_shortcuts":cleaned})
+    return cleaned
+
+
 def read_appearance_preference(settings: Path) -> dict:
     stored = _read_preferences(settings).get("appearance")
     if not isinstance(stored, dict):

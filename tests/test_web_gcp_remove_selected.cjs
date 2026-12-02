@@ -34,4 +34,7 @@ assert.equal(fits,2);
 view.activeIndex=1;links["raster-gcp-delete-selected"]();
 assert.deepEqual(raster.gcps,[original[0],original[3]]);
 assert.equal(fits,3);
-assert.ok(source.includes('if(gcpView.open&&ev.key==="Delete"'));
+assert.ok(source.includes('if(gcpView.open&&action==="deleteContext")'));
+const gcpBranch=source.indexOf('if(gcpView.open&&action==="deleteContext")');
+assert.ok(gcpBranch<source.indexOf('run(deleteSelectedVertex)',gcpBranch));
+assert.ok(gcpBranch<source.indexOf('run(deleteObjects)',gcpBranch));

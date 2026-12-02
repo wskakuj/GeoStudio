@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import difflib
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Iterable, Protocol
 
 ROOT_STATE = 0
@@ -99,6 +100,7 @@ class HistoryEntry:
     styles: StylesPatch | None = None
     selection_before: tuple[str, ...] = ()
     selection_after: tuple[str, ...] = ()
+    recorded_at: str = ""
 
     @property
     def size(self) -> int:
@@ -270,6 +272,7 @@ class History:
         self._entries: list[HistoryEntry] = []
         self._index = 0
         self._next_state = ROOT_STATE + 1
+        self._base_state = ROOT_STATE
         self._saved_state = ROOT_STATE
 
     # -- recording ------------------------------------------------------
@@ -281,7 +284,8 @@ class History:
         entry = HistoryEntry(state_id=self._next_state, label=entry.label,
                              hunks=entry.hunks, styles=entry.styles,
                              selection_before=entry.selection_before,
-                             selection_after=entry.selection_after)
+                             selection_after=entry.selection_after,
+                             recorded_at=datetime.now(timezone.utc).isoformat())
         self._next_state += 1
         del self._entries[self._index:]
         self._entries.append(entry)
@@ -291,12 +295,12 @@ class History:
 
     def _trim(self) -> None:
         while len(self._entries) > self.limit:
-            del self._entries[0]
+            self._base_state = self._entries.pop(0).state_id
             self._index = max(0, self._index - 1)
         while (self.byte_budget and self._entries
                and sum(entry.size for entry in self._entries) > self.byte_budget
                and len(self._entries) > 1):
-            del self._entries[0]
+            self._base_state = self._entries.pop(0).state_id
             self._index = max(0, self._index - 1)
 
     # -- applying -------------------------------------------------------
@@ -316,6 +320,63 @@ class History:
         self._index += 1
         return entry
 
+    def timeline(self) -> dict:
+        """Only available states, never raw MAP records or sidecar contents."""
+        rows=[{"stateId":self._base_state,
+               "label":"Stan początkowy" if self._base_state==ROOT_STATE else "Najstarszy dostępny stan",
+               "recordedAt":""}]
+        rows.extend({"stateId":e.state_id,"label":e.label,"recordedAt":e.recorded_at}
+                    for e in self._entries)
+        for i,row in enumerate(rows):
+            row.update(current=i==self._index, saved=row["stateId"]==self._saved_state,
+                       undone=i>self._index)
+        return {"states":rows,"currentStateId":self.current_state_id,
+                "savedStateId":self._saved_state,"earlierStatesTrimmed":self._base_state!=ROOT_STATE,
+                "limit":self.limit,"byteBudget":self.byte_budget}
+
+    def jump(self, state_id: int) -> bool:
+        """Atomically traverse retained undo/redo states, with one reparse."""
+        if type(state_id) is not int:
+            raise ValueError("Nieprawidłowy stan historii.")
+        ids=[self._base_state,*(entry.state_id for entry in self._entries)]
+        if state_id not in ids:
+            raise ValueError("Ten stan historii nie jest już dostępny.")
+        destination=ids.index(state_id)
+        if destination==self._index:
+            return False
+        target=self.target
+        saved_lines=list(target.lines)
+        saved_visual=copy.deepcopy(target.visual_styles)
+        saved_labels=copy.deepcopy(target.label_positions)
+        try:
+            if destination<self._index:
+                for index in range(self._index-1,destination-1,-1):
+                    self._write_verified(self._entries[index],forward=False)
+            else:
+                for index in range(self._index,destination):
+                    self._write_verified(self._entries[index],forward=True)
+            target.reparse()
+        except Exception:
+            target.lines[:]=saved_lines
+            target.visual_styles.clear()
+            target.visual_styles.update(saved_visual)
+            target.label_positions.clear()
+            target.label_positions.update(saved_labels)
+            target.reparse()
+            raise
+        self._index=destination
+        return True
+
+    def _write_verified(self, entry: HistoryEntry, *, forward: bool) -> None:
+        target=self.target
+        self._verify(entry,forward=forward)
+        for hunk,start in reversed(self._hunk_positions(entry,forward=forward)):
+            expected=hunk.removed if forward else hunk.added
+            replacement=hunk.added if forward else hunk.removed
+            target.lines[start:start+len(expected)]=list(replacement)
+        if entry.styles is not None:
+            self._apply_styles(target.visual_styles,target.label_positions,entry.styles,forward=forward)
+
     def _apply(self, entry: HistoryEntry, *, forward: bool) -> None:
         target = self.target
         saved_lines = list(target.lines)
@@ -323,18 +384,7 @@ class History:
         saved_labels = copy.deepcopy(target.label_positions)
 
         try:
-            self._verify(entry, forward=forward)
-            for hunk, start in reversed(self._hunk_positions(entry, forward=forward)):
-                # Hunk.start is always indexed in BEFORE-image lines.
-                # In the AFTER image, every earlier insertion/deletion
-                # shifts later positions; undo must use those offsets.
-                # Reverse order keeps all remaining positions stable.
-                expected = hunk.removed if forward else hunk.added
-                replacement = hunk.added if forward else hunk.removed
-                target.lines[start:start + len(expected)] = list(replacement)
-            if entry.styles is not None:
-                self._apply_styles(target.visual_styles, target.label_positions,
-                                   entry.styles, forward=forward)
+            self._write_verified(entry,forward=forward)
             target.reparse()
         except Exception:
             target.lines[:] = saved_lines
@@ -427,7 +477,7 @@ class History:
 
     @property
     def current_state_id(self) -> int:
-        return self._entries[self._index - 1].state_id if self._index else ROOT_STATE
+        return self._entries[self._index - 1].state_id if self._index else self._base_state
 
     @property
     def saved_state_id(self) -> int:
@@ -456,5 +506,6 @@ class History:
     def clear(self) -> None:
         """Forget everything; used when another document is opened."""
         self._entries.clear()
+        self._base_state = ROOT_STATE
         self._index = 0
         self._saved_state = ROOT_STATE

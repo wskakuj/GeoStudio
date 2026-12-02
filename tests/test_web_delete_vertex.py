@@ -202,6 +202,8 @@ def test_browser_has_delete_and_selected_vertex_controls():
     js = (base / "map.js").read_text(encoding="utf-8")
     assert 'id="tool-delete-node"' in html
     assert 'method:"DELETE"' in js
-    assert 'ev.key==="Delete"' in js
+    assert '"id":"deleteContext"' in js and '"key":"Delete"' in js
+    assert 'action==="deleteContext"||action==="deleteSecondary"' in js
+    assert "run(deleteSelectedVertex)" in js
     assert 'state.selectedVertex=index' in js
     assert 'updateDeleteNodeButton()' in js

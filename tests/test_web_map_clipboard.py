@@ -87,7 +87,9 @@ def test_api_is_scoped_and_validates_revision():
 
 def test_shortcuts_leave_native_text_and_dialogs_alone():
     js=(Path(__file__).resolve().parents[1]/"geostudio/web_app/static/map.js").read_text("utf-8")
-    assert 'key==="c"&&selectedObjectIds().length&&!window.getSelection()?.toString()' in js
-    assert 'key==="v"&&state.mapClipboard?.token===state.edit?.documentToken' in js
-    assert 'if(typing||ev.target.isContentEditable)return;' in js
+    assert 'action==="copy"&&state.tool==="select"' in js
+    assert 'action==="paste"&&state.tool==="select"' in js
+    assert 'selectedObjectIds().length&&!window.getSelection()?.toString()' in js
+    assert 'state.mapClipboard?.token===state.edit?.documentToken' in js
+    assert 'shortcutModalOpen()||typing||ev.target.isContentEditable' in js
     assert 'clipboardTarget={...world,token:state.edit.documentToken}' in js

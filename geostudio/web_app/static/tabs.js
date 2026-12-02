@@ -577,7 +577,13 @@
     await Promise.all([...tabs.values()].map(tab=>tab.loaded));
     await runCheck(false);
   }
-  window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style)};
+  window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style),
+    shortcutsChanged(bindings){
+      for(const tab of tabs.values()){
+        try{tab.frame.contentWindow.GeoStudioDocument?.setShortcuts?.(bindings);}catch(_error){}
+      }
+    }};
+
   $("add-tab").addEventListener("click",()=>newTab());
   window.addEventListener("beforeunload",event=>{
     if(!window.pywebview?.api?.document_call&&[...tabs.values()].some(tab=>getStatus(tab).dirty)){

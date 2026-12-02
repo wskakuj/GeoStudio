@@ -403,3 +403,56 @@ def test_byte_budget_drops_the_oldest(doc):
             doc.replace_line(A2_LINE, f':A2[{"x" * 40}{step}]\r\n'.encode())
     assert 1 <= len(history._entries) < 4
     assert history._entries[-1].label == 'krok 3'
+
+
+def test_jump_restores_all_stores_and_keeps_redo(history, doc):
+    before=list(doc.lines)
+    with history.begin("Pierwszy"):
+        doc.replace_line(A2_LINE,b":A2[101]\r\n")
+        doc.visual_styles["P1"]={"color":"red"}
+    first=history.current_state_id
+    middle=list(doc.lines)
+    history.mark_saved()
+    with history.begin("Drugi"):
+        doc.replace_line(A2_LINE,b":A2[202]\r\n")
+        doc.label_positions["P1"]={"A1":[1,2]}
+    last=history.current_state_id
+    final=list(doc.lines)
+    assert history.jump(first)
+    assert doc.lines==middle and history.can_redo and not history.is_dirty
+    assert doc.visual_styles["P1"]=={"color":"red"} and doc.label_positions["P1"]=={"A2":[5.0,6.0]}
+    assert history.jump(last) and doc.lines==final and doc.label_positions["P1"]=={"A1":[1,2]}
+    assert history.jump(ROOT_STATE) and doc.lines==before
+    assert not history.jump(ROOT_STATE)
+    assert history.timeline()["states"][0]["current"]
+    assert history.timeline()["states"][-1]["undone"]
+
+
+def test_trimmed_baseline_preserves_identity_and_saved_flag(doc):
+    h=History(doc,limit=1)
+    with h.begin("A"):
+        doc.replace_line(A2_LINE,b":A2[aaa]\r\n")
+    first=h.current_state_id
+    h.mark_saved()
+    with h.begin("B"):
+        doc.replace_line(A2_LINE,b":A2[bbb]\r\n")
+    assert h.timeline()["earlierStatesTrimmed"]
+    assert h.timeline()["states"][0]["stateId"]==first
+    h.jump(first)
+    assert not h.is_dirty and h.current_state_id==first
+    with pytest.raises(ValueError):
+        h.jump(ROOT_STATE)
+
+
+def test_failed_multi_step_jump_restores_original_current_state(history,doc):
+    with history.begin("A"):
+        doc.replace_line(A2_LINE,b":A2[aaa]\r\n")
+    with history.begin("B"):
+        doc.visual_styles["P1"]={"color":"red"}
+    last=history.current_state_id
+    doc.replace_line(A2_LINE,b":A2[conflict]\r\n")
+    current=list(doc.lines)
+    with pytest.raises(HistoryConflict):
+        history.jump(ROOT_STATE)
+    assert doc.lines==current and doc.visual_styles["P1"]=={"color":"red"}
+    assert history.current_state_id==last and history.undo_depth==2

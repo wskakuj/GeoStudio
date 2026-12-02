@@ -32,7 +32,8 @@ from .raster_a1_cache import (RasterA1Cache, RasterOCRBusy, RasterPreviewMissing
 from .tile_exports import MAX_TILE_BYTES
 from .documents import DocumentRegistry, ScopedAttribute, make_session, MAX_DOCUMENTS
 from .native_picker import (preference_file, read_appearance_preference,
-                            save_appearance_preference, read_number_size, save_number_size)
+                            save_appearance_preference, read_number_size, save_number_size,
+                            read_shortcut_preferences, save_shortcut_preferences)
 from starlette.concurrency import run_in_threadpool
 import json
 
@@ -102,7 +103,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 scope = current.set(session)
             elif registry is not None and not (
                 request.url.path.startswith("/api/documents") or
-                request.url.path == "/api/appearance"
+                request.url.path in {"/api/appearance","/api/preferences/shortcuts"}
             ):
                 return JSONResponse({"detail": "Brak identyfikatora zakładki."}, status_code=400)
         tracked = False
@@ -408,6 +409,21 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             return await run_in_threadpool(
                 save_appearance_preference,preference_file(),
                 payload.get("theme"),payload.get("mapBackground"))
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.get("/api/preferences/shortcuts")
+    async def get_shortcuts():
+        return {"bindings":await run_in_threadpool(read_shortcut_preferences,preference_file())}
+
+    @app.post("/api/preferences/shortcuts")
+    async def set_shortcuts(request: Request):
+        try:
+            payload=json.loads(await receive(request,16384))
+            if not isinstance(payload,dict) or set(payload)!={"bindings"}:
+                raise ValueError("Nieprawidłowe ustawienia skrótów.")
+            return {"bindings":await run_in_threadpool(
+                save_shortcut_preferences,preference_file(),payload["bindings"])}
         except (ValueError,TypeError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
@@ -1382,6 +1398,27 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 data.get("denominator"),
                 document_token=data.get("documentToken"),
                 revision=data.get("revision"))
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.get("/api/edit/history")
+    async def history_timeline(documentToken: str, revision: int):
+        try:
+            return await run_in_threadpool(state.history_timeline,
+                document_token=documentToken,revision=revision)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/edit/history/jump")
+    async def history_jump(request: Request):
+        payload=await edit_payload(request)
+        try:
+            return await run_in_threadpool(state.jump_history,payload.get("stateId"),
+                document_token=payload.get("documentToken"),revision=payload.get("revision"))
         except RuntimeError as exc:
             raise HTTPException(409,str(exc)) from exc
         except (ValueError,TypeError) as exc:

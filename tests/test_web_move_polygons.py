@@ -226,8 +226,9 @@ def test_ui_contains_move_dialog_and_shortcuts():
     assert 'id="move-apply" type="submit" class="button primary" disabled' in html
     for required in ("/api/move/preview", "/api/move/apply",
                      "function drawMoveGhost", "state.moveGhost",
-                     'ev.key.toLowerCase()==="m"'):
+                     '"id":"move"', 'move:()=>setTool("move")'):
         assert required in js
+    assert '"key":"M"' in js
 
 
 def test_moving_inside_same_code_masks_underlying_geometry(ws):

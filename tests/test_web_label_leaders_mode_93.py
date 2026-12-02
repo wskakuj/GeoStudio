@@ -19,10 +19,12 @@ def test_leader_mode_stays_on_after_anchoring():
 
 
 def test_q_and_w_flip_the_side():
-    assert 'if(key!=="q"&&key!=="w")return;' in JS
-    assert "flipLeaderSide(selected,key===\"q\");" in JS
+    assert 'matchShortcut(ev,"leaderLeft")' in JS
+    assert 'matchShortcut(ev,"leaderRight")' in JS
+    assert "flipLeaderSide(selected,left);" in JS
 
 
 def test_escape_leaves_leader_mode():
-    assert 'if(ev.key==="Escape"&&state.leaderMode){' in JS
+    assert 'action==="cancel"&&state.leaderMode' in JS
+    assert 'resetTransientDrags();leaveLeaderMode();' in JS
     assert 'inform("Tryb wysięgników wyłączony.");' in JS
