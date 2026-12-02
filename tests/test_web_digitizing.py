@@ -118,7 +118,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict");
 const js=fs.readFileSync(process.argv[1],"utf8");
 const part=js.slice(js.indexOf("  function digitizeCurrent(d)"),js.indexOf("  function magneticMove("));
 const elements=new Map(),requests=[],notices=[];
-const $=id=>{if(!elements.has(id))elements.set(id,{classList:{toggle(){}},checked:true,value:""});return elements.get(id);};
+const $=id=>{if(!elements.has(id))elements.set(id,{classList:{toggle(){}},setAttribute(){},checked:true,value:""});return elements.get(id);};
 const state={tool:"draw",meta:{},edit:{documentToken:"d",revision:0},
   drawPoints:[[0,0],[1,0]],digitize:null,fastDraw:{mode:"manual",code:"5310"},
   features:[{id:"f0",bbox:[0,-10,10,0]}],scale:1,pinned:new Set()};
