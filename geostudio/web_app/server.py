@@ -190,6 +190,20 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     async def tab_javascript():
         return FileResponse(ROOT / "tabs.js", media_type="text/javascript")
 
+    @app.get("/academy.js")
+    async def academy_javascript():
+        return FileResponse(ROOT / "academy.js", media_type="text/javascript")
+
+    @app.get("/academy.css")
+    async def academy_styles():
+        return FileResponse(ROOT / "academy.css", media_type="text/css")
+
+    @app.get("/academy-map.MAP")
+    async def academy_map():
+        # Only generated, synthetic training data; no filesystem paths or user data.
+        from .academy_map import training_map_bytes
+        return Response(training_map_bytes(), media_type="application/octet-stream")
+
     @app.get("/admin.js")
     async def admin_javascript():
         return FileResponse(ROOT / "admin.js", media_type="text/javascript")

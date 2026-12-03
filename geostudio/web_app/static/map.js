@@ -9,6 +9,7 @@
   const token = document.querySelector('meta[name="api-token"]').content;
   const documentId=document.querySelector('meta[name="geostudio-document"]')?.content||"";
   const host=()=>documentId&&window.parent!==window?window.parent.GeoStudioTabs:null;
+  let academy=null;
   if(documentId)document.body.dataset.documentEditor="true";
   const documentFetch=(path,options={})=>{
     if(!documentId)return window.fetch(path,options);
@@ -3174,6 +3175,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(!drawingAttributesCurrent(context))return;
       updateEditState(result);
       state.lastDrawAttributes={code:request.operation.code,a1:request.operation.fields.A1||"",a2:request.operation.fields.A2||""};
+      academy?.record("created",request.operation.code);
       state.fillDraft=false;
       $("create-code").disabled=false;
       $("create-merge-a1").disabled=false;
@@ -4113,6 +4115,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       committed=true;
       updateEditState(result);
       state.lastDrawAttributes={code:operation.code,a1:preview.assignedA1||fields.A1||"",a2:fields.A2||""};
+      academy?.record("created",operation.code);
       state.drawPoints=[];state.drawHover=null;state.drawSnap=null;state.drawCursorWorld=null;
       state.fillDraft=false;state.objectPreview=null;state.pinned.clear();state.active=null;state.detail=null;
       await refreshEditedDocument(null,{documentToken:result.documentToken,revision:result.revision});
@@ -6111,6 +6114,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if (!Number.isFinite(state.scale) || state.scale<=0) state.scale=1;
     state.scale=Math.max(.000001,Math.min(3500,state.scale));
     requestDraw(); scheduleViewport(true);
+    academy?.record("fit");
   }
   function zoomAt(factor, px, py) {
     if (!state.meta) return;
@@ -6121,6 +6125,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       y:origin.y-(py-state.height/2)/state.scale
     };
     requestDraw(); scheduleViewport();
+    academy?.record("zoom");
   }
   // Same logical-DPI convention as the classic Qt scale selector.
   // This is an APPROXIMATE screen scale, never a claimed source EPSG.
@@ -10669,6 +10674,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       if(window.confirm("Usunąć "+session.ids.length+" zaznaczonych obiektów? Ctrl+Z przywraca."))deleteObjects();
     });
     positionQuickPopup(panel,position);panel.querySelector(".map-quick-item")?.focus({preventScroll:true});
+    academy?.record("groupMenu");
   }
   async function openObjectPopup(fid,position,editOnly=false){
     if(!fid||!quickInteractionAllowed()||!closeQuickPopup())return;
@@ -11953,8 +11959,27 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
   });
 
+  academy=window.GeoStudioAcademy?.attach({
+    snapshot:()=>({token:state.edit?.documentToken,tool:state.tool,code:state.detail?.code,
+      selected:selectedObjectIds().length,pinned:state.pinned.size,drawCount:state.drawPoints.length}),
+    shortcut:shortcutLabel,
+    openTraining:async lesson=>{
+      if(state.editBusy||pickerBusy||recoveryBusy)throw Error("Zakończ trwającą operację.");
+      if(!host()&&state.meta)throw Error("Aby nie zastąpić otwartej mapy, rozpocznij naukę w pustym edytorze.");
+      const response=await fetch("/academy-map.MAP",{cache:"no-store"});
+      if(!response.ok)throw Error("Nie udało się pobrać lokalnej mapy szkoleniowej.");
+      const unique=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,7);
+      const file=new File([await response.blob()],"Akademia-"+unique+".MAP",{type:"application/octet-stream"});
+      if(host())return host().openAcademyInNew(file,lesson);
+      if(state.meta||state.editBusy||pickerBusy)throw Error("Edytor nie jest już pusty.");
+      const ok=await openMap(file,true);
+      if(ok)academy.start(lesson);
+      return ok;
+    }
+  });
   if(documentId){
     window.GeoStudioDocument={
+      startAcademy:lesson=>academy?.start(lesson),
       status:editorStatus,openPicker:chooseMapHere,saveCopy:downloadMapCopy,
       setShortcuts:applyShortcutBindings,
       restoreRecovery:async(record)=>{

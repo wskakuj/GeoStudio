@@ -112,7 +112,7 @@
     updateControls();
     return tab;
   }
-  async function newTab(openNative=false,file=null,style=null,recovery=null){
+  async function newTab(openNative=false,file=null,style=null,recovery=null,academyLesson=null){
     if(!accessActive){error("Brak aktywnego dostępu. Zapisz otwarte mapy.");return false;}
     if(creating){error("Trwa otwieranie nowej zakładki.");return false;}
     if(tabs.size>=limit){error("Limit: "+limit+" otwarte mapy. Zamknij jedną zakładkę.");return false;}
@@ -124,7 +124,12 @@
       const editor=tab.frame.contentWindow.GeoStudioDocument;
       if(!editor)throw Error("Nie udało się uruchomić edytora zakładki.");
       if(recovery)await editor.restoreRecovery(recovery);
-      else if(file)await editor.openFile(file,style);
+      else if(file){
+        const opened=await editor.openFile(file,style);
+        if(academyLesson){
+          if(!opened||!editor.startAcademy?.(academyLesson))throw Error("Nie uruchomiono lekcji Akademii.");
+        }
+      }
       else if(openNative)await editor.openPicker();
       return true;
     }catch(e){error(e.message);return false;}
@@ -578,6 +583,7 @@
     await runCheck(false);
   }
   window.GeoStudioTabs={status,openConverted(id){append(id);select(id);},newMap:()=>newTab(true),openFileInNew:(file,style)=>newTab(false,file,style),
+    openAcademyInNew:(file,lesson)=>newTab(false,file,null,null,lesson),
     shortcutsChanged(bindings){
       for(const tab of tabs.values()){
         try{tab.frame.contentWindow.GeoStudioDocument?.setShortcuts?.(bindings);}catch(_error){}
