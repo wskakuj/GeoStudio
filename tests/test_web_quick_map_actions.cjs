@@ -30,9 +30,11 @@ function testUI(){
   'async function api(url,opts){calls.push([url,JSON.parse(opts.body)]);if(fail)throw Error("Błąd");return {documentToken:"doc",revision:6};}'+
   'function updateEditState(s){state.edit=s;} async function refreshEditedDocument(fid){calls.push(["refresh",fid]);}'+
   'const toggleInspectorEdit=()=>{},setTool=t=>{state.tool=t;},openMoveEditor=()=>{},clearAdvancedSelection=()=>{},deleteObjects=()=>{};'+
-  'const runAutoLabelLayout=(scope,ids)=>calls.push([scope,ids]);';
+  'const runAutoLabelLayout=(scope,ids)=>calls.push([scope,ids]);'+
+  'const selectedObjectIds=()=>[...new Set([...state.pinned,...(state.active?[state.active]:[])])].sort();'+
+  'const openBulkEditor=(field,ids)=>calls.push(["bulk",field,ids]),openReplaceDialog=(field,ids)=>calls.push(["replace",field,ids]);';
   vm.runInContext(init+source.slice(start,end)+
-    ';Object.assign(globalThis,{openObjectPopup,quickContextCurrent,quickEditableFields,quickChanges,state,'+
+    ';Object.assign(globalThis,{openObjectPopup,quickContextCurrent,quickEditableFields,quickChanges,quickPickObject,state,'+
     'getPopup:()=>quickPopup,getSession:()=>quickSession,setFail:v=>fail=v,setDelay:v=>selectionDelay=v,closeQuickPopup});',context);
   return context;
 }
@@ -69,6 +71,29 @@ const plain=x=>JSON.parse(JSON.stringify(x));
   ui.state.edit={documentToken:"other",revision:1};
   await staleForm.onsubmit({preventDefault(){}});
   assert.equal(ui.calls.length,count,"stale form must never edit a reused fID");
+  ui.closeQuickPopup();
+  ui.state.edit={documentToken:"doc",revision:7};
+  ui.state.active="f0";ui.state.pinned=new Set(["f0","f1"]);
+  assert.equal(ui.quickPickObject(["f9","f1"]), "f1");
+  assert.equal(ui.quickPickObject([],true), "f0");
+  await ui.openObjectPopup("f1",{x:20,y:20});
+  assert.deepEqual([...ui.state.pinned],["f0","f1"],"PPM on pinned member preserves group");
+  assert.equal(ui.state.active,"f0");
+  assert.equal(ui.getPopup().children[0].children[0].children[0].textContent,"Zaznaczone obiekty · 2");
+  const button=ui.getPopup().children.find(x=>x.textContent==="Ustaw A1 wszystkim…");
+  button.onclick();
+  assert.deepEqual(plain(ui.calls.at(-1)),["bulk","A1",["f0","f1"]]);
+  await ui.openObjectPopup("f0",{x:20,y:20});
+  ui.getPopup().children.find(x=>x.textContent==="Zamień fragment A2…").onclick();
+  assert.deepEqual(plain(ui.calls.at(-1)),["replace","A2",["f0","f1"]]);
+  await ui.openObjectPopup("f0",{x:20,y:20});
+  const old=ui.getPopup().children.find(x=>x.textContent==="Ustaw A2 wszystkim…"),before=ui.calls.length;
+  ui.state.pinned.delete("f1");old.onclick();
+  assert.equal(ui.calls.length,before,"stale group cannot act on changed selection");
+  assert.equal(ui.getPopup(),null);
+  ui.state.pinned=new Set(["f0","f1"]);ui.state.active="f0";
+  await ui.openObjectPopup("f1",{x:20,y:20},true);
+  assert.equal(ui.state.pinned.size,0,"Alt+LPM remains single-object edit");
   ui.closeQuickPopup();
   ui.state.tool="nodes";
   await ui.openObjectPopup("f0",{x:20,y:20});

@@ -105,9 +105,10 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  await ui.selectCompartmentDivisions();
  assert.deepEqual([...state.pinned],["f1"]);
  assert.equal(state.active,"f1");
- ui.drawCompartmentAreas();assert.equal(paint.length,2);
- state.exporting=true;ui.drawCompartmentAreas();assert.equal(paint.length,2);
+ ui.drawCompartmentAreas();assert.equal(paint.length,1);assert.equal(paint[0],first.geometry);
+ state.exporting=true;ui.drawCompartmentAreas();assert.equal(paint.length,1);
  state.exporting=false;ui.focusCompartmentArea(second);
+ ui.drawCompartmentAreas();assert.equal(paint.length,2);assert.equal(paint[1],second.geometry);
  assert.equal($("compartment-number-form").hidden,true);
  assert.equal($("compartment-a1-number").value,"71");
  ui.setCompartmentIsolation(true);
@@ -118,11 +119,12 @@ const ui=new Function("$","state","document","display","reconHa","api","requestD
  assert.equal(state.compartmentSelected,"area-1");
  assert.deepEqual([...state.compartmentIsolation],["f1","f3"]);
  state.inspectorTab="object";
- ui.drawCompartmentAreas();assert.equal(paint.length,4);
+ ui.drawCompartmentAreas();assert.equal(paint.length,3);assert.equal(paint[2],first.geometry);
+ state.compartmentSelected=null;ui.drawCompartmentAreas();assert.equal(paint.length,3);
  state.inspectorTab="compartments";
  state.edit.revision=3;ui.invalidateCompartmentAreas();
  assert.equal(state.compartmentIsolation,null);
- ui.drawCompartmentAreas();assert.equal(paint.length,4);
+ ui.drawCompartmentAreas();assert.equal(paint.length,3);
  assert.equal($("compartment-results").hidden,true);
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """

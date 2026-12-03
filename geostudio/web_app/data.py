@@ -1097,6 +1097,37 @@ class PreviewWorkspace:
             return {**report,"documentToken":self._document_token,
                     "revision":self._revision}
 
+    def prepare_compartment_export(self, document_token, revision):
+        """Read-only archive of complete MAP records, bound to this revision."""
+        from .compartment_export import export_compartments
+        with self._lock:
+            self._require_edit(document_token, revision)
+            if self._overlay_uids():
+                raise ValueError("Mapa ma odwracalne wycięcia topologiczne. Najpierw zapisz "
+                                 "i otwórz kopię z utrwalonymi wycięciami, bez metadanych "
+                                 "przywracających. Podział nie może pominąć tych wycięć.")
+            report = self.compartment_areas(document_token, revision)
+            prj = None
+            if self.map_epsg:
+                from geostudio.coordinates import output_prj_text
+                prj = output_prj_text(self.map_epsg)
+            name = _display_name(self._doc.filename)
+            content, stats = export_compartments(
+                self._doc, report, source_name=name, prj=prj,
+                visual_warning=bool(self._label_positions or self._visual_user_styles()))
+            filename = "GeoStudio_oddzialy.zip"
+            ticket = self.store_generated_export(document_token, revision, filename, "zip", content)
+            return {**stats, "filename": filename, "ticket": ticket,
+                    "documentToken": document_token, "revision": revision}
+
+    def download_compartment_export(self, document_token, revision, ticket):
+        with self._lock:
+            self._require_edit(document_token, revision)
+            name, extension, content = self.generated_export(ticket)
+            if extension != "zip" or name != "GeoStudio_oddzialy.zip":
+                raise ValueError("Eksport oddziałów wygasł. Przygotuj go ponownie.")
+            return name, content
+
     def rename_compartment(self,area_id,name,*,document_token,revision):
         from .compartment_boundary import area_report
         with self._lock:
@@ -3886,8 +3917,8 @@ class PreviewWorkspace:
             if (not isinstance(ticket,str) or not item or
                     item[0]!=ticket):
                 raise LookupError("Eksport wygasł. Utwórz go ponownie.")
-            if item[2] in {"val", "xlsx"} and item[4:] != (self._document_token, self._revision):
-                raise RuntimeError("Mapa zmieniła się. Przygotuj rozliczenie ponownie.")
+            if (item[2] in {"val", "xlsx"} or item[1] == "GeoStudio_oddzialy.zip") and item[4:] != (self._document_token, self._revision):
+                raise RuntimeError("Mapa zmieniła się. Przygotuj eksport ponownie.")
             if consume:
                 self._generated_export=None
             return item[1:4]

@@ -593,7 +593,7 @@ class NativeMapPicker:
         original MAP. The dialog process returns only the selected path.
         """
         suggested,extension,data=self._workspace.generated_export(ticket)
-        known={"png":"PNG","jpg":"JPG","tif":"TIFF","dxf":"DXF","pdf":"PDF","zip":"SHP (ZIP)","csv":"Raport CSV","val":"Rozliczenie VAL","xlsx":"Arkusz Excel"}
+        known={"png":"PNG","jpg":"JPG","tif":"TIFF","dxf":"DXF","pdf":"PDF","zip":"Archiwum ZIP","csv":"Raport CSV","val":"Rozliczenie VAL","xlsx":"Arkusz Excel"}
         if extension not in known:
             raise ValueError("Niedozwolony typ eksportu.")
         directory=(self._source_path.parent if self._source_path
@@ -613,9 +613,9 @@ class NativeMapPicker:
             raise ValueError("Wybierz plik ."+extension+".")
         if self._source_path and chosen.resolve()==self._source_path:
             raise ValueError("Nie wolno nadpisać otwartej mapy MAP.")
-        if extension in {"val", "xlsx"}:
-            # Recheck after the system dialog; a revision-bound settlement
-            # must not be written if the map changed while choosing a path.
+        if extension in {"val", "xlsx"} or suggested == "GeoStudio_oddzialy.zip":
+            # Recheck revision-bound settlement/compartment exports after
+            # the system dialog. Never write a stale partition.
             self._workspace.generated_export(ticket)
         fd,temporary=tempfile.mkstemp(
             prefix=".geostudio-export-",suffix=".tmp",dir=str(chosen.parent))

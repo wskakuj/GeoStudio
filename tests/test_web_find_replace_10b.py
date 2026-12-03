@@ -258,7 +258,10 @@ def test_ui_shortcuts_and_safe_result_text():
                  'id="replace-needle"','id="replace-apply"'):
         assert text in html
     assert "function openFindDialog()" in js
-    assert "function openReplaceDialog()" in js
+    # The group context is optional: toolbar and keyboard still open the ordinary dialog.
+    assert "function openReplaceDialog(field=null,selection=null)" in js
+    assert 'link("tool-replace-phrase",openReplaceDialog)' in js
+    assert "replace:openReplaceDialog" in js
     assert '"/api/replace/preview"' in js
     assert '"/api/replace/apply"' in js
     assert '"/api/find?"' in js
