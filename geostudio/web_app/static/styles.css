@@ -3024,3 +3024,6 @@ body[data-theme="light"] .digitize-panel .digitize-error{color:#b42328;}
 .completion-issue strong{font-size:12px;overflow-wrap:anywhere}
 .completion-issue .button{width:100%}
 .completion-issue .recon-pager .button{width:auto}
+
+.inspector-equalize{width:100%;margin-top:8px;white-space:normal}
+.inspector-equalize[hidden]{display:none}

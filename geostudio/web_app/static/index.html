@@ -251,7 +251,7 @@
           <section id="legal-owner-panel" class="legal-owner-panel" hidden aria-label="Własność działek z ewidencji">
             <label class="legal-owner-label"><input type="checkbox" id="legal-owner-toggle" checked><span class="legal-owner-swatch" aria-hidden="true"></span><span>Osoby prawne i instytucje</span><strong id="legal-owner-count">0</strong></label>
             <p id="legal-owner-note" class="legal-owner-note" role="status"></p>
-            <p class="legal-owner-note">Czerwone działki · nakładka z ewidencji, nie zmienia MAP.</p>
+            <p class="legal-owner-note">Czerwone działki · po wczytaniu ewidencji wydzielenia 5310 są z nich wycinane. Ctrl+Z cofa wycięcie.</p>
           </section>
           <div id="layers-list" class="layers-list">
             <div class="panel-placeholder">
@@ -541,22 +541,13 @@
             <p id="completion-inventory-status" class="recon-side-source"></p>
             <button id="completion-inventory" class="button ghost" type="button">Ewidencja / ustawienia rozliczania</button>
             <details class="completion-settings">
-              <summary>Tolerancja i zakres kontroli</summary>
+              <summary>Tolerancja zgodności z ewidencją</summary>
               <label class="recon-side-label">Tolerancja zgodności
-                <select id="completion-mode"><option value="absolute">Powierzchnia (ha)</option><option value="percent">Procent Ls (%)</option><option value="combined">Większa z obu</option></select>
+                <select id="completion-mode"><option value="absolute">Powierzchnia (ha)</option><option value="percent">Procent Ls (%)</option></select>
               </label>
               <label id="completion-absolute-field" class="recon-side-label">Dopuszczalna różnica (ha)<input id="completion-absolute" type="text" inputmode="decimal" value="0.0100"></label>
               <label id="completion-percent-field" class="recon-side-label" hidden>Procent powierzchni Ls<input id="completion-percent" type="text" inputmode="decimal" value="1.00"></label>
               <p class="registry-note">Porównanie powierzchni rozliczonej i Ls. Różnica równa tolerancji jest dopuszczalna. Brak 5310 jest osobną kontrolą.</p>
-              <div class="completion-checks">
-                <label><input id="completion-check-geometry" type="checkbox" checked> Geometria</label>
-                <label><input id="completion-check-topology" type="checkbox" checked> Topologia</label>
-                <label><input id="completion-check-numbers" type="checkbox" checked> Oddziały / 6900</label>
-                <label><input id="completion-check-letters" type="checkbox" checked> Literowanie 5310</label>
-                <label><input id="completion-check-missing" type="checkbox" checked> Las bez 5310</label>
-                <label><input id="completion-check-balance" type="checkbox" checked> Zgodność powierzchni</label>
-                <label><input id="completion-check-registry" type="checkbox" checked> Braki danych</label>
-              </div>
             </details>
             <button id="completion-scan" class="button primary" type="button">Przelicz kontrolę</button>
             <p id="completion-status" class="registry-note" role="status" aria-live="polite">Uruchom kontrolę po przygotowaniu mapy.</p>
@@ -565,9 +556,8 @@
             <div class="completion-score"><strong id="completion-score"></strong><progress id="completion-progress" max="1" value="0"></progress><p id="completion-score-note" class="registry-note"></p></div>
             <div id="completion-summary" class="completion-summary"></div>
             <label class="recon-side-label">Pokaż problemy<select id="completion-filter">
-              <option value="all">Wszystkie kontrole</option><option value="geometry">Geometria</option><option value="topology">Topologia</option>
-              <option value="numbers">Oddziały / 6900</option><option value="letters">Literowanie 5310</option>
-              <option value="missing">Las bez 5310</option><option value="balance">Zgodność powierzchni</option><option value="registry">Braki danych</option>
+              <option value="all">Wszystkie kontrole</option><option value="letters">Literowanie wydzieleń</option>
+              <option value="missing">Niewkreślone lasy</option><option value="balance">Zgodność powierzchni z ewidencją</option><option value="registry">Brak ewidencji działki</option>
             </select></label>
             <label class="completion-pending"><input type="checkbox" id="completion-pending" checked> Tylko niesprawdzone</label>
             <p id="completion-checked-count" class="registry-note"></p>
@@ -642,6 +632,7 @@
             <div id="inspector-reconciliation" class="inspector-parcel-settlement" hidden>
               <h3>Rozliczenie z ewidencją</h3>
               <div id="inspector-reconciliation-rows" class="inspector-parcel-rows"></div>
+              <button id="inspector-reconciliation-equalize" class="button primary inspector-equalize" type="button" hidden>Wyrównaj do ewidencji</button>
               <p id="inspector-reconciliation-note" class="inspector-parcel-warning"></p>
             </div>
           </div>
