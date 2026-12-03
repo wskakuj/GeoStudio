@@ -2996,3 +2996,11 @@ body[data-theme="light"] .digitize-panel .digitize-error{color:#b42328;}
 .map-quick-field input{width:100%;min-width:0;min-height:32px;padding:5px 7px;border:1px solid var(--ui-edge,var(--divider));border-radius:6px;background:var(--ui-input,var(--side-soft));color:var(--ui-ink,var(--text));font-weight:400;}
 .map-quick-actions{display:flex;justify-content:flex-end;gap:6px;}
 .map-quick-actions .button{padding:7px 11px;}
+
+/* Independent inventory ownership overlay switch. */
+.legal-owner-panel{margin:8px 12px;padding:10px;border:1px solid var(--divider);background:var(--side-soft);border-radius:8px}
+.legal-owner-label{display:flex;align-items:center;gap:7px;line-height:1.35;font-size:12px;color:var(--text);cursor:pointer}
+.legal-owner-label input{accent-color:#e00000;flex:none}
+.legal-owner-label strong{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--text)}
+.legal-owner-swatch{display:block;width:13px;height:13px;background:#e00000;border:1px solid #8d0000;border-radius:3px;flex:none}
+.legal-owner-note{font-size:10px;line-height:1.4;margin:5px 0 0;color:var(--muted)}
