@@ -427,6 +427,20 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError,TypeError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.get("/api/preferences/completion")
+    async def get_completion_preferences():
+        from .native_picker import read_completion_preferences
+        return await run_in_threadpool(read_completion_preferences,preference_file())
+
+    @app.post("/api/preferences/completion")
+    async def set_completion_preferences(request: Request):
+        from .native_picker import save_completion_preferences
+        try:
+            payload=json.loads(await receive(request,2048))
+            return await run_in_threadpool(save_completion_preferences,preference_file(),payload)
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.get("/api/preferences/number-size")
     async def get_number_size():
         return {"size": await run_in_threadpool(read_number_size, preference_file())}
@@ -537,6 +551,22 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             return state.cartography_catalog(limit)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/map/completion")
+    async def map_completion(documentToken: str, revision: int,
+                             preferences: str, settings: str="{}"):
+        try:
+            if len(preferences)>2048 or len(settings)>4096:
+                raise ValueError("Za duże ustawienia kontroli.")
+            prefs=json.loads(preferences)
+            cfg=json.loads(settings)
+            if not isinstance(cfg,dict):
+                raise ValueError("Nieprawidłowe ustawienia rozliczenia.")
+            return await run_in_threadpool(state.map_completion,documentToken,revision,prefs,cfg)
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
 
     @app.get("/api/topology/audit")
     async def topology_audit(documentToken: str, revision: int,

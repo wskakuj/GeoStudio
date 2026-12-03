@@ -3810,6 +3810,21 @@ class PreviewWorkspace:
                     "id":fid,"inventoryName":self._parcel_inventory_name,
                     "inventoryCount":len(self._parcel_inventory_entries)}
 
+    def map_completion(self, document_token, revision, preferences, settings):
+        from .map_completion import build_checklist, validate_preferences
+        from .reconciliation import options
+        preferences=validate_preferences(preferences)
+        settings=options({**settings,"fallback":False})
+        with self._lock:
+            self._require_edit(document_token,revision)
+            key=(self._document_token,self._revision,tuple(self._overlay_uids()))
+            cached=self._reconciliation
+            report=cached[2] if cached is not None and cached[0]==key else None
+            return build_checklist(self._doc,self._entries,self._uid_counts,
+                document_token,revision,self._parcel_inventory_generation,
+                preferences,self._parcel_inventory_entries,self._settlement_index,
+                settings,report)
+
     def reconcile_inventory(self, document_token, revision, raw, source, unit, settings, filename=""):
         from .reconciliation import inventory, reconcile
         if source not in {"Excel","loaded"} or (source!="Excel" and raw):
