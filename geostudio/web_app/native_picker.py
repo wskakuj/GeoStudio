@@ -156,6 +156,21 @@ def save_shortcut_preferences(settings: Path, bindings) -> dict:
     return cleaned
 
 
+def read_completion_preferences(settings: Path) -> dict:
+    from .map_completion import DEFAULTS, validate_preferences
+    try:
+        return validate_preferences(_read_preferences(settings).get("map_completion",DEFAULTS))
+    except (ValueError,TypeError):
+        return validate_preferences(DEFAULTS)
+
+
+def save_completion_preferences(settings: Path, value) -> dict:
+    from .map_completion import validate_preferences
+    cleaned=validate_preferences(value)
+    _save_preferences(settings,{"map_completion":cleaned})
+    return cleaned
+
+
 def read_appearance_preference(settings: Path) -> dict:
     stored = _read_preferences(settings).get("appearance")
     if not isinstance(stored, dict):

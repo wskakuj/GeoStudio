@@ -215,6 +215,10 @@
         <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-71" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7bcafa"/><stop offset="1" stop-color="#2469b3"/></linearGradient></defs><ellipse cx="20" cy="36" rx="14" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#1b5597"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-71)" stroke="#1b5597" stroke-width=".6"/><g stroke="#fff" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="8" width="20" height="20" rx="3"/><path d="M13 13h14M14 18h4m-2 -2v4m7 -2h4M14 24h4m5 0h4"/></g></svg></span>
         Rozliczanie <small>powierzchni</small>
       </button>
+      <button class="tool-button" id="tool-completion" type="button" disabled title="Sprawdź gotowość mapy do oddania, bez modyfikowania danych">
+        <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon" viewBox="0 0 40 40"><rect x="4" y="5" width="32" height="33" rx="8" fill="#17644d"/><rect x="4" y="2" width="32" height="32" rx="8" fill="#22976c"/><rect x="12" y="8" width="16" height="21" rx="2" fill="#eefbf4"/><rect x="16" y="6" width="8" height="5" rx="1" fill="#a5efcd"/><path d="M15 17l3 3 6-7M15 25h10" fill="none" stroke="#17644d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        Asystent <small>dokończenia mapy</small>
+      </button>
       <button class="tool-button" id="tool-compartments" type="button" title="Rozpoznaj i wyseparuj obszary zamknięte granicami 5214">
         <span class="tool-glyph" aria-hidden="true"><svg class="soft3d-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-72" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7bd7c9"/><stop offset=".55" stop-color="#238b88"/><stop offset="1" stop-color="#145d64"/></linearGradient></defs><ellipse cx="20" cy="36" rx="14" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#145d64"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-72)" stroke="#145d64" stroke-width=".6"/><path d="M7 10Q7 6 13 5H29" stroke="#fff" stroke-opacity=".4" fill="none" stroke-linecap="round"/><path d="M10 11l21 2-2 14-19-2Z M20 12l-2 14" stroke="#fff" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg></span>
         Podział <small>5214</small>
@@ -478,6 +482,7 @@
             <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
             <button type="button" id="inspector-tab-reconciliation" role="tab" aria-selected="false" aria-controls="inspector-pane-reconciliation" tabindex="-1" hidden>Rozliczanie</button>
             <button type="button" id="inspector-tab-compartments" role="tab" aria-selected="false" aria-controls="inspector-pane-compartments" tabindex="-1" hidden>Oddziały</button>
+            <button type="button" id="inspector-tab-completion" role="tab" aria-selected="false" aria-controls="inspector-pane-completion" tabindex="-1" hidden>Asystent</button>
           </div>
         <div id="inspector-empty" class="inspector-empty">
           <div class="inspector-symbol">⌖</div>
@@ -526,6 +531,58 @@
                 <label class="recon-side-label">Numer oddziału 6900 <input id="compartment-number" maxlength="24" placeholder="np. 70 lub 2a" autocomplete="off"></label>
                 <button type="button" id="compartment-add-number" class="button ghost">Wstaw numer wewnątrz obszaru</button>
               </div>
+            </div>
+          </div>
+        </div>
+        <div id="inspector-pane-completion" class="inspector-tab-pane inspector-recon-panel" role="tabpanel" aria-labelledby="inspector-tab-completion" hidden>
+          <div class="inspector-section recon-side-top">
+            <h3>Asystent dokończenia mapy</h3>
+            <p class="registry-note">Kontrola aktualnej mapy. Nie zmienia geometrii, atrybutów ani rozliczenia.</p>
+            <p id="completion-inventory-status" class="recon-side-source"></p>
+            <button id="completion-inventory" class="button ghost" type="button">Ewidencja / ustawienia rozliczania</button>
+            <details class="completion-settings">
+              <summary>Tolerancja i zakres kontroli</summary>
+              <label class="recon-side-label">Tolerancja zgodności
+                <select id="completion-mode"><option value="absolute">Powierzchnia (ha)</option><option value="percent">Procent Ls (%)</option><option value="combined">Większa z obu</option></select>
+              </label>
+              <label id="completion-absolute-field" class="recon-side-label">Dopuszczalna różnica (ha)<input id="completion-absolute" type="text" inputmode="decimal" value="0.0100"></label>
+              <label id="completion-percent-field" class="recon-side-label" hidden>Procent powierzchni Ls<input id="completion-percent" type="text" inputmode="decimal" value="1.00"></label>
+              <p class="registry-note">Porównanie powierzchni rozliczonej i Ls. Różnica równa tolerancji jest dopuszczalna. Brak 5310 jest osobną kontrolą.</p>
+              <div class="completion-checks">
+                <label><input id="completion-check-geometry" type="checkbox" checked> Geometria</label>
+                <label><input id="completion-check-topology" type="checkbox" checked> Topologia</label>
+                <label><input id="completion-check-numbers" type="checkbox" checked> Oddziały / 6900</label>
+                <label><input id="completion-check-letters" type="checkbox" checked> Literowanie 5310</label>
+                <label><input id="completion-check-missing" type="checkbox" checked> Las bez 5310</label>
+                <label><input id="completion-check-balance" type="checkbox" checked> Zgodność powierzchni</label>
+                <label><input id="completion-check-registry" type="checkbox" checked> Braki danych</label>
+              </div>
+            </details>
+            <button id="completion-scan" class="button primary" type="button">Przelicz kontrolę</button>
+            <p id="completion-status" class="registry-note" role="status" aria-live="polite">Uruchom kontrolę po przygotowaniu mapy.</p>
+          </div>
+          <div class="inspector-section recon-side-results" id="completion-results" hidden>
+            <div class="completion-score"><strong id="completion-score"></strong><progress id="completion-progress" max="1" value="0"></progress><p id="completion-score-note" class="registry-note"></p></div>
+            <div id="completion-summary" class="completion-summary"></div>
+            <label class="recon-side-label">Pokaż problemy<select id="completion-filter">
+              <option value="all">Wszystkie kontrole</option><option value="geometry">Geometria</option><option value="topology">Topologia</option>
+              <option value="numbers">Oddziały / 6900</option><option value="letters">Literowanie 5310</option>
+              <option value="missing">Las bez 5310</option><option value="balance">Zgodność powierzchni</option><option value="registry">Braki danych</option>
+            </select></label>
+            <label class="completion-pending"><input type="checkbox" id="completion-pending" checked> Tylko niesprawdzone</label>
+            <p id="completion-checked-count" class="registry-note"></p>
+            <div class="completion-issue">
+              <strong id="completion-issue-title"></strong>
+              <p class="registry-note" id="completion-issue-detail"></p>
+              <button id="completion-locate" class="button ghost" type="button">Pokaż na mapie</button>
+              <div class="recon-pager">
+                <button id="completion-prev" class="button ghost" type="button" aria-label="Poprzedni problem">‹</button>
+                <span id="completion-position">0 / 0</span>
+                <button id="completion-next" class="button ghost" type="button" aria-label="Następny problem">›</button>
+              </div>
+              <button id="completion-reviewed" class="button ghost" type="button">Oznacz jako sprawdzony</button>
+              <button id="completion-repair" class="button ghost" type="button">Przejdź do narzędzia</button>
+              <p class="registry-note">Sprawdzenie nie oznacza naprawy. Oznaczenia są ważne tylko w bieżącym raporcie.</p>
             </div>
           </div>
         </div>

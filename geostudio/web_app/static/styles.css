@@ -3004,3 +3004,23 @@ body[data-theme="light"] .digitize-panel .digitize-error{color:#b42328;}
 .legal-owner-label strong{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--text)}
 .legal-owner-swatch{display:block;width:13px;height:13px;background:#e00000;border:1px solid #8d0000;border-radius:3px;flex:none}
 .legal-owner-note{font-size:10px;line-height:1.4;margin:5px 0 0;color:var(--muted)}
+
+/* Map completion checklist, scoped to the inspector. */
+.completion-settings,.completion-score,.completion-issue{border:1px solid var(--ui-edge);background:var(--ui-panel);border-radius:8px;padding:10px;display:grid;gap:8px;min-width:0}
+.completion-settings summary{font-weight:650;font-size:12px;cursor:pointer}
+.completion-settings[open] summary{margin-bottom:10px}
+.completion-settings label[hidden]{display:none}
+.completion-checks{display:grid;gap:6px;padding-top:6px;font-size:12px}
+.completion-checks label,.completion-pending{display:flex;align-items:center;gap:7px;font-size:12px}
+.completion-summary{display:grid;gap:5px}
+.completion-score strong{font-size:14px}
+.completion-score progress{width:100%;height:8px;accent-color:#249f55}
+.completion-group{display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px;text-align:left;background:var(--ui-panel);color:var(--ui-ink);border:1px solid var(--ui-edge);border-radius:7px;padding:9px;font:inherit;font-size:12px;cursor:pointer;min-width:0}
+.completion-group small{grid-column:1/-1;color:var(--ui-muted);font-size:11px;overflow-wrap:anywhere}
+.completion-group[data-status="ok"] strong{color:#249f55}
+.completion-group[data-status="issues"] strong,.completion-group[data-status="partial"] strong{color:#d69827}
+.completion-group[data-status="disabled"],.completion-group[data-status="unavailable"]{opacity:.76}
+.completion-group:hover,.completion-group.active{background:var(--ui-hover);border-color:var(--ui-accent)}
+.completion-issue strong{font-size:12px;overflow-wrap:anywhere}
+.completion-issue .button{width:100%}
+.completion-issue .recon-pager .button{width:auto}
