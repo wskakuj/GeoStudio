@@ -271,6 +271,8 @@ class PreviewWorkspace:
         self._reconciliation = None
         self._parcel_inventory_entries = {}
         self._parcel_inventory_name = ""
+        self._parcel_inventory_generation = 0
+        self._legal_owner_cache = None
 
     def load_map(self, content: bytes, filename: str, *, epsg=None) -> dict:
         if not content or len(content) > MAX_MAP_BYTES:
@@ -289,6 +291,8 @@ class PreviewWorkspace:
             self._generated_export = None
             self._parcel_inventory_entries = {}
             self._parcel_inventory_name = ""
+            self._parcel_inventory_generation = 0
+            self._legal_owner_cache = None
             self._revision = 0
             self._document_token = token_hex(16)
             self._map_clipboard = None
@@ -3751,6 +3755,19 @@ class PreviewWorkspace:
         self._settlement_cache = (key, index)
         return index
 
+    def _legal_owner_overlay(self):
+        """Caller holds the workspace lock; cache per revision and inventory."""
+        from .ownership_overlay import ownership_overlay
+        key=(self._document_token,self._revision,self._parcel_inventory_generation)
+        if self._legal_owner_cache is None or self._legal_owner_cache[0]!=key:
+            self._legal_owner_cache=(key,{
+                "documentToken":self._document_token,"revision":self._revision,
+                "generation":self._parcel_inventory_generation,
+                "loaded":bool(self._parcel_inventory_entries),
+                **ownership_overlay(self._doc,self._parcel_inventory_entries,self._entries),
+            })
+        return self._legal_owner_cache[1]
+
     def import_parcel_inventory(self, document_token, revision, raw, unit, filename):
         """Keep registry data only in the open document's in-memory workspace."""
         from .reconciliation import inventory
@@ -3761,19 +3778,25 @@ class PreviewWorkspace:
             self._require_edit(document_token,revision)
             self._parcel_inventory_entries=entries
             self._parcel_inventory_name=_display_name(filename)[:140]
+            self._parcel_inventory_generation+=1
+            self._legal_owner_cache=None
             self._reconciliation=None
             self._generated_export=None
             return {"documentToken":document_token,"revision":revision,
-                    "count":len(entries),"name":self._parcel_inventory_name}
+                    "count":len(entries),"name":self._parcel_inventory_name,
+                    "legalOwnership":self._legal_owner_overlay()}
 
     def clear_parcel_inventory(self, document_token, revision):
         with self._lock:
             self._require_edit(document_token,revision)
             self._parcel_inventory_entries={}
             self._parcel_inventory_name=""
+            self._parcel_inventory_generation+=1
+            self._legal_owner_cache=None
             self._reconciliation=None
             self._generated_export=None
-            return {"documentToken":document_token,"revision":revision}
+            return {"documentToken":document_token,"revision":revision,
+                    "legalOwnership":self._legal_owner_overlay()}
 
     def parcel_inventory_details(self, fid, document_token, revision):
         from .reconciliation import parcel_inventory
@@ -3809,6 +3832,8 @@ class PreviewWorkspace:
             if source=="Excel":
                 self._parcel_inventory_entries=entries
                 self._parcel_inventory_name=_display_name(filename)[:140] if filename else "Ewidencja z rozliczania"
+                self._parcel_inventory_generation+=1
+                self._legal_owner_cache=None
             report_id=token_hex(20)
             key=(self._document_token,self._revision,tuple(self._overlay_uids()))
             self._reconciliation=(key,report_id,report)
@@ -3818,6 +3843,7 @@ class PreviewWorkspace:
             rows=[{k:v for k,v in r.items() if k!="owner"} for r in report["rows"]]
             return {**report,"rows":rows,"reportId":report_id,
                     "inventoryName":self._parcel_inventory_name,"inventoryCount":len(self._parcel_inventory_entries),
+                    "legalOwnership":self._legal_owner_overlay(),
                     "documentToken":document_token,"revision":revision}
 
     def prepare_reconciled(self, document_token, revision, report_id, partial):
@@ -4171,6 +4197,7 @@ class PreviewWorkspace:
     def metadata(self) -> dict:
         with self._lock:
             return {**self._meta, **self._editing_status(),
+                **({"legalOwnership":self._legal_owner_overlay()} if self._parcel_inventory_entries else {}),
                 'mapEPSG': self.map_epsg, 'rasterMapKey': self._raster_map_key, 'cartographicLibraries':dict(self._carto_loaded)}
 
     def set_cartographic_library(self, filename: str, content: bytes) -> dict:
@@ -4824,6 +4851,7 @@ class PreviewWorkspace:
                     overlay_by_code.get(entry.obj.code,()),rank,native)
                     for entry in visible[offset:offset + limit]],
                 "limited":total>offset+limit,"total":total,
+                **({"legalOwnership":self._legal_owner_overlay()} if self._parcel_inventory_entries else {}),
             }
 
     def details(self, fid: str) -> dict:

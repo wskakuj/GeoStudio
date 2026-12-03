@@ -72,6 +72,7 @@
     reconPainted:[],reconStalePaint:[],reconViewportRevision:null,reconViewportToken:null,
     reconViewportSync:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
+    legalOwnership:null,legalOwnerFids:new Set(),legalOwnerVisible:true,
     compartmentReport:null,compartmentSelected:null,compartmentRequest:0,compartmentLoading:false,compartmentTimer:null,compartmentFailed:null,compartmentCustomDash:null,
     compartmentEnabled:false,compartmentIsolation:null,compartmentPicking:false,
     compartmentA1Preview:null,compartmentA1Message:"",compartmentA1Busy:false,
@@ -261,6 +262,8 @@
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
       state.inventoryName="";state.inventoryCount=0;
+      state.legalOwnership=null;state.legalOwnerFids.clear();state.legalOwnerVisible=true;
+      renderLegalOwnership();
       state.inspectorTab="object";state.compartmentEnabled=false;
       state.compartmentIsolation=null;state.compartmentPicking=false;
       if($("compartment-overlay"))$("compartment-overlay").checked=true;
@@ -290,6 +293,7 @@
       undoLabel:status.undoLabel||"",
       redoLabel:status.redoLabel||""
     };
+    if(status.legalOwnership)installLegalOwnership(status.legalOwnership);
     const lineCodeApply=$("inspector-line-code-apply");
     if(lineCodeApply)lineCodeApply.disabled=state.editBusy||!state.detail?.lineCodeEditable||
       selectedObjectIds().length!==1;
@@ -2058,6 +2062,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.reconciliation=report;state.reconAutoError=null;
     state.inventoryName=report.inventoryName||state.inventoryName;
     state.inventoryCount=report.inventoryCount??state.inventoryCount;
+    if(report.legalOwnership)installLegalOwnership(report.legalOwnership);
     state.reconByFid.clear();
     for(const row of report.rows)for(const id of row.fids)state.reconByFid.set(id,row);
     state.reconPainted=[];
@@ -2395,6 +2400,46 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.reconciliation!==report||state.reconSelected!==row||!reconCurrent())return;
     if(state.detail?.layer){state.visibleLayers.add(state.detail.layer);renderLayers();}
     requestDraw();scheduleViewport();canvas.focus({preventScroll:true});
+  }
+  // Ownership is a separate, opaque control overlay, never a MAP style.
+  function renderLegalOwnership(){
+    const panel=$("legal-owner-panel");if(!panel)return;
+    const data=state.legalOwnership;
+    panel.hidden=!data?.loaded;
+    $("legal-owner-toggle").checked=state.legalOwnerVisible;
+    $("legal-owner-count").textContent=display(data?.fids?.length||0);
+    $("legal-owner-note").textContent=data?.loaded?
+      "Typ nierozpoznany: "+display(data.unknown)+" · Brak jednoznacznego dopasowania: "+display(data.unmatched):"";
+  }
+  function installLegalOwnership(data){
+    if(!data||data.documentToken!==state.edit?.documentToken||data.revision!==state.edit?.revision)return;
+    const old=state.legalOwnership;
+    if(old?.documentToken===data.documentToken&&old.generation>data.generation)return;
+    // New inventory enables the overlay automatically. Recalculating the
+    // same inventory or editing geometry preserves the user's toggle.
+    if(!old||old.documentToken!==data.documentToken||old.generation!==data.generation)
+      state.legalOwnerVisible=true;
+    if(old?.documentToken===data.documentToken&&old.revision===data.revision&&
+       old.generation===data.generation)return;
+    state.legalOwnership=data;state.legalOwnerFids=new Set(data.fids||[]);
+    renderLegalOwnership();requestDraw();
+  }
+  function drawLegalOwnership(features){
+    const data=state.legalOwnership;
+    if(state.exporting||!state.legalOwnerVisible||!data?.loaded||
+       data.documentToken!==state.edit?.documentToken||data.revision!==state.edit?.revision||
+       !reconViewportCurrent()||!state.legalOwnerFids.size)return;
+    const box=boundsFromViewport(.05);
+    ctx.save();ctx.globalAlpha=1;ctx.fillStyle="#e00000";ctx.strokeStyle="#8d0000";
+    ctx.lineWidth=1.5;ctx.lineJoin="round";ctx.setLineDash([]);
+    // Like reconciliation, this overlay may remain visible when the
+    // ordinary cadastral layer is hidden. It has its own visibility switch.
+    for(const f of state.features||features){
+      if(f.code!=="5216"||!f.closed||!state.legalOwnerFids.has(f.id)||
+         !isInView(f.bbox,box))continue;
+      addPath(f.geometry);ctx.fill("evenodd");ctx.stroke();
+    }
+    ctx.restore();
   }
   function drawReconciliation(features){
     if(state.exporting||!state.reconOverlay)return;
@@ -7738,6 +7783,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     drawCompartmentAreas();
     for(const feature of features) renderStroke(feature);
     drawReconciliation(features);
+    drawLegalOwnership(features);
     renderHighlights(features);drawTopologyHighlight(features);
     drawMoveGhost(features);drawMoveMagnet();
     // No bitmap snapshot or resampling is made during a wheel frame.
@@ -7783,6 +7829,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       const res=await api("/api/viewport?"+params.toString(),{signal:controller.signal});
       if(ticket!==state.queryCounter||viewportToken!==state.edit?.documentToken||viewportRevision!==state.edit?.revision)return;
       state.reconViewportToken=viewportToken;state.reconViewportRevision=viewportRevision;
+      if(res.legalOwnership)installLegalOwnership(res.legalOwnership);
       state.limited=res.limited;
       state.localMapReady=state.localMapCandidate&&!res.limited&&
         res.total<=50000;
@@ -9495,6 +9542,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       // Avoid accidentally reusing a previously chosen, different workbook.
       $("recon-file").value="";
       state.inventoryName=file?result.name:"";state.inventoryCount=file?result.count:0;reconSourceUI();
+      if(result.legalOwnership)installLegalOwnership(result.legalOwnership);
       await refreshInspectorInventory();
       status=file?"Wczytano "+display(result.count)+" działek.":"Odłączono Excel.";
     }catch(error){status="Nie można zmienić ewidencji: "+error.message;}
@@ -11472,6 +11520,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     $(side).addEventListener("input",()=>{$(full).value=$(side).value;reconViewChanged();});
   $("recon-overlay").addEventListener("change",()=>setReconOverlay($("recon-overlay").checked));
   $("recon-side-overlay").addEventListener("change",()=>setReconOverlay($("recon-side-overlay").checked));
+  $("legal-owner-toggle").addEventListener("change",()=>{
+    state.legalOwnerVisible=$("legal-owner-toggle").checked;requestDraw();
+  });
   link("val-close",()=>{if(!valBusy)$("val-dialog").close();});
   $("val-form").addEventListener("submit",saveVal);
   $("val-dialog").addEventListener("cancel",ev=>{if(valBusy)ev.preventDefault();});
