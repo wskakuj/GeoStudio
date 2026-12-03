@@ -2,12 +2,13 @@
 
 Plan before mutation. The caller applies the plan in a single History
 transaction, validates the resulting native geometry and keeps other records
-byte-identical. No buffering, snapping, or changes to parcel boundaries.
+byte-identical. Parcel boundaries are never changed. Only a cut result that
+cannot be encoded directly may be reduced to the native 1 mm precision.
 """
-from bisect import bisect_left
 from hashlib import sha256
 from math import fsum
-from shapely.geometry import box
+from shapely import set_precision
+from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 from shapely.errors import GEOSException
@@ -19,6 +20,11 @@ from .ownership_overlay import ownership_overlay
 MAX_CUTS = 10000
 MAX_VERTICES = 1000000
 EPS = 1e-8
+GRID = .001
+MIN_NATIVE_AREA = .000001
+# At most 20 cm² of entirely disappearing components/holes per object.
+# This is a fixed encoding safety limit, NOT the reconciliation tolerance.
+MAX_COLLAPSED_AREA = .002
 
 
 def _native_box(entry):
@@ -41,6 +47,85 @@ def _digest_other_records(doc, affected):
         for line in _records(doc,obj):
             digest.update(line)
     return digest.digest()
+
+
+def _polygons(shape):
+    if shape.is_empty:
+        return []
+    if shape.geom_type=="Polygon":
+        return [shape]
+    if shape.geom_type in {"MultiPolygon","GeometryCollection"}:
+        return [p for child in shape.geoms for p in _polygons(child)]
+    return []
+
+
+def _encoding_tolerance(shape):
+    return max(.002,shape.area*1e-5)
+
+
+def _encode_result(result, mask, anchor):
+    """Try exact native encoding first; repair only precision-related failures.
+
+    Snap-round the DIFFERENCE (never the inputs) using topology-aware GEOS
+    precision. A zero-width ring can disappear, but an entire representable
+    island or material hole must not silently disappear. Check against the
+    original double-precision difference, not a second snapped comparison.
+    The existing strict encoder remains unchanged for all other tools.
+    """
+    if result.is_empty:
+        return None,False,0.,0.
+    try:
+        return rings_from_shape(result,prefer_anchor=anchor),False,0.,0.
+    except ValueError as original:
+        # Never use the precision fallback to bypass limits or repair an
+        # invalid source polygon. Those remain explicit preflight failures.
+        if not result.is_valid or result.geom_type not in {"Polygon","MultiPolygon"}:
+            raise
+        if str(original) not in {
+                "Kontur zanikł po zaokrągleniu do 1 mm.",
+                "Po zaokrągleniu powstał niepoprawny kontur.",
+                "Kontury poligonu mają niepoprawne relacje.",
+                "Samoprzecięcie albo pusta część poligonu.",
+                "Niepoprawnie zamknięty kontur P 0.",
+                "Siatka 1 mm zmienia geometrię o zbyt dużą powierzchnię."}:
+            raise
+        snapped=set_precision(result,GRID,mode="valid_output")
+        # A lattice triangle can have 0.5 mm², below the native reader's
+        # minimum polygon/ring area. Remove only those unencodable pieces.
+        pieces=[]
+        for poly in _polygons(snapped):
+            if poly.area<MIN_NATIVE_AREA:
+                continue
+            holes=[list(r.coords) for r in poly.interiors
+                   if Polygon(r).area>=MIN_NATIVE_AREA]
+            pieces.append(Polygon(poly.exterior.coords,holes))
+        native=set_precision(unary_union(pieces),0)
+        if not native.is_valid:
+            raise ValueError("Nie można bezpiecznie zapisać konturu na siatce 1 mm.") from original
+        # Compare with double precision. set_precision(..., 0) above
+        # prevents rounding the original expected geometry during checks.
+        lost=result.difference(native)
+        added=native.difference(result)
+        difference=lost.area+added.area
+        vanished=sum(p.area for p in _polygons(result)
+                     if p.intersection(native).area<=EPS)
+        filled=sum(Polygon(r).area for p in _polygons(result)
+                   for r in p.interiors
+                   if Polygon(r).difference(native).area<=EPS)
+        if (vanished+filled>MAX_COLLAPSED_AREA or
+                difference>_encoding_tolerance(result) or
+                native.intersection(mask).area>_encoding_tolerance(result)):
+            raise ValueError(
+                "Wycięcie utraciłoby zbyt dużą powierzchnię na siatce 1 mm. "
+                "Sprawdź przebieg granicy tego wydzielenia.") from original
+        # Bound local displacement as well as total area. A tiny distant
+        # island cannot be manufactured to compensate for a lost one.
+        if difference>EPS:
+            strip=result.boundary.buffer(.0015)
+            if lost.difference(strip).area+added.difference(strip).area>EPS:
+                raise ValueError("Korekta siatki 1 mm zmieniłaby obszar poza granicą wycięcia.") from original
+        rings=None if native.is_empty else rings_from_shape(native,prefer_anchor=anchor)
+        return rings,True,lost.area,added.area
 
 
 def plan_cut(doc, map_entries, inventory, uid_counts):
@@ -82,11 +167,14 @@ def plan_cut(doc, map_entries, inventory, uid_counts):
             result=shape.difference(mask)
             if not result.is_empty and result.geom_type not in {"Polygon","MultiPolygon"}:
                 raise ValueError("Wycięcie nie tworzy poprawnej powierzchni poligonowej.")
-            rings=None if result.is_empty else rings_from_shape(
-                result,prefer_anchor=(obj.points[0].x,obj.points[0].y))
+            rings,precision,precision_lost,precision_added=_encode_result(
+                result,mask,(obj.points[0].x,obj.points[0].y))
             vertices+=sum(len(r) for r in rings or [])
-            plan.append(dict(uid=obj.uid, index=int(entry.fid[1:]), rings=rings,
-                             expected=result, mask=mask, removed=shape.area-result.area,
+            plan.append(dict(uid=obj.uid,index=int(entry.fid[1:]),rings=rings,
+                             expected=result,mask=mask,
+                             removed=shape.area-result.area+precision_lost-precision_added,
+                             precision=precision,precisionLost=precision_lost,
+                             precisionAdded=precision_added,
                              records=_records(doc,obj,non_points=True)))
             if len(plan)>MAX_CUTS or vertices>MAX_VERTICES:
                 raise ValueError("Przekroczono limit bezpiecznej partii wycięć.")
@@ -115,13 +203,16 @@ def apply_cut(doc, plan):
     for item in deleted:
         if item["uid"] in doc.by_id:
             raise ValueError("Nie usunięto całkowicie przykrytego wydzielenia.")
+        if (not item["expected"].is_empty and
+                (not item["precision"] or item["expected"].area>MAX_COLLAPSED_AREA)):
+            raise ValueError("Nie można usunąć całego zachowanego fragmentu.")
     for item in changed:
         obj=doc.by_id.get(item["uid"])
         if obj is None or obj.code!="5310" or _records(doc,obj,non_points=True)!=item["records"]:
             raise ValueError("Wycięcie zmieniło atrybuty lub rekordy inne niż P.")
         actual=geometry_of(obj)
         expected=item["expected"]
-        tolerance=max(.002,expected.area*1e-5)
+        tolerance=_encoding_tolerance(expected)
         if (actual.symmetric_difference(expected).area>tolerance or
                 actual.intersection(item["mask"]).area>tolerance):
             raise ValueError("Geometria po zapisie na siatce 1 mm odbiega od wycięcia.")
@@ -144,4 +235,7 @@ def apply_cut(doc, plan):
             parcel_fids["f"+str(old)]="f"+str(i)
     return dict(changed=bool(plan),deleted=len(deleted),trimmed=len(changed),
                 removedM2=round(fsum(item["removed"] for item in plan),3),
+                precisionAdjusted=sum(item["precision"] for item in plan),
+                precisionLostM2=round(fsum(item["precisionLost"] for item in plan),9),
+                precisionAddedM2=round(fsum(item["precisionAdded"] for item in plan),9),
                 parcelFids=parcel_fids)
