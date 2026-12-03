@@ -2481,7 +2481,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function inventoryClipMessage(clip){
     return "Wycięto 5310 z czerwonych działek: usunięto "+display(clip.deleted)+
-      ", przycięto "+display(clip.trimmed)+" · "+reconHa(clip.removedM2)+" ha. Ctrl+Z cofa wycięcie.";
+      ", przycięto "+display(clip.trimmed)+" · "+reconHa(clip.removedM2)+" ha."+
+      (clip.precisionAdjusted?" Korekta zapisu 1 mm: "+display(clip.precisionAdjusted)+" wydzieleń.":"")+
+      " Ctrl+Z cofa wycięcie.";
   }
   async function acceptInventoryGeometry(result,request){
     if(result.documentToken!==state.edit?.documentToken||state.edit?.documentToken!==request.documentToken||
