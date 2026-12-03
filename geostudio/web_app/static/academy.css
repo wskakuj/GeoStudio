@@ -2,7 +2,7 @@
 .academy-entry{color:var(--teal);white-space:nowrap}
 .academy-welcome{margin-left:8px}
 #academy-dialog,#academy-coach{--academy-bg:#132030;--academy-panel:#1c2d40;--academy-edge:#354a5c;--academy-ink:#eff5fa;--academy-muted:#a8bbcb;--academy-accent:#6cdecb;--academy-primary:#84e1ce;color:var(--academy-ink);font:inherit}
-:root[data-theme="light"] #academy-dialog,:root[data-theme="light"] #academy-coach{--academy-bg:#f9fbfc;--academy-panel:#edf3f6;--academy-edge:#c9d7df;--academy-ink:#183247;--academy-muted:#536d7e;--academy-accent:#126c65;--academy-primary:#147a6c}
+body[data-theme="light"] #academy-dialog,body[data-theme="light"] #academy-coach{--academy-bg:#f9fbfc;--academy-panel:#edf3f6;--academy-edge:#c9d7df;--academy-ink:#183247;--academy-muted:#536d7e;--academy-accent:#126c65;--academy-primary:#147a6c}
 #academy-dialog{width:min(960px,calc(100vw - 28px));max-width:none;max-height:calc(100vh - 28px);overflow:auto;border:1px solid var(--academy-edge);border-radius:18px;background:var(--academy-bg);padding:0;box-shadow:0 24px 90px #0006}
 #academy-dialog::backdrop{background:#07101db3}
 #academy-dialog button,#academy-coach button{font:inherit;color:inherit;cursor:pointer}
@@ -35,7 +35,7 @@
 .academy-preview ol{padding-left:22px;font-size:13px;line-height:1.65}
 .academy-note{font-size:12px;padding:11px;border:1px solid var(--academy-edge);border-radius:8px;color:var(--academy-muted);margin-bottom:13px}
 #academy-dialog .academy-primary{background:var(--academy-primary);color:#082e2a;padding:12px 16px;border:0;border-radius:9px;font-weight:750;width:100%;font-size:14px}
-:root[data-theme="light"] #academy-dialog .academy-primary{color:#fff}
+body[data-theme="light"] #academy-dialog .academy-primary{color:#fff}
 #academy-status:empty{display:none}
 #academy-coach{position:fixed;left:16px;bottom:32px;z-index:90;width:min(315px,calc(100vw - 32px));background:var(--academy-bg);border:1px solid var(--academy-edge);border-radius:12px;box-shadow:0 8px 35px #0006;overflow:hidden}
 #academy-coach.academy-right{left:auto;right:16px}
@@ -75,6 +75,7 @@
 .academy-demo-polygon{animation:academy-polygon 6s infinite}
 .academy-demo-sketch{stroke-dasharray:100;animation:academy-sketch 6s infinite}
 .academy-demo-drawcursor{animation:academy-drawcursor 6s infinite}
+.academy-demo-confirm{animation:academy-menu 6s infinite}
 @keyframes academy-sketch{0%{stroke-dashoffset:100}62%,94%{stroke-dashoffset:0}100%{stroke-dashoffset:100}}
 @keyframes academy-polygon{0%,62%,100%{opacity:0}73%,94%{opacity:1}}
 @keyframes academy-drawcursor{0%,12%,100%{transform:translate(290px,156px)}29%{transform:translate(415px,154px)}43%{transform:translate(426px,218px)}57%{transform:translate(288px,218px)}68%,93%{transform:translate(290px,156px)}}

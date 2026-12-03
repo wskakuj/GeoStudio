@@ -39,7 +39,7 @@
       case "zoom":return e.zoom;
       case "fit":return e.fit;
       case "selected":return s.code==="5310"&&s.selected>=1;
-      case "group":return s.pinned>=1&&s.selected>=2;
+      case "group":return s.pinned>=1&&s.selected>=2&&s.group5310;
       case "menu":return e.menu;
       case "draw":return s.tool==="draw"||e.created;
       case "points":return s.drawCount>=3||e.created;
@@ -55,7 +55,7 @@
     const events={...session.events};
     if(event==="zoom")events.zoom=true;
     if(event==="fit"&&events.zoom)events.fit=true;
-    if(event==="groupMenu"&&snapshot.selected>=2&&snapshot.pinned>=1)events.menu=true;
+    if(event==="groupMenu"&&snapshot.selected>=2&&snapshot.pinned>=1&&snapshot.group5310)events.menu=true;
     if(event==="created"&&value==="5310")events.created=true;
     let index=session.index;
     while(index<lesson.steps.length&&matches(lesson.steps[index].check,snapshot,events))index++;
@@ -83,7 +83,7 @@
       '<g class="academy-demo-zoom"><circle cx="100" cy="95" r="32" fill="#4083de" opacity=".15"/><circle cx="100" cy="95" r="25" fill="none" stroke="#2868c8" stroke-width="3"/></g><g transform="translate(104 96)">'+cursor+'</g><g class="academy-demo-wheel"><rect x="202" y="172" width="72" height="48" rx="8" fill="#182b3c"/><text x="238" y="202" fill="white" text-anchor="middle" font-size="17">Kółko</text></g>':
       id==="selection"?
       '<path class="academy-demo-first" d="M45 51L145 51L155 127L45 132Z" fill="#6fa9ff" fill-opacity=".7" stroke="#2763cf" stroke-width="3"/><path class="academy-demo-second" d="M45 145L157 142L150 218L45 218Z" fill="#6fa9ff" fill-opacity=".7" stroke="#2763cf" stroke-width="3"/><g class="academy-demo-key"><rect x="177" y="157" width="44" height="36" rx="6" fill="#1e3347"/><text x="199" y="180" text-anchor="middle" font-size="19" fill="white">B</text></g><g class="academy-demo-menu"><rect x="167" y="86" width="220" height="80" rx="9" fill="#1e3347"/><g fill="white" font-size="12"><text x="178" y="106" font-weight="700">Zaznaczone obiekty · 2</text><text x="178" y="127">Ustaw A1 wszystkim…</text><text x="178" y="147">Ustaw A2 wszystkim…</text></g></g><g class="academy-demo-pointer">'+cursor+'</g>':
-      '<path class="academy-demo-polygon" d="M290 156L415 154L426 218L288 218Z" fill="#78c9ac" stroke="#167f64" stroke-width="3"/><path class="academy-demo-sketch" d="M290 156L415 154L426 218L288 218L290 156" fill="none" stroke="#1766d0" stroke-width="4" pathLength="100"/><g fill="#fff" stroke="#1766d0" stroke-width="2"><circle cx="290" cy="156" r="4"/><circle cx="415" cy="154" r="4"/><circle cx="426" cy="218" r="4"/><circle cx="288" cy="218" r="4"/></g><g class="academy-demo-drawcursor">'+cursor+'</g>';
+      '<path class="academy-demo-polygon" d="M290 156L415 154L426 218L288 218Z" fill="#78c9ac" stroke="#167f64" stroke-width="3"/><path class="academy-demo-sketch" d="M290 156L415 154L426 218L288 218L290 156" fill="none" stroke="#1766d0" stroke-width="4" pathLength="100"/><g fill="#fff" stroke="#1766d0" stroke-width="2"><circle cx="290" cy="156" r="4"/><circle cx="415" cy="154" r="4"/><circle cx="426" cy="218" r="4"/><circle cx="288" cy="218" r="4"/></g><g class="academy-demo-drawcursor">'+cursor+'</g><g class="academy-demo-confirm"><rect x="275" y="185" width="172" height="43" rx="8" fill="#1e3347"/><text x="287" y="203" fill="white" font-size="12">Enter · A1: 71b</text><text x="287" y="219" fill="#8fe0cd" font-size="12">✓ Zapisano poligon 5310</text></g>';
     return '<svg viewBox="0 0 480 270" role="img" aria-label="Poglądowa animacja czynności na mapie">'+background+extra+'</svg>';
   }
 
@@ -205,7 +205,7 @@
     $("academy-catalog").addEventListener("click",()=>{end();openCatalog();});
     $("academy-hint").addEventListener("click",()=>{$("academy-coach-hint").hidden=!$("academy-coach-hint").hidden;});
     window.addEventListener("pagehide",end);
-    return {start,record,openCatalog};
+    return {start,record,openCatalog,reset:end};
   }
   return {lessons,makeSession,advance,safeProgress,saveProgress,attach};
 });

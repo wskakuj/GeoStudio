@@ -817,6 +817,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
 
   function finishOpeningMap(meta) {
+    if(typeof academy!=="undefined")academy?.reset();
     closeDrawingAttributes(null,true);
     removeUnderlay();removeRaster(true);
     // An EPSG choice belongs to the previously opened map and must
@@ -3175,7 +3176,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(!drawingAttributesCurrent(context))return;
       updateEditState(result);
       state.lastDrawAttributes={code:request.operation.code,a1:request.operation.fields.A1||"",a2:request.operation.fields.A2||""};
-      academy?.record("created",request.operation.code);
+      if(typeof academy!=="undefined")academy?.record("created",request.operation.code);
       state.fillDraft=false;
       $("create-code").disabled=false;
       $("create-merge-a1").disabled=false;
@@ -4115,7 +4116,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       committed=true;
       updateEditState(result);
       state.lastDrawAttributes={code:operation.code,a1:preview.assignedA1||fields.A1||"",a2:fields.A2||""};
-      academy?.record("created",operation.code);
+      if(typeof academy!=="undefined")academy?.record("created",operation.code);
       state.drawPoints=[];state.drawHover=null;state.drawSnap=null;state.drawCursorWorld=null;
       state.fillDraft=false;state.objectPreview=null;state.pinned.clear();state.active=null;state.detail=null;
       await refreshEditedDocument(null,{documentToken:result.documentToken,revision:result.revision});
@@ -6114,7 +6115,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if (!Number.isFinite(state.scale) || state.scale<=0) state.scale=1;
     state.scale=Math.max(.000001,Math.min(3500,state.scale));
     requestDraw(); scheduleViewport(true);
-    academy?.record("fit");
+    if(typeof academy!=="undefined")academy?.record("fit");
   }
   function zoomAt(factor, px, py) {
     if (!state.meta) return;
@@ -6125,7 +6126,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       y:origin.y-(py-state.height/2)/state.scale
     };
     requestDraw(); scheduleViewport();
-    academy?.record("zoom");
+    if(typeof academy!=="undefined")academy?.record("zoom");
   }
   // Same logical-DPI convention as the classic Qt scale selector.
   // This is an APPROXIMATE screen scale, never a claimed source EPSG.
@@ -10674,7 +10675,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       if(window.confirm("Usunąć "+session.ids.length+" zaznaczonych obiektów? Ctrl+Z przywraca."))deleteObjects();
     });
     positionQuickPopup(panel,position);panel.querySelector(".map-quick-item")?.focus({preventScroll:true});
-    academy?.record("groupMenu");
+    if(typeof academy!=="undefined")academy?.record("groupMenu");
   }
   async function openObjectPopup(fid,position,editOnly=false){
     if(!fid||!quickInteractionAllowed()||!closeQuickPopup())return;
@@ -11960,8 +11961,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
 
   academy=window.GeoStudioAcademy?.attach({
-    snapshot:()=>({token:state.edit?.documentToken,tool:state.tool,code:state.detail?.code,
-      selected:selectedObjectIds().length,pinned:state.pinned.size,drawCount:state.drawPoints.length}),
+    snapshot:()=>{const ids=selectedObjectIds();return {token:state.edit?.documentToken,tool:state.tool,code:state.detail?.code,
+      selected:ids.length,pinned:state.pinned.size,drawCount:state.drawPoints.length,
+      group5310:ids.length>=2&&ids.every(id=>state.features.some(f=>f.id===id&&f.code==="5310"))};},
     shortcut:shortcutLabel,
     openTraining:async lesson=>{
       if(state.editBusy||pickerBusy||recoveryBusy)throw Error("Zakończ trwającą operację.");

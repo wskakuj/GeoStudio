@@ -71,3 +71,22 @@ def test_training_opens_new_tab_and_never_replaces_loaded_standalone_map():
     assert 'if(!opened||!editor.startAcademy?.(academyLesson))' in tabs
     assert 'academy?.record("created",request.operation.code)' in js
     assert 'academy?.record("groupMenu")' in js
+
+
+def test_training_upload_is_independent_of_existing_document():
+    app = create_app(multi_document=True)
+    with TestClient(app) as client:
+        auth = {"X-GeoStudio-Token": app.state.api_token}
+        original = client.post("/api/documents", headers=auth).json()["id"]
+        training = client.post("/api/documents", headers=auth).json()["id"]
+        def scoped(key):
+            return {**auth, "X-GeoStudio-Document": key, "X-Map-Name": "source.MAP"}
+        raw = training_map_bytes()
+        first = client.post("/api/map", headers=scoped(original), content=raw)
+        assert first.status_code == 200
+        before = client.get("/api/map", headers=scoped(original)).json()
+        second = client.post("/api/map", headers={**scoped(training), "X-Map-Name": "Akademia.MAP"}, content=raw)
+        assert second.status_code == 200
+        assert second.json()["name"] == "Akademia.MAP"
+        assert second.json()["documentToken"] != before["documentToken"]
+        assert client.get("/api/map", headers=scoped(original)).json() == before

@@ -1,7 +1,7 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {lessons,makeSession,advance,safeProgress,saveProgress}=require("../geostudio/web_app/static/academy.js");
-const snap=(extra={})=>({token:"training",tool:"select",code:null,selected:0,pinned:0,drawCount:0,...extra});
+const snap=(extra={})=>({token:"training",tool:"select",code:null,selected:0,pinned:0,drawCount:0,group5310:false,...extra});
 test("navigation requires zoom followed by fit",()=>{
   let s=makeSession("navigation",snap());
   s=advance(s,snap(),"fit");assert.equal(s.index,0);
@@ -12,9 +12,10 @@ test("selection requires 5310 and a pinned group and its actual context menu",()
   let s=makeSession("selection",snap());
   s=advance(s,snap({code:"5214",selected:1}));assert.equal(s.index,0);
   s=advance(s,snap({code:"5310",selected:1}));assert.equal(s.index,1);
-  s=advance(s,snap({code:"5310",selected:2,pinned:1}));assert.equal(s.index,2);
+  s=advance(s,snap({code:"5214",selected:2,pinned:1,group5310:false}));assert.equal(s.index,1);
+  s=advance(s,snap({code:"5310",selected:2,pinned:1,group5310:true}));assert.equal(s.index,2);
   s=advance(s,snap({code:"5310",selected:1,pinned:1}),"groupMenu");assert.equal(s.complete,false);
-  s=advance(s,snap({code:"5310",selected:2,pinned:1}),"groupMenu");assert.equal(s.complete,true);
+  s=advance(s,snap({code:"5310",selected:2,pinned:1,group5310:true}),"groupMenu");assert.equal(s.complete,true);
 });
 test("drawing accepts only a successfully created polygon with code 5310",()=>{
   let s=makeSession("drawing",snap());
