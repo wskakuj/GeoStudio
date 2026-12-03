@@ -934,7 +934,8 @@ class GeoMap:
         return len(to_insert)
 
     def replace_polygon_components(self, uid: str,
-                                   rings: list[list[tuple[float,float]]]) -> None:
+                                   rings: list[list[tuple[float,float]]], *,
+                                   reparse: bool = True, preserve_vertices: bool = False) -> None:
         """Write a true P0-separated multipart GEO-MAP object in one replace.
 
         Individual rings must be closed and pre-verified on the 1 mm grid.
@@ -964,22 +965,30 @@ class GeoMap:
                 len(indices)!=len(obj.points)):
             raise ValueError("Rekordy P są przeplatane metadanymi lub uszkodzone.")
         eol=b'\r\n' if self.lines[indices[0]].endswith(b'\r\n') else b'\n'
+        retained={}
+        if preserve_vertices:
+            for i in indices:
+                match=POINT_RE.match(self.lines[i].rstrip(b"\r\n"))
+                if match:
+                    key=(int(match[1]),float(match[2]),float(match[3]))
+                    retained.setdefault(key,self.lines[i].rstrip(b"\r\n")+eol)
         lines=[]
         for index,ring in enumerate(rings):
             for offset,(x,y) in enumerate(ring):
                 # GEO-MAP P 0 ends a component, never draws a bridge to
                 # the next contour. Keep the last contour's closure P 1.
                 flag=0 if offset==len(ring)-1 and index<len(rings)-1 else 1
-                lines.append(f'P {flag}   {x:.3f}   {y:.3f}'.encode()+eol)
+                lines.append(retained.get((flag,x,y),f'P {flag}   {x:.3f}   {y:.3f}'.encode()+eol))
         if len(rings)>1:
             # Verified against GMW 10.52 Save As: the native object MUST
             # repeat its GLOBAL start vertex after the final ring's closure.
             # Without it GMW hides native A1/A2 labels even when L 1/2/3
             # descriptors and all separate contours are correct.
             first_x,first_y=rings[0][0]
-            lines.append(f'P 1   {first_x:.3f}   {first_y:.3f}'.encode()+eol)
+            lines.append(retained.get((1,first_x,first_y),f'P 1   {first_x:.3f}   {first_y:.3f}'.encode()+eol))
         self.lines[indices[0]:indices[-1]+1]=lines
-        self._parse()
+        if reparse:
+            self._parse()
 
     def delete_objects(self, uids: list[str] | set[str]) -> int:
         """Delete entire object records in one pass without touching adjacent objects.

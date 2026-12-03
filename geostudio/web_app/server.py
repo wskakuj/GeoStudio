@@ -1762,6 +1762,20 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError,TypeError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.post("/api/settlement/equalize")
+    async def equalize_parcel_balance(request: Request):
+        try:
+            payload=json.loads(await receive(request,4096))
+            if (not isinstance(payload,dict) or set(payload)!={"documentToken","revision","reportId","fid"}
+                    or not isinstance(payload["fid"],str) or not isinstance(payload["reportId"],str)):
+                raise ValueError("Nieprawidłowe parametry wyrównania.")
+            return await run_in_threadpool(state.equalize_parcel_balance,payload["documentToken"],
+                payload["revision"],payload["reportId"],payload["fid"])
+        except RuntimeError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,TypeError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
     @app.post("/api/settlement/reconciled/prepare")
     async def prepare_reconciled(request: Request):
         import json

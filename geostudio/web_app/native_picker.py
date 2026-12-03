@@ -157,9 +157,9 @@ def save_shortcut_preferences(settings: Path, bindings) -> dict:
 
 
 def read_completion_preferences(settings: Path) -> dict:
-    from .map_completion import DEFAULTS, validate_preferences
+    from .map_completion import DEFAULTS, validate_preferences, migrate_preferences
     try:
-        return validate_preferences(_read_preferences(settings).get("map_completion",DEFAULTS))
+        return migrate_preferences(_read_preferences(settings).get("map_completion",DEFAULTS))
     except (ValueError,TypeError):
         return validate_preferences(DEFAULTS)
 

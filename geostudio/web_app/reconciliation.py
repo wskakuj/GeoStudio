@@ -472,7 +472,9 @@ def proposal(detail,rec,cfg,warnings):
     return sum(x["settledM2"] or 0 for x in detail)
 
 
-def reconcile(doc,index,entries,settings,source):
+def reconcile(doc,index,entries,settings,source,*,equalized=()):
+    from .parcel_equalization import equalize_parts
+    equalized=set(equalized)
     cfg=options(settings)
     by_parcel=defaultdict(list)
     outside_divisions=0
@@ -559,7 +561,8 @@ def reconcile(doc,index,entries,settings,source):
         for label,items in labels.items():
             raw_part=fsum(a for _,a in items)
             detail.append(dict(a1=label,geoM2=raw_part,eligibleM2=m2(raw_part),
-                               settledM2=None,reason="",ids=[d.fid for d,_ in items]))
+                               settledM2=None,reason="",ids=[d.fid for d,_ in items],
+                               objectAreas=[{"id":d.fid,"areaM2":a} for d,a in items]))
         diff=None if raw is None or ls is None else raw-ls
         if ls is None:
             status="unknown"
@@ -596,7 +599,16 @@ def reconcile(doc,index,entries,settings,source):
         can_export=tiny or (settled is not None and not warnings and (settled==0 or bool(rec and rec["register"])))
         if settled and not (rec and rec["register"]):
             warnings.append("Brak J. rej. — uzupełnij ewidencję przed eksportem krzyżówek.")
-        method=("Pominięto drobne przecięcie" if tiny else
+        eligible=bool(can_export and rec and rec["source"]=="Excel" and len(group)==1 and
+                      settled is not None and ls is not None and settled!=ls and
+                      any(p["settledM2"] for p in detail))
+        adjusted=[]
+        if eligible and group[0][0].fid in equalized:
+            adjusted=equalize_parts(detail,ls)
+            settled=ls
+            eligible=False
+        method=("Wyrównano równą różnicą do Ls" if adjusted else
+                "Pominięto drobne przecięcie" if tiny else
                 "Wymaga kontroli" if settled is None else
                 "Brak wydzieleń" if not parts else
                 "Wyrównano proporcjonalnie do Ls" if ls and settled==ls else
@@ -607,7 +619,8 @@ def reconcile(doc,index,entries,settings,source):
                          differenceM2=diff,settledM2=settled,status=status,
                          source=rec["source"] if rec else "—",register=rec["register"] if rec else "",
                          owner=rec["owner"] if rec else "",warnings=list(dict.fromkeys(warnings)),
-                         matchNote=match_note,method=method,canExport=can_export,parts=detail))
+                         matchNote=match_note,method=method,canExport=can_export,parts=detail,
+                         canEqualize=eligible,equalizedParts=adjusted))
     for key,rec in entries.items():
         if key in taken or not (rec["ls"] or rec["issue"]):
             continue

@@ -273,6 +273,8 @@ class PreviewWorkspace:
         self._parcel_inventory_name = ""
         self._parcel_inventory_generation = 0
         self._legal_owner_cache = None
+        self._equalized_context = None
+        self._equalized_parcels = set()
 
     def load_map(self, content: bytes, filename: str, *, epsg=None) -> dict:
         if not content or len(content) > MAX_MAP_BYTES:
@@ -293,6 +295,8 @@ class PreviewWorkspace:
             self._parcel_inventory_name = ""
             self._parcel_inventory_generation = 0
             self._legal_owner_cache = None
+            self._equalized_context = None
+            self._equalized_parcels = set()
             self._revision = 0
             self._document_token = token_hex(16)
             self._map_clipboard = None
@@ -3768,6 +3772,51 @@ class PreviewWorkspace:
             })
         return self._legal_owner_cache[1]
 
+    def _equalization_key(self):
+        return (self._document_token,self._revision,self._parcel_inventory_generation)
+
+    def _active_equalizations(self):
+        return self._equalized_parcels if self._equalized_context==self._equalization_key() else set()
+
+    def _install_parcel_inventory(self, entries, filename, calculate=None):
+        """Atomic native cut and optional reconciliation, followed by registry install."""
+        from .legal_parcel_cut import plan_cut, apply_cut
+        plan=plan_cut(self._doc,self._entries,entries,self._uid_counts)
+        clip={"changed":False,"deleted":0,"trimmed":0,"removedM2":0,"parcelFids":{}}
+        if plan:
+            deleted={item["uid"] for item in plan if item["rings"] is None}
+            with self._history.begin("Wycięcie 5310 z działek osób prawnych"):
+                clip=apply_cut(self._doc,plan)
+                if deleted:
+                    self._styles[TOPOLOGY_STACK_KEY]={"uids":[uid for uid in self._overlay_uids()
+                                                               if uid not in deleted]}
+                    for uid in deleted:
+                        self._label_positions.pop(uid,None)
+                self._reindex(self._doc,self._doc.filename)
+                # Reconciliation must also succeed before the geometry
+                # transaction commits. Otherwise undo restores all records.
+                report=calculate() if calculate else None
+            self._revision+=1
+            self._geometry_preview_key=""
+            self._move_preview_key=""
+            self._objects_preview_key=""
+            self._bulk_preview_key=""
+            self._replace_preview_key=""
+            self._literation_preview=None
+            self._compartment_a1_preview=None
+            self._trace_batch_preview=None
+        else:
+            report=calculate() if calculate else None
+        self._parcel_inventory_entries=entries
+        self._parcel_inventory_name=filename
+        self._parcel_inventory_generation+=1
+        self._legal_owner_cache=None
+        self._equalized_context=None
+        self._equalized_parcels=set()
+        self._reconciliation=None
+        self._generated_export=None
+        return clip,report
+
     def import_parcel_inventory(self, document_token, revision, raw, unit, filename):
         """Keep registry data only in the open document's in-memory workspace."""
         from .reconciliation import inventory
@@ -3776,13 +3825,8 @@ class PreviewWorkspace:
         entries=inventory(raw,unit)
         with self._lock:
             self._require_edit(document_token,revision)
-            self._parcel_inventory_entries=entries
-            self._parcel_inventory_name=_display_name(filename)[:140]
-            self._parcel_inventory_generation+=1
-            self._legal_owner_cache=None
-            self._reconciliation=None
-            self._generated_export=None
-            return {"documentToken":document_token,"revision":revision,
+            clip,_=self._install_parcel_inventory(entries,_display_name(filename)[:140])
+            return {**self._editing_status(),"clip":clip,
                     "count":len(entries),"name":self._parcel_inventory_name,
                     "legalOwnership":self._legal_owner_overlay()}
 
@@ -3793,6 +3837,8 @@ class PreviewWorkspace:
             self._parcel_inventory_name=""
             self._parcel_inventory_generation+=1
             self._legal_owner_cache=None
+            self._equalized_context=None
+            self._equalized_parcels=set()
             self._reconciliation=None
             self._generated_export=None
             return {"documentToken":document_token,"revision":revision,
@@ -3823,7 +3869,8 @@ class PreviewWorkspace:
             return build_checklist(self._doc,self._entries,self._uid_counts,
                 document_token,revision,self._parcel_inventory_generation,
                 preferences,self._parcel_inventory_entries,self._settlement_index,
-                settings,report)
+                settings,report,red_fids=self._legal_owner_overlay()["fids"],
+                equalized=self._active_equalizations())
 
     def reconcile_inventory(self, document_token, revision, raw, source, unit, settings, filename=""):
         from .reconciliation import inventory, reconcile
@@ -3841,25 +3888,48 @@ class PreviewWorkspace:
                 if not self._parcel_inventory_entries:
                     raise ValueError("Najpierw wczytaj ewidencję XLS lub XLSX w inspektorze lub wskaż plik.")
                 entries=self._parcel_inventory_entries
-            self._reconciliation=None
-            self._generated_export=None
-            report=reconcile(self._doc,self._settlement_index(),entries,settings,"Excel")
+            clip=None
             if source=="Excel":
-                self._parcel_inventory_entries=entries
-                self._parcel_inventory_name=_display_name(filename)[:140] if filename else "Ewidencja z rozliczania"
-                self._parcel_inventory_generation+=1
-                self._legal_owner_cache=None
-            report_id=token_hex(20)
+                clip,report=self._install_parcel_inventory(
+                    entries,_display_name(filename)[:140] if filename else "Ewidencja z rozliczania",
+                    lambda:reconcile(self._doc,self._settlement_index(),entries,settings,"Excel"))
+            else:
+                report=reconcile(self._doc,self._settlement_index(),entries,settings,"Excel",
+                                 equalized=self._active_equalizations())
+            return self._store_reconciliation(report,clip)
+
+    def _store_reconciliation(self, report, clip=None):
+        report_id=token_hex(20)
+        key=(self._document_token,self._revision,tuple(self._overlay_uids()))
+        self._reconciliation=(key,report_id,report)
+        self._generated_export=None
+        rows=[{k:v for k,v in r.items() if k!="owner"} for r in report["rows"]]
+        return {**self._editing_status(),**report,"rows":rows,"reportId":report_id,
+                "inventoryName":self._parcel_inventory_name,"inventoryCount":len(self._parcel_inventory_entries),
+                "legalOwnership":self._legal_owner_overlay(), "clip":clip}
+
+    def equalize_parcel_balance(self, document_token, revision, report_id, fid):
+        from .reconciliation import reconcile
+        with self._lock:
+            self._require_edit(document_token,revision)
             key=(self._document_token,self._revision,tuple(self._overlay_uids()))
-            self._reconciliation=(key,report_id,report)
-            # Owner information is used for the local workbook and returned
-            # only on demand for the selected 5216 object, never in the bulk
-            # reconciliation result or browser storage.
-            rows=[{k:v for k,v in r.items() if k!="owner"} for r in report["rows"]]
-            return {**report,"rows":rows,"reportId":report_id,
-                    "inventoryName":self._parcel_inventory_name,"inventoryCount":len(self._parcel_inventory_entries),
-                    "legalOwnership":self._legal_owner_overlay(),
-                    "documentToken":document_token,"revision":revision}
+            cached=self._reconciliation
+            if not cached or cached[0]!=key or cached[1]!=report_id:
+                raise RuntimeError("Rozliczenie nieaktualne. Przelicz mapę ponownie.")
+            if fid in self._legal_owner_overlay()["fids"]:
+                raise ValueError("Działki osób prawnych nie podlegają temu wyrównaniu.")
+            row=next((r for r in cached[2]["rows"] if r["fids"]==[fid]),None)
+            if not row or not row.get("canEqualize"):
+                raise ValueError("Brak jednoznacznej różnicy i rozliczonych wydzieleń do wyrównania.")
+            selected=set(self._active_equalizations())|{fid}
+            report=reconcile(self._doc,self._settlement_index(),self._parcel_inventory_entries,
+                             cached[2]["settings"],"Excel",equalized=selected)
+            updated=next((r for r in report["rows"] if r["fids"]==[fid]),None)
+            if not updated or not updated.get("equalizedParts") or updated["settledM2"]!=updated["lsM2"]:
+                raise ValueError("Nie udało się dokładnie wyrównać bilansu.")
+            self._equalized_context=self._equalization_key()
+            self._equalized_parcels=selected
+            return self._store_reconciliation(report)
 
     def prepare_reconciled(self, document_token, revision, report_id, partial):
         from .reconciliation_excel import generate_reconciled

@@ -18,9 +18,6 @@ from test_web_reconciliation import SCOPE, xlsx, rectangle
     ("percent",100,100,10000,10100,False),
     ("percent",100,100,10000,10101,True),
     ("percent",100,100,0,1,True),
-    ("combined",100,100,20000,20200,False),
-    ("combined",100,100,20000,20201,True),
-    ("combined",100,100,1000,900,False),
 ])
 def test_exact_tolerance(mode,absolute,percent,expected,settled,result):
     cfg=validate_preferences({**DEFAULTS,"mode":mode,"absoluteM2":absolute,"percentBp":percent})
@@ -31,11 +28,11 @@ def test_preferences_persist_without_losing_other_settings(tmp_path):
     p=tmp_path/"preferences.json"
     p.write_text(json.dumps({"other":"keep"}))
     assert read_completion_preferences(p)==DEFAULTS
-    cfg={**DEFAULTS,"mode":"combined","absoluteM2":75,"percentBp":250}
+    cfg={**DEFAULTS,"mode":"percent","absoluteM2":75,"percentBp":250}
     assert save_completion_preferences(p,cfg)==cfg
     assert read_completion_preferences(p)==cfg
     assert json.loads(p.read_text())["other"]=="keep"
-    for bad in ({"mode":"bad"},{"absoluteM2":True},{"percentBp":10001},{"checks":[]},{"checks":["bad"]}):
+    for bad in ({"mode":"bad"},{"mode":"combined"},{"absoluteM2":True},{"percentBp":10001},{"checks":[]}):
         with pytest.raises(ValueError):
             save_completion_preferences(p,{**cfg,**bad})
 
@@ -60,13 +57,13 @@ def workspace():
 def test_missing_inventory_not_green_and_exact_balance_without_mutation():
     w,raw,args,wb=workspace()
     token,revision=args["documentToken"],args["revision"]
-    cfg={**DEFAULTS,"checks":["missing","balance","registry"]}
+    cfg=dict(DEFAULTS)
     def scan():
         return {g["key"]:g for g in w.map_completion(token,revision,cfg,{})["groups"]}
     groups=scan()
     assert groups["missing"]["status"]=="unavailable"
     assert groups["balance"]["status"]=="unavailable"
-    assert groups["geometry"]["status"]=="disabled"
+    assert set(groups)=={"letters","missing","balance","registry"}
     w.import_parcel_inventory(token,revision,wb,"m2","Test.xlsx")
     groups=scan()
     assert groups["missing"]["count"]==1
@@ -94,7 +91,7 @@ def test_existing_reconciliation_preserved_and_revision_bound_api():
         assert response.status_code==200,response.text
         result=response.json()
         assert result["revision"]==rev and result["inventoryGeneration"]==1
-        assert {g["key"] for g in result["groups"]}==set(DEFAULTS["checks"])
+        assert {g["key"] for g in result["groups"]}=={"letters","missing","balance","registry"}
         assert w._reconciliation is cached
         assert c.get("/api/map/completion",headers=auth,
                      params={**params,"revision":rev+1}).status_code==409
@@ -113,3 +110,6 @@ def test_ui_wiring_and_settings():
     assert 'link("tool-completion",openCompletion)' in js
     assert '/api/map/completion?' in js
     assert 'report.inventoryGeneration===(state.legalOwnership?.generation??0)' in js
+    assert 'id="completion-check-' not in html
+    assert '<option value="combined">' not in html
+    assert "Niewkreślone lasy" in html

@@ -68,7 +68,7 @@ def source():
                  for i,name in enumerate(names,1)])
 
 
-def test_overlay_import_clear_reload_and_unchanged_map():
+def test_overlay_import_clear_reload_and_cut_history():
     raw=setup()
     w=PreviewWorkspace()
     meta=w.load_map(raw,"Test.MAP")
@@ -89,10 +89,17 @@ def test_overlay_import_clear_reload_and_unchanged_map():
         assert viewport["legalOwnership"]==overlay
         assert c.get("/api/map",headers=auth).json()["legalOwnership"]==overlay
         assert "GMINA" not in str(overlay) and "Testowy" not in str(overlay)
+        assert response.json()["clip"]["deleted"]==1
+        assert "S1" not in ids
+        assert w.editing_status()["dirty"]
+        rev=response.json()["revision"]
+        w.step_history("undo",document_token=args["documentToken"],revision=rev)
         assert w.export_copy(args["documentToken"])[1]==raw
-        assert not w.editing_status()["dirty"]
+        rev=w.editing_status()["revision"]
+        w.step_history("redo",document_token=args["documentToken"],revision=rev)
+        rev=w.editing_status()["revision"]
         # A2 edits invalidate the cached ID match; old fIDs are not reused.
-        w.edit_fields(ids["P1"],{"A2":"999"},document_token=args["documentToken"],revision=args["revision"])
+        w.edit_fields(ids["P1"],{"A2":"999"},document_token=args["documentToken"],revision=rev)
         rev=w.editing_status()["revision"]
         newer=w.metadata()["legalOwnership"]
         assert newer["revision"]==rev
