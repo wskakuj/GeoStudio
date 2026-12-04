@@ -2110,7 +2110,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function reconSetBusy(value){
     state.reconBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
     for(const id of ["recon-close","recon-file","recon-file-pick",
-        "recon-force","recon-minimum","recon-small","recon-tolerance","recon-excess","recon-calculate",
+        "recon-force","recon-minimum","recon-small","recon-tolerance","recon-excess","recon-adjustment-percent","recon-calculate",
         "recon-filter","recon-search","recon-overlay","recon-prev","recon-next","recon-locate","recon-missing-shortcut"])
       $(id).disabled=value;
     $("recon-save").disabled=value||!reconCurrent();
@@ -2125,6 +2125,10 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         throw Error("Nieprawidłowy próg: "+key);
       cfg[key]=Math.round(v*10000);
     }
+    const percent=$("recon-adjustment-percent"),v=Number(percent.value);
+    if(!percent.value||!percent.checkValidity()||!Number.isFinite(v))
+      throw Error("Nieprawidłowy limit procentowy wyrównania.");
+    cfg.adjustmentPercentBp=Math.round(v*100);
     return cfg;
   }
   async function calculateReconciliation(fromSidebar=false){
@@ -2552,7 +2556,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     areaLine("Różnica geometryczna",r.differenceM2,"inspector-recon-settled",true);
     const note=$("inspector-reconciliation-note");
-    note.textContent=(r.warnings||[]).filter(Boolean).join(" · ");note.hidden=!note.textContent;
+    note.textContent=[r.adjustmentNote,...(r.warnings||[])].filter(Boolean).join(" · ");note.hidden=!note.textContent;
   }
   async function saveReconciliation(){
     const report=state.reconciliation;
@@ -11769,7 +11773,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
   $("reconciliation-dialog").addEventListener("close",notifyHost);
   for(const id of ["recon-file","recon-force",
-      "recon-minimum","recon-small","recon-tolerance","recon-excess"])
+      "recon-minimum","recon-small","recon-tolerance","recon-excess","recon-adjustment-percent"])
     $(id).addEventListener("change",()=>{reconSourceUI();invalidateReconciliation("Zmieniono ewidencję lub zasady. Przelicz mapę ponownie.");
       if(id!=="recon-file"&&state.completionReport)invalidateCompletion("Zmieniono zasady rozliczenia — przelicz kontrolę ponownie.");});
   for(const id of ["recon-filter","recon-search"])

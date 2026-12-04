@@ -410,13 +410,19 @@ def parcel_inventory(doc, obj, entries):
 
 
 def options(values):
-    defaults={"minimum":10,"small":40,"tolerance":10,"excess":1000}
+    # Keep the existing API key 'excess' for the absolute limit. It now
+    # applies in both directions. Percentage is stored in basis points.
+    defaults={"minimum":10,"small":40,"tolerance":10,"excess":1000,
+              "adjustmentPercentBp":1000}
     if not isinstance(values,dict) or set(values)-set(defaults)-{"fallback","force"}:
         raise ValueError("Nieprawidłowe ustawienia rozliczenia.")
     out={}
     for k,d in defaults.items():
         n=values.get(k,d)
-        if type(n) is not int or not 0<=n<=1000000:
+        if k=="adjustmentPercentBp":
+            if type(n) is not int or not 0<=n<=10000:
+                raise ValueError("Limit wyrównania musi wynosić od 0 do 100%, z dokładnością 0,01%.")
+        elif type(n) is not int or not 0<=n<=1000000:
             raise ValueError("Progi muszą odpowiadać całym m² (0,0001 ha).")
         out[k]=n
     for k in ("fallback","force"):
@@ -439,6 +445,31 @@ def allocate(weights,total):
     return values
 
 
+def within_adjustment_limits(geo,ls,cfg):
+    """Both the absolute and relative limits apply to gains AND losses."""
+    if ls<=0:
+        return False
+    delta=abs(geo-ls)
+    return delta<=cfg["excess"] and delta*10000<=ls*cfg["adjustmentPercentBp"]
+
+
+def automatic_adjustment_blocked(detail,ls,cfg):
+    """Do not hide a large discrepancy by dropping small intersections.
+
+    Test the whole rounded geometric area as well as the actual area
+    available for allocation after the minimum intersection threshold.
+    The explicit force option is unchanged. Zero registered forest is
+    handled separately; forcing must never erase genuinely new forest.
+    """
+    if not detail or not ls or cfg["force"]:
+        return False
+    measured=m2(fsum(x["geoM2"] for x in detail))
+    eligible=sum(x["eligibleM2"] for x in detail
+                 if x["eligibleM2"]>0 and x["eligibleM2"]>=cfg["minimum"])
+    return not (within_adjustment_limits(measured,ls,cfg) and
+                within_adjustment_limits(eligible,ls,cfg))
+
+
 def proposal(detail,rec,cfg,warnings):
     if warnings or rec is None or rec["field"] is None or rec["ls"] is None:
         return None
@@ -454,7 +485,7 @@ def proposal(detail,rec,cfg,warnings):
         warnings.append("Wszystkie przecięcia poniżej minimum — sprawdź.")
         return None
     ls=rec["ls"]
-    target=geo if ls==0 or (not cfg["force"] and geo>ls+cfg["excess"]) else ls
+    target=geo if ls==0 or automatic_adjustment_blocked(detail,ls,cfg) else ls
     target=min(target,rec["field"])
     amounts=allocate([x["eligibleM2"] for x in eligible],target)
     kept=[i for i,v in enumerate(amounts) if v>cfg["small"]]
@@ -607,10 +638,23 @@ def reconcile(doc,index,entries,settings,source,*,equalized=()):
             adjusted=equalize_parts(detail,ls)
             settled=ls
             eligible=False
+        blocked=bool(not adjusted and settled is not None and
+                     automatic_adjustment_blocked(detail,ls,cfg))
+        adjustment_note=""
+        if blocked:
+            percent=f"{abs(diff)*100/ls:.2f}".replace(".",",")
+            abs_limit=f"{cfg['excess']/10000:.4f}".replace(".",",")
+            pct_limit=f"{cfg['adjustmentPercentBp']/100:.2f}".replace(".",",")
+            adjustment_note=(f"Nie wyrównano automatycznie. Różnica geometryczna: {percent}% Ls. "
+                             f"Przekroczono limit {abs_limit} ha lub {pct_limit}% "
+                             "(także po odrzuceniu przecięć poniżej minimum). "
+                             "Rozliczenie pozostaje geometryczne, maksymalnie do pola działki.")
         method=("Wyrównano równą różnicą do Ls" if adjusted else
                 "Pominięto drobne przecięcie" if tiny else
                 "Wymaga kontroli" if settled is None else
                 "Brak wydzieleń" if not parts else
+                adjustment_note if blocked else
+                "Wymuszone wyrównanie proporcjonalne do Ls" if cfg["force"] and ls and settled==ls else
                 "Wyrównano proporcjonalnie do Ls" if ls and settled==ls else
                 "Pole geometryczne, z ograniczeniem do pola działki")
         rows.append(dict(number=nr,scope=scope,fids=[p.fid for p,_ in group],
@@ -620,7 +664,8 @@ def reconcile(doc,index,entries,settings,source,*,equalized=()):
                          source=rec["source"] if rec else "—",register=rec["register"] if rec else "",
                          owner=rec["owner"] if rec else "",warnings=list(dict.fromkeys(warnings)),
                          matchNote=match_note,method=method,canExport=can_export,parts=detail,
-                         canEqualize=eligible,equalizedParts=adjusted))
+                         canEqualize=eligible,equalizedParts=adjusted,
+                         adjustmentBlocked=blocked,adjustmentNote=adjustment_note))
     for key,rec in entries.items():
         if key in taken or not (rec["ls"] or rec["issue"]):
             continue
