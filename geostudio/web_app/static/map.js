@@ -2483,6 +2483,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     return "Wycięto 5310 z czerwonych działek: usunięto "+display(clip.deleted)+
       ", przycięto "+display(clip.trimmed)+" · "+reconHa(clip.removedM2)+" ha."+
       (clip.precisionAdjusted?" Korekta zapisu 1 mm: "+display(clip.precisionAdjusted)+" wydzieleń.":"")+
+      (clip.sourceRepaired?" Jednoznaczna korekta konturu: "+display(clip.sourceRepaired)+" wydzieleń.":"")+
       " Ctrl+Z cofa wycięcie.";
   }
   async function acceptInventoryGeometry(result,request){

@@ -7,11 +7,12 @@ cannot be encoded directly may be reduced to the native 1 mm precision.
 """
 from hashlib import sha256
 from math import fsum
-from shapely import set_precision
+from shapely import set_precision, make_valid
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 from shapely.errors import GEOSException
+from shapely.validation import explain_validity
 
 from geostudio.geomap import POINT_RE
 from .geometry_6a import geometry_of, rings_from_shape
@@ -22,9 +23,12 @@ MAX_VERTICES = 1000000
 EPS = 1e-8
 GRID = .001
 MIN_NATIVE_AREA = .000001
-# At most 20 cm² of entirely disappearing components/holes per object.
-# This is a fixed encoding safety limit, NOT the reconciliation tolerance.
-MAX_COLLAPSED_AREA = .002
+# Long almost coincident edges can leave a strip much larger than
+# a square millimetre despite being narrower than the coordinate grid.
+# Allow only collapsed pieces within the cut boundary band, with a
+# separate absolute cap. Never reuse the Ls reconciliation tolerance.
+STRIP = .0015
+MAX_COLLAPSED_AREA = .05
 
 
 def _native_box(entry):
@@ -60,25 +64,86 @@ def _polygons(shape):
 
 
 def _encoding_tolerance(shape):
-    return max(.002,shape.area*1e-5)
+    return max(.1,shape.area*1e-5)
+
+
+def _shape_from_rings(rings):
+    shape=Polygon()
+    for ring in rings or []:
+        shape=shape.symmetric_difference(Polygon(ring))
+    return shape
+
+
+def _check_native_result(result,native,mask):
+    """Check the exact difference in double precision, also spatially."""
+    if not native.is_valid:
+        raise ValueError("Nie można bezpiecznie zapisać konturu na siatce 1 mm.")
+    lost=result.difference(native)
+    added=native.difference(result)
+    difference=lost.area+added.area
+    collapsed=[p for p in _polygons(result) if p.intersection(native).area<=EPS]
+    filled=[Polygon(r) for p in _polygons(result) for r in p.interiors
+            if Polygon(r).difference(native).area<=EPS]
+    if (fsum(p.area for p in collapsed+filled)>MAX_COLLAPSED_AREA or
+            difference>_encoding_tolerance(result) or
+            native.intersection(mask).area>_encoding_tolerance(result)):
+        raise ValueError("Wycięcie utraciłoby zbyt dużą powierzchnię na siatce 1 mm.")
+    if collapsed or filled:
+        band=mask.boundary.buffer(STRIP)
+        if any(p.difference(band).area>EPS for p in collapsed+filled):
+            raise ValueError("Wycięcie utraciłoby zbyt dużą powierzchnię poza pasem granicy działki.")
+    if difference>EPS:
+        strip=result.boundary.buffer(STRIP)
+        if lost.difference(strip).area+added.difference(strip).area>EPS:
+            raise ValueError("Korekta siatki 1 mm zmieniłaby obszar poza granicą wycięcia.")
+    if native.intersection(mask.buffer(-STRIP)).area>EPS:
+        raise ValueError("Po wycięciu pozostała powierzchnia wewnątrz czerwonej działki.")
+    return lost.area,added.area
+
+
+def _technical_overlap(shape,mask,result):
+    """A representational edge residue must not move again on each import."""
+    if result.is_empty:
+        return False
+    overlap=shape.intersection(mask)
+    return (overlap.area<=min(_encoding_tolerance(result),.01*shape.area) and
+            overlap.difference(mask.boundary.buffer(STRIP)).area<=EPS)
+
+
+def _source_geometry(obj):
+    """Accept an unambiguous single-ring self-touch, not a crossed polygon.
+
+    Both polygonization and the existing settlement buffer(0) must agree.
+    The original ring area must be preserved; no arbitrary polygon repair.
+    """
+    try:
+        return geometry_of(obj),False
+    except ValueError:
+        parts=obj.display_parts
+        if not obj.is_closed or len(parts)!=1:
+            raise
+        original=Polygon([(p.x,p.y) for p in parts[0]])
+        if not explain_validity(original).startswith("Ring Self-intersection"):
+            raise
+        fixed=unary_union(_polygons(make_valid(original)))
+        baseline=original.buffer(0)
+        if (fixed.is_empty or not fixed.is_valid or
+                fixed.geom_type not in {"Polygon","MultiPolygon"} or
+                abs(fixed.area-original.area)>max(EPS,original.area*1e-10) or
+                fixed.symmetric_difference(baseline).area>EPS):
+            raise ValueError("Samoprzecięcie wydzielenia nie daje jednoznacznej powierzchni.")
+        return fixed,True
 
 
 def _encode_result(result, mask, anchor):
-    """Try exact native encoding first; repair only precision-related failures.
-
-    Snap-round the DIFFERENCE (never the inputs) using topology-aware GEOS
-    precision. A zero-width ring can disappear, but an entire representable
-    island or material hole must not silently disappear. Check against the
-    original double-precision difference, not a second snapped comparison.
-    The existing strict encoder remains unchanged for all other tools.
-    """
+    """Try exact native encoding first; repair only precision-related failures."""
     if result.is_empty:
         return None,False,0.,0.
     try:
-        return rings_from_shape(result,prefer_anchor=anchor),False,0.,0.
+        rings=rings_from_shape(result,prefer_anchor=anchor)
+        lost,added=_check_native_result(result,_shape_from_rings(rings),mask)
+        return rings,False,lost,added
     except ValueError as original:
-        # Never use the precision fallback to bypass limits or repair an
-        # invalid source polygon. Those remain explicit preflight failures.
         if not result.is_valid or result.geom_type not in {"Polygon","MultiPolygon"}:
             raise
         if str(original) not in {
@@ -87,45 +152,23 @@ def _encode_result(result, mask, anchor):
                 "Kontury poligonu mają niepoprawne relacje.",
                 "Samoprzecięcie albo pusta część poligonu.",
                 "Niepoprawnie zamknięty kontur P 0.",
-                "Siatka 1 mm zmienia geometrię o zbyt dużą powierzchnię."}:
+                "Siatka 1 mm zmienia geometrię o zbyt dużą powierzchnię.",
+                "Wycięcie utraciłoby zbyt dużą powierzchnię na siatce 1 mm.",
+                "Wycięcie utraciłoby zbyt dużą powierzchnię poza pasem granicy działki.",
+                "Korekta siatki 1 mm zmieniłaby obszar poza granicą wycięcia.",
+                "Po wycięciu pozostała powierzchnia wewnątrz czerwonej działki.",
+                "Nie można bezpiecznie zapisać konturu na siatce 1 mm."}:
             raise
         snapped=set_precision(result,GRID,mode="valid_output")
-        # A lattice triangle can have 0.5 mm², below the native reader's
-        # minimum polygon/ring area. Remove only those unencodable pieces.
-        pieces=[]
-        for poly in _polygons(snapped):
-            if poly.area<MIN_NATIVE_AREA:
-                continue
-            holes=[list(r.coords) for r in poly.interiors
-                   if Polygon(r).area>=MIN_NATIVE_AREA]
-            pieces.append(Polygon(poly.exterior.coords,holes))
+        pieces=[Polygon(poly.exterior.coords,[list(r.coords) for r in poly.interiors
+                                               if Polygon(r).area>=MIN_NATIVE_AREA])
+                for poly in _polygons(snapped) if poly.area>=MIN_NATIVE_AREA]
+        # Drop the GEOS precision metadata: checks must compare against
+        # the original exact difference, not a second snap-rounded result.
         native=set_precision(unary_union(pieces),0)
-        if not native.is_valid:
-            raise ValueError("Nie można bezpiecznie zapisać konturu na siatce 1 mm.") from original
-        # Compare with double precision. set_precision(..., 0) above
-        # prevents rounding the original expected geometry during checks.
-        lost=result.difference(native)
-        added=native.difference(result)
-        difference=lost.area+added.area
-        vanished=sum(p.area for p in _polygons(result)
-                     if p.intersection(native).area<=EPS)
-        filled=sum(Polygon(r).area for p in _polygons(result)
-                   for r in p.interiors
-                   if Polygon(r).difference(native).area<=EPS)
-        if (vanished+filled>MAX_COLLAPSED_AREA or
-                difference>_encoding_tolerance(result) or
-                native.intersection(mask).area>_encoding_tolerance(result)):
-            raise ValueError(
-                "Wycięcie utraciłoby zbyt dużą powierzchnię na siatce 1 mm. "
-                "Sprawdź przebieg granicy tego wydzielenia.") from original
-        # Bound local displacement as well as total area. A tiny distant
-        # island cannot be manufactured to compensate for a lost one.
-        if difference>EPS:
-            strip=result.boundary.buffer(.0015)
-            if lost.difference(strip).area+added.difference(strip).area>EPS:
-                raise ValueError("Korekta siatki 1 mm zmieniłaby obszar poza granicą wycięcia.") from original
         rings=None if native.is_empty else rings_from_shape(native,prefer_anchor=anchor)
-        return rings,True,lost.area,added.area
+        lost,added=_check_native_result(result,_shape_from_rings(rings),mask)
+        return rings,True,lost,added
 
 
 def plan_cut(doc, map_entries, inventory, uid_counts):
@@ -153,7 +196,7 @@ def plan_cut(doc, map_entries, inventory, uid_counts):
         if not hits:
             continue
         try:
-            shape=geometry_of(obj)
+            shape,source_repaired=_source_geometry(obj)
             for i in hits:
                 if i not in masks:
                     masks[i]=geometry_of(candidates[i].obj)
@@ -165,14 +208,19 @@ def plan_cut(doc, map_entries, inventory, uid_counts):
                 raise ValueError("Wydzielenie nie ma jednoznacznego :ID.")
             mask=unary_union(intersecting)
             result=shape.difference(mask)
+            if not source_repaired and _technical_overlap(shape,mask,result):
+                continue
             if not result.is_empty and result.geom_type not in {"Polygon","MultiPolygon"}:
                 raise ValueError("Wycięcie nie tworzy poprawnej powierzchni poligonowej.")
             rings,precision,precision_lost,precision_added=_encode_result(
                 result,mask,(obj.points[0].x,obj.points[0].y))
+            if not source_repaired and _shape_from_rings(rings).equals(shape):
+                continue
             vertices+=sum(len(r) for r in rings or [])
             plan.append(dict(uid=obj.uid,index=int(entry.fid[1:]),rings=rings,
                              expected=result,mask=mask,
                              removed=shape.area-result.area+precision_lost-precision_added,
+                             sourceRepaired=source_repaired,
                              precision=precision,precisionLost=precision_lost,
                              precisionAdded=precision_added,
                              records=_records(doc,obj,non_points=True)))
@@ -203,19 +251,13 @@ def apply_cut(doc, plan):
     for item in deleted:
         if item["uid"] in doc.by_id:
             raise ValueError("Nie usunięto całkowicie przykrytego wydzielenia.")
-        if (not item["expected"].is_empty and
-                (not item["precision"] or item["expected"].area>MAX_COLLAPSED_AREA)):
-            raise ValueError("Nie można usunąć całego zachowanego fragmentu.")
+        _check_native_result(item["expected"],Polygon(),item["mask"])
     for item in changed:
         obj=doc.by_id.get(item["uid"])
         if obj is None or obj.code!="5310" or _records(doc,obj,non_points=True)!=item["records"]:
             raise ValueError("Wycięcie zmieniło atrybuty lub rekordy inne niż P.")
         actual=geometry_of(obj)
-        expected=item["expected"]
-        tolerance=_encoding_tolerance(expected)
-        if (actual.symmetric_difference(expected).area>tolerance or
-                actual.intersection(item["mask"]).area>tolerance):
-            raise ValueError("Geometria po zapisie na siatce 1 mm odbiega od wycięcia.")
+        _check_native_result(item["expected"],actual,item["mask"])
     if _digest_other_records(doc,affected)!=before:
         raise ValueError("Wykryto zmianę poza wycinanymi wydzieleniami.")
     removed_indices=sorted(item["index"] for item in deleted)
@@ -236,6 +278,7 @@ def apply_cut(doc, plan):
     return dict(changed=bool(plan),deleted=len(deleted),trimmed=len(changed),
                 removedM2=round(fsum(item["removed"] for item in plan),3),
                 precisionAdjusted=sum(item["precision"] for item in plan),
+                sourceRepaired=sum(item["sourceRepaired"] for item in plan),
                 precisionLostM2=round(fsum(item["precisionLost"] for item in plan),9),
                 precisionAddedM2=round(fsum(item["precisionAdded"] for item in plan),9),
                 parcelFids=parcel_fids)
