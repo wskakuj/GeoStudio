@@ -28,13 +28,17 @@ def test_long_submillimetre_strip_no_longer_blocks_import(offset,source):
     assert .002<expected.area<.05
     with pytest.raises(ValueError,match="Kontur zanikł po zaokrągleniu"):
         rings_from_shape(expected)
+    rings,adjusted,lost,added=_encode_result(expected,geometry_of(before.by_id["RED"]),
+                                               (offset,offset))
+    assert rings is None and adjusted and lost==pytest.approx(expected.area,abs=1e-8)
+    assert added==0
     w,token,rev=opened(raw)
     wb=workbook([(1,8800,8800,"GMINA [OP]")])
     result=(w.import_parcel_inventory(token,rev,wb,"m2","Test.xlsx") if source=="inventory"
             else w.reconcile_inventory(token,rev,wb,"Excel","m2",{},"Test.xlsx"))
     assert result["clip"]["deleted"]==1
-    assert result["clip"]["precisionAdjusted"]==1
-    assert result["clip"]["precisionLostM2"]==pytest.approx(expected.area,abs=1e-8)
+    assert result["clip"]["remnantsRemoved"]==1
+    assert result["clip"]["remnantAreaM2"]==pytest.approx(expected.area,abs=1e-8)
     after=GeoMap(w.export_copy(token)[1])
     assert after.checksum_valid and "D" not in after.by_id
     for uid in ("RED","KEEP"):

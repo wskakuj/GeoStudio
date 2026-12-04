@@ -2484,6 +2484,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       ", przycięto "+display(clip.trimmed)+" · "+reconHa(clip.removedM2)+" ha."+
       (clip.precisionAdjusted?" Korekta zapisu 1 mm: "+display(clip.precisionAdjusted)+" wydzieleń.":"")+
       (clip.sourceRepaired?" Jednoznaczna korekta konturu: "+display(clip.sourceRepaired)+" wydzieleń.":"")+
+      (clip.remnantsRemoved?" Usunięto "+display(clip.remnantsRemoved)+" drobnych resztek przy granicach ("+
+        reconHa(clip.remnantAreaM2)+" ha).":"")+
       " Ctrl+Z cofa wycięcie.";
   }
   async function acceptInventoryGeometry(result,request){

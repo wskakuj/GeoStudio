@@ -3783,7 +3783,8 @@ class PreviewWorkspace:
         from .legal_parcel_cut import plan_cut, apply_cut
         plan=plan_cut(self._doc,self._entries,entries,self._uid_counts)
         clip={"changed":False,"deleted":0,"trimmed":0,"removedM2":0,"parcelFids":{},
-              "precisionAdjusted":0,"sourceRepaired":0,"precisionLostM2":0,"precisionAddedM2":0}
+              "precisionAdjusted":0,"sourceRepaired":0,"precisionLostM2":0,"precisionAddedM2":0,
+              "remnantsRemoved":0,"remnantAreaM2":0}
         if plan:
             deleted={item["uid"] for item in plan if item["rings"] is None}
             with self._history.begin("Wycięcie 5310 z działek osób prawnych"):
