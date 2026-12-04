@@ -4,11 +4,13 @@ Plan before mutation. The caller applies the plan in a single History
 transaction, validates the resulting native geometry and keeps other records
 byte-identical. Parcel boundaries are never changed. Only a cut result that
 cannot be encoded directly may be reduced to the native 1 mm precision.
+Separately, remove narrow disconnected red-boundary remnants requested by
+the user, including remnants of an earlier cut. Never buffer the cut mask.
 """
 from hashlib import sha256
 from math import fsum
 from shapely import set_precision, make_valid
-from shapely.geometry import Polygon, box
+from shapely.geometry import Polygon, MultiPolygon, box
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 from shapely.errors import GEOSException
@@ -29,6 +31,18 @@ MIN_NATIVE_AREA = .000001
 # separate absolute cap. Never reuse the Ls reconciliation tolerance.
 STRIP = .0015
 MAX_COLLAPSED_AREA = .05
+
+# Explicit cleanup rule, NOT a change to the precision/error tolerance.
+# A small component alone is not evidence of a leftover. Require near
+# coincident boundary and a narrow band; for >1 m² also elongated shape.
+REMNANT_MAX_AREA = 100.
+REMNANT_MICRO_AREA = 1.
+REMNANT_MICRO_BAND = .05
+REMNANT_BAND = 1.5
+REMNANT_CONTACT = .003
+REMNANT_CONTACT_FRACTION = .4
+REMNANT_EFFECTIVE_WIDTH = 1.
+REMNANT_ELONGATION = 40.
 
 
 def _native_box(entry):
@@ -61,6 +75,52 @@ def _polygons(shape):
     if shape.geom_type in {"MultiPolygon","GeometryCollection"}:
         return [p for child in shape.geoms for p in _polygons(child)]
     return []
+
+
+def _remove_boundary_remnants(result, mask):
+    """Remove whole disconnected slivers only; never reshape kept parts.
+
+    For tiny pieces require the whole polygon to lie within 5 cm of a
+    red boundary. Larger pieces must be elongated, <=100 m², have
+    effective width <=1 m and lie within 1.5 m of that boundary.
+    At least 40% of the perimeter must coincide within 3 mm in both
+    cases. This also recognizes previously cut native-grid remnants.
+    Geometry alone cannot prove provenance, so ordinary compact small
+    polygons and unrelated/distant fragments are deliberately excluded.
+    """
+    if result.is_empty:
+        return result,0,0.
+    kept=[]
+    removed=[]
+    contact_band=None
+    bands={}
+    for part in _polygons(result):
+        area,length=part.area,part.length
+        if area<=0 or area>REMNANT_MAX_AREA or length<=0 or part.distance(mask)>REMNANT_CONTACT:
+            kept.append(part)
+            continue
+        micro=area<=REMNANT_MICRO_AREA
+        if not micro and (2*area/length>REMNANT_EFFECTIVE_WIDTH or
+                          length*length<REMNANT_ELONGATION*area):
+            kept.append(part)
+            continue
+        if contact_band is None:
+            contact_band=mask.boundary.buffer(REMNANT_CONTACT)
+        if part.boundary.intersection(contact_band).length<REMNANT_CONTACT_FRACTION*length:
+            kept.append(part)
+            continue
+        width=REMNANT_MICRO_BAND if micro else REMNANT_BAND
+        if width not in bands:
+            bands[width]=mask.boundary.buffer(width)
+        if part.difference(bands[width]).area>EPS:
+            kept.append(part)
+            continue
+        removed.append(part.area)
+    if not removed:
+        return result,0,0.
+    # Preserve the exact coordinates and holes of each retained component.
+    native=Polygon() if not kept else kept[0] if len(kept)==1 else MultiPolygon(kept)
+    return native,len(removed),fsum(removed)
 
 
 def _encoding_tolerance(shape):
@@ -191,27 +251,49 @@ def plan_cut(doc, map_entries, inventory, uid_counts):
         if obj.code!="5310":
             continue
         envelope=_native_box(entry)
-        hits=[int(i) for i in tree.query(envelope,predicate="intersects")
-              if envelope.intersection(bounds[int(i)]).area>EPS]
+        # Include directly adjacent components from an earlier import.
+        # A disjoint ordinary polygon away from red never enters cleanup.
+        hits=sorted(int(i) for i in tree.query(envelope.buffer(REMNANT_CONTACT),
+                                               predicate="intersects"))
         if not hits:
             continue
+        potential={i for i in hits if envelope.intersection(bounds[i]).area>EPS}
         try:
-            shape,source_repaired=_source_geometry(obj)
+            try:
+                shape,source_repaired=_source_geometry(obj)
+            except (ValueError,ArithmeticError,GEOSException):
+                if not potential:
+                    continue
+                raise
+            nearby=[]
             for i in hits:
                 if i not in masks:
-                    masks[i]=geometry_of(candidates[i].obj)
-            intersecting=[masks[i] for i in hits if shape.intersection(masks[i]).area>EPS]
-            if not intersecting:
+                    try:
+                        masks[i]=geometry_of(candidates[i].obj)
+                    except (ValueError,ArithmeticError,GEOSException):
+                        if i not in potential:
+                            continue
+                        raise
+                if shape.distance(masks[i])<=REMNANT_CONTACT:
+                    nearby.append(masks[i])
+            if not nearby:
+                continue
+            mask=unary_union(nearby)
+            overlap=shape.intersection(mask).area
+            exact=shape.difference(mask) if overlap>EPS else shape
+            if not exact.is_empty and exact.geom_type not in {"Polygon","MultiPolygon"}:
+                raise ValueError("Wycięcie nie tworzy poprawnej powierzchni poligonowej.")
+            technical=(overlap<=EPS or
+                       (not source_repaired and _technical_overlap(shape,mask,exact)))
+            # Do not repeatedly move a native edge due to sub-mm overlap.
+            # Cleanup may still remove an entire qualified leftover component.
+            result,remnant_count,remnant_area=_remove_boundary_remnants(
+                shape if technical else exact,mask)
+            if technical and not remnant_count:
                 continue
             if (not obj.uid or uid_counts.get(obj.uid)!=1 or
                     doc.by_id.get(obj.uid) is not obj):
                 raise ValueError("Wydzielenie nie ma jednoznacznego :ID.")
-            mask=unary_union(intersecting)
-            result=shape.difference(mask)
-            if not source_repaired and _technical_overlap(shape,mask,result):
-                continue
-            if not result.is_empty and result.geom_type not in {"Polygon","MultiPolygon"}:
-                raise ValueError("Wycięcie nie tworzy poprawnej powierzchni poligonowej.")
             rings,precision,precision_lost,precision_added=_encode_result(
                 result,mask,(obj.points[0].x,obj.points[0].y))
             if not source_repaired and _shape_from_rings(rings).equals(shape):
@@ -221,6 +303,7 @@ def plan_cut(doc, map_entries, inventory, uid_counts):
                              expected=result,mask=mask,
                              removed=shape.area-result.area+precision_lost-precision_added,
                              sourceRepaired=source_repaired,
+                             remnantsRemoved=remnant_count,remnantAreaM2=remnant_area,
                              precision=precision,precisionLost=precision_lost,
                              precisionAdded=precision_added,
                              records=_records(doc,obj,non_points=True)))
@@ -279,6 +362,8 @@ def apply_cut(doc, plan):
                 removedM2=round(fsum(item["removed"] for item in plan),3),
                 precisionAdjusted=sum(item["precision"] for item in plan),
                 sourceRepaired=sum(item["sourceRepaired"] for item in plan),
+                remnantsRemoved=sum(item["remnantsRemoved"] for item in plan),
+                remnantAreaM2=round(fsum(item["remnantAreaM2"] for item in plan),9),
                 precisionLostM2=round(fsum(item["precisionLost"] for item in plan),9),
                 precisionAddedM2=round(fsum(item["precisionAdded"] for item in plan),9),
                 parcelFids=parcel_fids)

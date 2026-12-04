@@ -31,6 +31,10 @@ def test_submillimetre_corner_does_not_block_inventory(offset,source,keep_main):
     # The original strict encoder failed even if 25 m² were left.
     with pytest.raises(ValueError,match="Kontur zanikł po zaokrągleniu"):
         rings_from_shape(expected)
+    # The low-level precision fallback is still independently exercised.
+    rings,adjusted,lost,added=_encode_result(expected,mask,(offset,offset))
+    assert adjusted and 0<lost<.000001 and added==0
+    assert (rings is not None)==keep_main
     w,token,rev=opened(raw)
     wb=workbook([(1,100,100,"GMINA [OP]"),(2,100,100,"Synthetic [OF]")])
     if source=="inventory":
@@ -39,8 +43,8 @@ def test_submillimetre_corner_does_not_block_inventory(offset,source,keep_main):
         report=w.reconcile_inventory(token,rev,wb,"Excel","m2",{},"Test.xlsx")
     clip=report["clip"]
     assert report["revision"]==rev+1
-    assert clip["precisionAdjusted"]==1
-    assert 0<clip["precisionLostM2"]<.000001
+    assert clip["remnantsRemoved"]==1
+    assert 0<clip["remnantAreaM2"]<.000001
     assert clip["precisionAddedM2"]==0
     assert clip["trimmed"]==int(keep_main)
     assert clip["deleted"]==int(not keep_main)
