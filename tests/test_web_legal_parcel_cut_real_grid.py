@@ -47,15 +47,16 @@ def test_long_submillimetre_strip_no_longer_blocks_import(offset,source):
 
 
 def test_unambiguous_ring_self_touch_preserves_area_and_outside_geometry():
-    # An out-and-back segment along the upper boundary creates a
-    # ring self-touch without adding or subtracting any area.
-    points=[(0,0),(20,0),(20,10),(10,10),(10,12),(10,10),(0,10)]
+    # Two positive-area lobes with a shared boundary segment produce
+    # GEOS Ring Self-intersection. A bare spike is instead classified
+    # as Self-intersection, deliberately rejected by _source_geometry.
+    points=[(0,0),(20,0),(20,10),(10,10),(10,15),(5,15),(5,10),(10,10),(0,10)]
     raw=(MapBuilder().object("5216","RED",{"A2":"1","A3":SCOPE},
                             [(0,0),(8,0),(8,10),(0,10)])
          .object("5310","D",{"A1":"1a","A2":"KEEP"},points).build())
     before=GeoMap(raw)
     shape,repaired=_source_geometry(before.by_id["D"])
-    assert repaired and shape.area==pytest.approx(200)
+    assert repaired and shape.area==pytest.approx(225)
     w,token,rev=opened(raw)
     wb=workbook([(1,80,80,"GMINA [OP]")])
     result=w.import_parcel_inventory(token,rev,wb,"m2","Test.xlsx")
@@ -66,6 +67,13 @@ def test_unambiguous_ring_self_touch_preserves_area_and_outside_geometry():
     assert after.by_id["D"].fields==before.by_id["D"].fields
     w.step_history("undo",document_token=token,revision=result["revision"])
     assert w.export_copy(token)[1]==raw
+
+
+def test_bare_spike_remains_rejected():
+    raw=(MapBuilder().object("5310","D",{"A1":"1a"},
+         [(0,0),(20,0),(20,10),(10,10),(10,12),(10,10),(0,10)]).build())
+    with pytest.raises(ValueError):
+        _source_geometry(GeoMap(raw).by_id["D"])
 
 
 def test_long_thin_island_away_from_cut_still_rejected():
