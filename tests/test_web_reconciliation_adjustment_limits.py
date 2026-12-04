@@ -1,4 +1,4 @@
-"""Symmetric absolute/relative adjustment limits and real-world regression.
+"""Selectable symmetric absolute/relative adjustment limit and real-world regression.
 
 All geometries and inventory records are synthetic; no customer data.
 """
@@ -24,26 +24,35 @@ def fixture(geo,ls,field=40000):
     return raw,wb
 
 
-@pytest.mark.parametrize("geo,ls,settled,blocked",[
-    (1251,2715,1251,True), # > absolute AND relative limit, loss
-    (900,1000,1000,False), # inclusive 10% loss
-    (899,1000,899,True),   # relative limit only
-    (1100,1000,1000,False),
-    (1101,1000,1101,True),
-    (19000,20000,20000,False), # inclusive 1000 m²
-    (18999,20000,18999,True),  # absolute limit only
-    (21000,20000,20000,False),
-    (21001,20000,21001,True),
-    (1000,1000,1000,False),
+@pytest.mark.parametrize("mode,geo,ls,settled,blocked",[
+    ("area",1251,2715,1251,True),
+    ("percent",1251,2715,1251,True),
+    ("percent",900,1000,1000,False), # inclusive 10% loss
+    ("percent",899,1000,899,True),
+    ("percent",1100,1000,1000,False),
+    ("percent",1101,1000,1101,True),
+    ("area",899,1000,1000,False), # ignores 10% limit
+    ("area",1101,1000,1000,False),
+    ("area",19000,20000,20000,False), # inclusive 1000 m²
+    ("area",18999,20000,18999,True),
+    ("area",21000,20000,20000,False),
+    ("area",21001,20000,21001,True),
+    ("percent",18999,20000,20000,False), # ignores 1000 m² limit
+    ("percent",21001,20000,20000,False),
+    ("area",1000,1000,1000,False),
+    ("percent",1000,1000,1000,False),
 ])
-def test_symmetric_limits(geo,ls,settled,blocked):
+def test_symmetric_limits(mode,geo,ls,settled,blocked):
     raw,wb=fixture(geo,ls)
-    row=run(raw,wb)["rows"][0]
+    row=run(raw,wb,{"adjustmentMode":mode})["rows"][0]
     assert row["settledM2"]==settled
     assert row["adjustmentBlocked"] is blocked
     assert row["canExport"]
     assert bool(row["adjustmentNote"]) is blocked
     assert row["canEqualize"] is blocked
+    if blocked:
+        assert ("0,1000 ha" in row["adjustmentNote"]) is (mode=="area")
+        assert ("limit 10,00%" in row["adjustmentNote"]) is (mode=="percent")
 
 
 def test_4k_loss_stays_in_excel_and_completion_until_explicit_override():
@@ -70,13 +79,17 @@ def test_4k_loss_stays_in_excel_and_completion_until_explicit_override():
 
 def test_explicit_force_and_custom_limits():
     raw,wb=fixture(1251,2715,3715)
-    assert run(raw,wb,{"force":True})["rows"][0]["settledM2"]==2715
-    assert run(raw,wb,{"excess":2000,"adjustmentPercentBp":6000})["rows"][0]["settledM2"]==2715
+    for mode in ("area","percent"):
+        assert run(raw,wb,{"adjustmentMode":mode,"force":True})["rows"][0]["settledM2"]==2715
+    assert run(raw,wb,{"adjustmentMode":"area","excess":2000,"adjustmentPercentBp":0})["rows"][0]["settledM2"]==2715
+    assert run(raw,wb,{"adjustmentMode":"percent","excess":0,"adjustmentPercentBp":6000})["rows"][0]["settledM2"]==2715
     raw,wb=fixture(1150,1000)
-    assert run(raw,wb,{"adjustmentPercentBp":2000})["rows"][0]["settledM2"]==1000
-    assert run(raw,wb,{"adjustmentPercentBp":0})["rows"][0]["settledM2"]==1150
+    assert run(raw,wb,{"adjustmentMode":"percent","adjustmentPercentBp":2000})["rows"][0]["settledM2"]==1000
+    assert run(raw,wb,{"adjustmentMode":"percent","adjustmentPercentBp":0})["rows"][0]["settledM2"]==1150
+    assert run(raw,wb,{"excess":0})["rows"][0]["settledM2"]==1150
     raw,wb=fixture(1000,0)
-    assert run(raw,wb,{"force":True})["rows"][0]["settledM2"]==1000
+    for mode in ("area","percent"):
+        assert run(raw,wb,{"adjustmentMode":mode,"force":True})["rows"][0]["settledM2"]==1000
 
 
 def test_raw_and_eligible_geometry_both_constrain_adjustment():
@@ -87,7 +100,7 @@ def test_raw_and_eligible_geometry_both_constrain_adjustment():
     for i in range(20):
         b.object("5310","T"+str(i),{"A1":"1b"+str(i)},rectangle(i*4,20,3,3))
     wb=xlsx([["1",SCOPE+".1","1",10000,"LsIV",1000,"Synthetic [OF]"]])
-    row=run(b.build(),wb)["rows"][0]
+    row=run(b.build(),wb,{"adjustmentMode":"percent"})["rows"][0]
     assert row["geoM2"]==pytest.approx(1180)
     assert row["settledM2"]==1000 and row["adjustmentBlocked"]
     assert "18,00%" in row["adjustmentNote"]
@@ -99,9 +112,22 @@ def test_validate_percentage(bad):
         options({"adjustmentPercentBp":bad})
 
 
+@pytest.mark.parametrize("bad",[True,None,0,"both","",["area"]])
+def test_validate_mode(bad):
+    with pytest.raises(ValueError):
+        options({"adjustmentMode":bad})
+
+
 def test_options_round_trip_and_exact_integer_threshold():
     cfg=options({})
+    assert cfg["adjustmentMode"]=="area" and cfg["excess"]==1000
     assert cfg["adjustmentPercentBp"]==1000
+    assert options(cfg)==cfg
+    assert within_adjustment_limits(89,100,cfg)
+    assert within_adjustment_limits(1000,2000,cfg)
+    assert not within_adjustment_limits(999,2000,cfg)
+    assert not within_adjustment_limits(1,0,cfg)
+    cfg=options({"adjustmentMode":"percent"})
     assert options(cfg)==cfg
     assert within_adjustment_limits(90,100,cfg)
     assert not within_adjustment_limits(89,100,cfg)
@@ -112,7 +138,13 @@ def test_ui_percentage_is_sent_and_limit_note_visible():
     root=Path(__file__).resolve().parents[1]/"geostudio/web_app/static"
     html=(root/"index.html").read_text("utf-8")
     js=(root/"map.js").read_text("utf-8")
+    assert 'id="recon-adjustment-mode"' in html
     assert 'id="recon-adjustment-percent"' in html
+    assert 'if(mode==="area")keys.push("excess")' in js
+    assert 'if(mode==="percent")' in js
+    assert 'adjustmentMode:mode' in js
+    assert 'input.closest("label").hidden=!active' in js
+    assert 'input.disabled=state.reconBusy||!active' in js
     assert 'cfg.adjustmentPercentBp=Math.round(v*100)' in js
     assert 'r.adjustmentNote,...(r.warnings||[])' in js
-    assert js.count('"recon-adjustment-percent"')>=3
+    assert js.count('"recon-adjustment-mode"')>=3

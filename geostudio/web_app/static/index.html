@@ -848,10 +848,16 @@
           <label title="Przecięcia mniejsze niż ten próg nie są rozliczane.">Minimum przecięcia <input id="recon-minimum" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
           <label title="Małe rozliczone pozycje są przenoszone do największej zachowanej pozycji tej działki.">Małe wydzielenia ≤ <input id="recon-small" type="number" min="0" max="100" step="0.0001" value="0.0040"></label>
           <label title="Różnica w granicach tolerancji jest oznaczana jako zgodna.">Tolerancja porównania <input id="recon-tolerance" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
+          <label>Automatyczne wyrównanie Ls
+            <select id="recon-adjustment-mode">
+              <option value="area" selected>Według różnicy powierzchni (ha)</option>
+              <option value="percent">Według różnicy procentowej (%)</option>
+            </select>
+          </label>
           <label title="Maksymalna bezwzględna różnica powierzchni Ls (nadmiar lub niedobór), przy której wolno automatycznie wyrównać.">Limit wyrównania (ha) <input id="recon-excess" type="number" min="0" max="100" step="0.0001" value="0.1000"></label>
-          <label title="Maksymalna różnica w procentach powierzchni Ls z ewidencji. Oba limity muszą być spełnione.">Limit wyrównania (%) <input id="recon-adjustment-percent" type="number" min="0" max="100" step="0.01" value="10"></label>
+          <label hidden title="Maksymalna różnica w procentach powierzchni Ls z ewidencji.">Limit wyrównania (%) <input id="recon-adjustment-percent" type="number" min="0" max="100" step="0.01" value="10" disabled></label>
         </div>
-        <p class="select-explain">Minimum przecięcia, małe pozycje i tolerancja porównania podawane są w ha. Automatyczne wyrównanie Ls następuje tylko, gdy różnica (zarówno nadmiar, jak i niedobór) nie przekracza obu limitów: domyślnie 0,1000 ha oraz 10% Ls z ewidencji. Po przekroczeniu któregokolwiek limitu rozliczenie zachowuje pole geometryczne (maksymalnie do pola działki). Wymuszenie lub ręczne wyrównanie wybranej działki nadal jest możliwe. Surowa geometria pozostaje bez zmian; rozliczenie ma dokładność 0,0001 ha. Małe pozycje przenoszone są do największej zachowanej pozycji tej samej działki.</p>
+        <p class="select-explain">Minimum przecięcia, małe pozycje i tolerancja porównania podawane są w ha. Automatyczne wyrównanie Ls uwzględnia wyłącznie wybrany limit: powierzchniowy (domyślnie 0,1000 ha) albo procentowy (domyślnie 10% Ls z ewidencji), zarówno dla nadmiaru, jak i niedoboru. Po przekroczeniu wybranego limitu rozliczenie zachowuje pole geometryczne (maksymalnie do pola działki). Wymuszenie lub ręczne wyrównanie wybranej działki nadal jest możliwe. Surowa geometria pozostaje bez zmian; rozliczenie ma dokładność 0,0001 ha. Małe pozycje przenoszone są do największej zachowanej pozycji tej samej działki.</p>
       </details>
       <p id="recon-status" class="select-preview" role="status" aria-live="polite">Wybierz ewidencję i rozlicz aktywną mapę.</p>
       <div id="recon-results" hidden>

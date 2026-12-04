@@ -414,9 +414,12 @@ def options(values):
     # applies in both directions. Percentage is stored in basis points.
     defaults={"minimum":10,"small":40,"tolerance":10,"excess":1000,
               "adjustmentPercentBp":1000}
-    if not isinstance(values,dict) or set(values)-set(defaults)-{"fallback","force"}:
+    if not isinstance(values,dict) or set(values)-set(defaults)-{"fallback","force","adjustmentMode"}:
         raise ValueError("Nieprawidłowe ustawienia rozliczenia.")
-    out={}
+    mode=values.get("adjustmentMode","area")
+    if mode not in ("area","percent"):
+        raise ValueError("Wybierz limit powierzchniowy lub procentowy wyrównania.")
+    out={"adjustmentMode":mode}
     for k,d in defaults.items():
         n=values.get(k,d)
         if k=="adjustmentPercentBp":
@@ -446,11 +449,13 @@ def allocate(weights,total):
 
 
 def within_adjustment_limits(geo,ls,cfg):
-    """Both the absolute and relative limits apply to gains AND losses."""
+    """Apply only the selected limit, symmetrically for gains and losses."""
     if ls<=0:
         return False
     delta=abs(geo-ls)
-    return delta<=cfg["excess"] and delta*10000<=ls*cfg["adjustmentPercentBp"]
+    if cfg["adjustmentMode"]=="percent":
+        return delta*10000<=ls*cfg["adjustmentPercentBp"]
+    return delta<=cfg["excess"]
 
 
 def automatic_adjustment_blocked(detail,ls,cfg):
@@ -643,10 +648,12 @@ def reconcile(doc,index,entries,settings,source,*,equalized=()):
         adjustment_note=""
         if blocked:
             percent=f"{abs(diff)*100/ls:.2f}".replace(".",",")
-            abs_limit=f"{cfg['excess']/10000:.4f}".replace(".",",")
-            pct_limit=f"{cfg['adjustmentPercentBp']/100:.2f}".replace(".",",")
+            if cfg["adjustmentMode"]=="percent":
+                limit=f"{cfg['adjustmentPercentBp']/100:.2f}".replace(".",",")+"%"
+            else:
+                limit=f"{cfg['excess']/10000:.4f}".replace(".",",")+" ha"
             adjustment_note=(f"Nie wyrównano automatycznie. Różnica geometryczna: {percent}% Ls. "
-                             f"Przekroczono limit {abs_limit} ha lub {pct_limit}% "
+                             f"Przekroczono wybrany limit {limit} "
                              "(także po odrzuceniu przecięć poniżej minimum). "
                              "Rozliczenie pozostaje geometryczne, maksymalnie do pola działki.")
         method=("Wyrównano równą różnicą do Ls" if adjusted else

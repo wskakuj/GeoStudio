@@ -2110,25 +2110,41 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function reconSetBusy(value){
     state.reconBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
     for(const id of ["recon-close","recon-file","recon-file-pick",
-        "recon-force","recon-minimum","recon-small","recon-tolerance","recon-excess","recon-adjustment-percent","recon-calculate",
+        "recon-force","recon-minimum","recon-small","recon-tolerance","recon-adjustment-mode","recon-calculate",
         "recon-filter","recon-search","recon-overlay","recon-prev","recon-next","recon-locate","recon-missing-shortcut"])
       $(id).disabled=value;
+    reconAdjustmentLimitUI();
     $("recon-save").disabled=value||!reconCurrent();
     updateEditState(state.edit);notifyHost();
     if(state.inspectorTab==="reconciliation")renderReconSidebar();
   }
+  function reconAdjustmentLimitUI(){
+    const percent=$("recon-adjustment-mode").value==="percent";
+    for(const [id,active] of [["recon-excess",!percent],["recon-adjustment-percent",percent]]){
+      const input=$(id);
+      input.closest("label").hidden=!active;
+      input.disabled=state.reconBusy||!active;
+    }
+  }
   function reconSettings(){
-    const cfg={fallback:false,force:$("recon-force").checked};
-    for(const key of ["minimum","small","tolerance","excess"]){
+    const mode=$("recon-adjustment-mode").value;
+    if(mode!=="area"&&mode!=="percent")
+      throw Error("Wybierz limit wyrównania Ls.");
+    const cfg={fallback:false,force:$("recon-force").checked,adjustmentMode:mode};
+    const keys=["minimum","small","tolerance"];
+    if(mode==="area")keys.push("excess");
+    for(const key of keys){
       const input=$("recon-"+key),v=Number(input.value);
       if(!input.value||!input.checkValidity()||!Number.isFinite(v))
         throw Error("Nieprawidłowy próg: "+key);
       cfg[key]=Math.round(v*10000);
     }
-    const percent=$("recon-adjustment-percent"),v=Number(percent.value);
-    if(!percent.value||!percent.checkValidity()||!Number.isFinite(v))
-      throw Error("Nieprawidłowy limit procentowy wyrównania.");
-    cfg.adjustmentPercentBp=Math.round(v*100);
+    if(mode==="percent"){
+      const percent=$("recon-adjustment-percent"),v=Number(percent.value);
+      if(!percent.value||!percent.checkValidity()||!Number.isFinite(v))
+        throw Error("Nieprawidłowy limit procentowy wyrównania.");
+      cfg.adjustmentPercentBp=Math.round(v*100);
+    }
     return cfg;
   }
   async function calculateReconciliation(fromSidebar=false){
@@ -11773,8 +11789,8 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
   $("reconciliation-dialog").addEventListener("close",notifyHost);
   for(const id of ["recon-file","recon-force",
-      "recon-minimum","recon-small","recon-tolerance","recon-excess","recon-adjustment-percent"])
-    $(id).addEventListener("change",()=>{reconSourceUI();invalidateReconciliation("Zmieniono ewidencję lub zasady. Przelicz mapę ponownie.");
+      "recon-minimum","recon-small","recon-tolerance","recon-adjustment-mode","recon-excess","recon-adjustment-percent"])
+    $(id).addEventListener("change",()=>{reconAdjustmentLimitUI();reconSourceUI();invalidateReconciliation("Zmieniono ewidencję lub zasady. Przelicz mapę ponownie.");
       if(id!=="recon-file"&&state.completionReport)invalidateCompletion("Zmieniono zasady rozliczenia — przelicz kontrolę ponownie.");});
   for(const id of ["recon-filter","recon-search"])
     $(id).addEventListener("input",reconViewChanged);
