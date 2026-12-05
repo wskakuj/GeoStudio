@@ -3139,3 +3139,17 @@ body[data-theme] .right-panel .inspector-bottom {
 .recon-minimum-help summary svg {width:17px;height:17px;flex:0 0 auto;}
 .recon-minimum-help summary:focus-visible {outline:2px solid var(--ui-accent);outline-offset:3px;border-radius:4px;}
 .recon-minimum-help[open] p {margin:8px 0 0;padding:10px 12px;border:1px solid var(--ui-edge);background:var(--ui-surface-2);border-radius:8px;font-size:12px;line-height:1.5;color:var(--ui-ink);}
+
+
+/* Parcel registry popup; reuse the inspector's safe text-only registry cards. */
+.parcel-inventory-dialog {width:min(640px,calc(100% - 24px));max-height:calc(100dvh - 28px);overflow:auto;}
+.parcel-inventory-dialog .dialog-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--ui-edge);}
+.parcel-inventory-dialog .dialog-head h2 {margin:4px 0 0;font-size:18px;color:var(--ui-ink);}
+.parcel-inventory-body {padding:12px 16px 16px;background:var(--ui-surface);display:grid;gap:10px;}
+.parcel-inventory-card {min-width:0;padding:13px;border:1px solid var(--ui-edge);border-radius:9px;background:var(--ui-panel);}
+.parcel-inventory-card h3 {font-size:14px;color:var(--ui-ink);margin:0 0 8px;}
+.parcel-inventory-card .registry-note {font-size:12px;line-height:1.55;}
+.parcel-inventory-card .registry-note:empty {display:none;}
+.parcel-inventory-card .button {margin-top:7px;}
+#popup-inventory-content:not([hidden]) {display:grid;gap:10px;min-width:0;}
+#recon-delete-small {margin-top:9px;white-space:normal;}

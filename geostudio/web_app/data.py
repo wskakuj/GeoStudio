@@ -2785,6 +2785,39 @@ class PreviewWorkspace:
                     "createdIds": [self._object_id[id(self._doc.by_id[uid])] for uid in created],
                     "proposalIds": [item["id"] for item in canonical], "mergedSameA1": 0}
 
+    def small_division_candidates(self, document_token: str, revision: int, minimum: int) -> dict:
+        """Conservative whole-record cleanup; never cut a larger 5310 at a parcel boundary."""
+        from shapely.errors import GEOSException
+        with self._lock:
+            self._require_edit(document_token, revision)
+            if type(minimum) is not int or not 0 <= minimum <= 1000000:
+                raise ValueError("Nieprawidłowy próg powierzchni w m².")
+            ids, area, skipped = [], 0.0, 0
+            for entry in self._entries:
+                obj = entry.obj
+                if obj.code != "5310" or not obj.is_closed:
+                    continue
+                try:
+                    shape = geometry_of(obj)
+                    size = shape.area
+                    if not shape.is_valid or not isfinite(size) or size <= 0:
+                        skipped += 1
+                        continue
+                except (ValueError, GEOSException):
+                    skipped += 1
+                    continue
+                if size >= minimum - 1e-8:
+                    continue
+                if not obj.uid or self._uid_counts.get(obj.uid) != 1 or self._doc.by_id.get(obj.uid) is not obj:
+                    skipped += 1
+                    continue
+                ids.append(entry.fid)
+                area += size
+                if len(ids) > MAX_BULK_EDIT_OBJECTS:
+                    raise ValueError("Ponad 5000 wydzieleń. Zmniejsz próg.")
+            return {"documentToken":document_token,"revision":revision,
+                    "ids":ids,"count":len(ids),"areaM2":area,"skipped":skipped}
+
     def preview_object_operation(self, payload: dict, *,
                                  document_token: str, revision: int) -> dict:
         with self._lock:

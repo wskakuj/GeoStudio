@@ -187,7 +187,7 @@ class DocumentRegistry:
 
 class DocumentNativeBridge:
     """Only these existing, document-scoped operations reach the native picker."""
-    _ALLOWED = frozenset({"open_map", "open_raster", "open_libraries", "save_recovery",
+    _ALLOWED = frozenset({"open_map", "open_raster", "open_inventory", "open_libraries", "save_recovery",
                           "restore_recovery", "restore_saved_session", "save_map", "save_over_source",
                           "save_base_map", "save_baked_map", "save_tiled_export",
                           "save_generated_export"})
