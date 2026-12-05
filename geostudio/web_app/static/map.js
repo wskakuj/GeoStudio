@@ -2110,7 +2110,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function reconSetBusy(value){
     state.reconBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
     for(const id of ["recon-close","recon-file","recon-file-pick",
-        "recon-force","recon-minimum","recon-small","recon-tolerance","recon-adjustment-mode","recon-calculate",
+        "recon-force","recon-minimum","recon-adjustment-mode","recon-calculate",
         "recon-filter","recon-search","recon-overlay","recon-prev","recon-next","recon-locate","recon-missing-shortcut"])
       $(id).disabled=value;
     reconAdjustmentLimitUI();
@@ -2131,12 +2131,13 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(mode!=="area"&&mode!=="percent")
       throw Error("Wybierz limit wyrównania Ls.");
     const cfg={fallback:false,force:$("recon-force").checked,adjustmentMode:mode};
-    const keys=["minimum","small","tolerance"];
+    // The removed small/tolerance controls use the existing server defaults.
+    const keys=["minimum"];
     if(mode==="area")keys.push("excess");
     for(const key of keys){
       const input=$("recon-"+key),v=Number(input.value);
       if(!input.value||!input.checkValidity()||!Number.isFinite(v))
-        throw Error("Nieprawidłowy próg: "+key);
+        throw Error(key==="minimum"?"Nieprawidłowy próg za małych poligonów.":"Nieprawidłowy limit powierzchniowy wyrównania.");
       cfg[key]=Math.round(v*10000);
     }
     if(mode==="percent"){
@@ -11789,7 +11790,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
   $("reconciliation-dialog").addEventListener("close",notifyHost);
   for(const id of ["recon-file","recon-force",
-      "recon-minimum","recon-small","recon-tolerance","recon-adjustment-mode","recon-excess","recon-adjustment-percent"])
+      "recon-minimum","recon-adjustment-mode","recon-excess","recon-adjustment-percent"])
     $(id).addEventListener("change",()=>{reconAdjustmentLimitUI();reconSourceUI();invalidateReconciliation("Zmieniono ewidencję lub zasady. Przelicz mapę ponownie.");
       if(id!=="recon-file"&&state.completionReport)invalidateCompletion("Zmieniono zasady rozliczenia — przelicz kontrolę ponownie.");});
   for(const id of ["recon-filter","recon-search"])
@@ -12149,10 +12150,10 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     const button=$("inspector-tab-"+name);
     button.addEventListener("click",()=>setInspectorTab(name));
     button.addEventListener("keydown",event=>{
-      if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+      if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
       const visible=inspectorTabNames.filter(n=>!$("inspector-tab-"+n).hidden);
       const i=visible.indexOf(name),next=event.key==="Home"?0:event.key==="End"?visible.length-1:
-        (i+(event.key==="ArrowRight"?1:-1)+visible.length)%visible.length;
+        (i+(["ArrowRight","ArrowDown"].includes(event.key)?1:-1)+visible.length)%visible.length;
       event.preventDefault();event.stopPropagation();setInspectorTab(visible[next]);$("inspector-tab-"+visible[next]).focus();
     });
   }
