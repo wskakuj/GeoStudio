@@ -472,17 +472,27 @@
 
       <aside class="right-panel side-panel">
         <div class="panel-head">
-          <div><div class="eyebrow">AKTYWNY OBIEKT</div><h2>Inspektor</h2></div>
+          <div><div class="eyebrow">MAPA I OBIEKTY</div><h2>Inspektor</h2></div>
           <span class="read-only-pill">KOPIA ROBOCZA</span>
           <button type="button" id="panel-collapse-right" class="panel-collapse" title="Zwiń panel Inspektor" aria-pressed="false">›</button>
         </div>
           <div id="inspector-tabs" class="inspector-tabs" hidden role="tablist" aria-label="Zakładki inspektora">
-            <button type="button" id="inspector-tab-object" role="tab" aria-selected="true" aria-controls="inspector-pane-object">Obiekt</button>
-            <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden>Wydzielenia</button>
-            <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden>Ewidencja</button>
-            <button type="button" id="inspector-tab-reconciliation" role="tab" aria-selected="false" aria-controls="inspector-pane-reconciliation" tabindex="-1" hidden>Rozliczanie</button>
-            <button type="button" id="inspector-tab-compartments" role="tab" aria-selected="false" aria-controls="inspector-pane-compartments" tabindex="-1" hidden>Oddziały</button>
-            <button type="button" id="inspector-tab-completion" role="tab" aria-selected="false" aria-controls="inspector-pane-completion" tabindex="-1" hidden>Asystent</button>
+            <div class="inspector-nav-group" role="presentation">
+              <div class="inspector-nav-label" aria-hidden="true">Wybrany obiekt</div>
+              <div class="inspector-nav-items" role="presentation">
+                <button type="button" id="inspector-tab-object" role="tab" aria-selected="true" aria-controls="inspector-pane-object"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5zM9 9h6M9 13h6M9 17h3"/></svg>Obiekt</button>
+                <button type="button" id="inspector-tab-divisions" role="tab" aria-selected="false" aria-controls="inspector-pane-divisions" tabindex="-1" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5l8-2 10 5-2 11-9 2-7-6zM11 3l-1 18M3 15l7-4 11-3"/></svg>Wydzielenia</button>
+                <button type="button" id="inspector-tab-inventory" role="tab" aria-selected="false" aria-controls="inspector-pane-inventory" tabindex="-1" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16"/></svg>Ewidencja</button>
+              </div>
+            </div>
+            <div class="inspector-nav-group" role="presentation">
+              <div class="inspector-nav-label" aria-hidden="true">Narzędzia mapy</div>
+              <div class="inspector-nav-items" role="presentation">
+                <button type="button" id="inspector-tab-reconciliation" role="tab" aria-selected="false" aria-controls="inspector-pane-reconciliation" tabindex="-1" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h2m4 0h2M8 16h2m4 0h2"/></svg>Rozliczanie</button>
+                <button type="button" id="inspector-tab-compartments" role="tab" aria-selected="false" aria-controls="inspector-pane-compartments" tabindex="-1" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z"/></svg>Oddziały</button>
+                <button type="button" id="inspector-tab-completion" role="tab" aria-selected="false" aria-controls="inspector-pane-completion" tabindex="-1" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5v17h14V4h-4M9 3h6v4H9zM8 12l2 2 5-5M8 17h8"/></svg>Asystent</button>
+              </div>
+            </div>
           </div>
         <div id="inspector-empty" class="inspector-empty">
           <div class="inspector-symbol">⌖</div>
@@ -845,9 +855,7 @@
       <details class="recon-settings">
         <summary>Zaawansowane zasady rozliczenia — opcjonalne</summary>
         <div class="recon-inputs">
-          <label title="Przecięcia mniejsze niż ten próg nie są rozliczane.">Minimum przecięcia <input id="recon-minimum" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
-          <label title="Małe rozliczone pozycje są przenoszone do największej zachowanej pozycji tej działki.">Małe wydzielenia ≤ <input id="recon-small" type="number" min="0" max="100" step="0.0001" value="0.0040"></label>
-          <label title="Różnica w granicach tolerancji jest oznaczana jako zgodna.">Tolerancja porównania <input id="recon-tolerance" type="number" min="0" max="100" step="0.0001" value="0.0010"></label>
+          <label title="Minimalna powierzchnia uwzględniana w rozliczeniu.">Za małe poligony (ha) <input id="recon-minimum" type="number" min="0" max="100" step="0.0001" value="0.0010" aria-describedby="recon-minimum-explanation"></label>
           <label>Automatyczne wyrównanie Ls
             <select id="recon-adjustment-mode">
               <option value="area" selected>Według różnicy powierzchni (ha)</option>
@@ -857,7 +865,11 @@
           <label title="Maksymalna bezwzględna różnica powierzchni Ls (nadmiar lub niedobór), przy której wolno automatycznie wyrównać.">Limit wyrównania (ha) <input id="recon-excess" type="number" min="0" max="100" step="0.0001" value="0.1000"></label>
           <label hidden title="Maksymalna różnica w procentach powierzchni Ls z ewidencji.">Limit wyrównania (%) <input id="recon-adjustment-percent" type="number" min="0" max="100" step="0.01" value="10" disabled></label>
         </div>
-        <p class="select-explain">Minimum przecięcia, małe pozycje i tolerancja porównania podawane są w ha. Automatyczne wyrównanie Ls uwzględnia wyłącznie wybrany limit: powierzchniowy (domyślnie 0,1000 ha) albo procentowy (domyślnie 10% Ls z ewidencji), zarówno dla nadmiaru, jak i niedoboru. Po przekroczeniu wybranego limitu rozliczenie zachowuje pole geometryczne (maksymalnie do pola działki). Wymuszenie lub ręczne wyrównanie wybranej działki nadal jest możliwe. Surowa geometria pozostaje bez zmian; rozliczenie ma dokładność 0,0001 ha. Małe pozycje przenoszone są do największej zachowanej pozycji tej samej działki.</p>
+        <details class="recon-minimum-help">
+          <summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>Co oznacza „Za małe poligony”?</summary>
+          <p id="recon-minimum-explanation">Poligony 5310 lub ich fragmenty w granicach działki o powierzchni mniejszej niż ustawiony próg nie są uwzględniane w rozliczeniu. Przykład: przy 0,0010 ha (10 m²) fragment o powierzchni 8 m² jest pomijany. Sam próg nie usuwa poligonów z mapy.</p>
+        </details>
+        <p class="select-explain">Automatyczne wyrównanie Ls uwzględnia wyłącznie wybrany limit (ha lub % Ls z ewidencji), zarówno dla nadmiaru, jak i niedoboru. Po przekroczeniu limitu rozliczenie zachowuje pole geometryczne, maksymalnie do pola działki. Ręczne lub wymuszone wyrównanie nadal jest możliwe.</p>
       </details>
       <p id="recon-status" class="select-preview" role="status" aria-live="polite">Wybierz ewidencję i rozlicz aktywną mapę.</p>
       <div id="recon-results" hidden>
