@@ -35,6 +35,10 @@
           <span id="dirty-marker" class="document-meta" role="status">Oryginał chroniony</span>
         </div>
       </div>
+      <div id="header-inventory" class="header-inventory" hidden role="status" aria-label="Wczytana ewidencja">
+        <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/></svg>
+        <div class="header-document"><span id="header-inventory-name"></span><span class="header-inventory-caption">Ewidencja wczytana</span></div>
+      </div>
       <div class="header-actions">
                 
         <div class="header-action-group header-preferences" role="group" aria-label="Ustawienia interfejsu">
@@ -66,6 +70,8 @@
         <button id="btn-focus" class="top-icon header-control focus-control" title="Skupienie (Focus): schowaj panele i wstążkę, powiększ mapę — skrót F11" aria-pressed="false"><svg class="soft3d-icon header-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-66" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8ff2d6"/><stop offset=".55" stop-color="#17a184"/><stop offset="1" stop-color="#0c6753"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#0c6753"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-66)" stroke="#0c6753" stroke-width=".6"/><g fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 13V9h4M27 9h4v4M31 27v4h-4M13 31H9v-4"/></g></svg><kbd>Focus</kbd></button>
 
           <button id="btn-export" class="button export header-control" disabled title="Zapisz MAP z rzeczywistymi wycięciami automatycznie, z plikiem odtworzenia oryginału"><svg class="soft3d-icon header-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-57" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7ef0c0"/><stop offset=".55" stop-color="#17a673"/><stop offset="1" stop-color="#0b6b4c"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#0b6b4c"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-57)" stroke="#0b6b4c" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h10l4 4v12H4z"/><path d="M7 4v5h6V4M7 20v-5h8v5"/></g></g></svg><span id="btn-export-label">Zapisz kopię mapy</span></button>
+          <input type="file" id="header-inventory-file" accept=".xls,.xlsx" hidden>
+          <button id="btn-inventory" type="button" class="button ghost header-control" disabled title="Wczytaj ewidencję gruntów Excel bez rozliczania" aria-label="Wczytaj ewidencję Excel"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/></svg><span>Wczytaj ewidencję</span></button>
           <button id="btn-open" class="button primary header-control"><svg class="soft3d-icon header-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="gs-soft3d-6" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#77b7ff"/><stop offset=".55" stop-color="#2876db"/><stop offset="1" stop-color="#184a9c"/></linearGradient></defs><ellipse cx="20" cy="36.5" rx="15" ry="2" fill="#101827" opacity=".18"/><rect x="3" y="6" width="34" height="30" rx="9" fill="#184a9c"/><rect x="3" y="2" width="34" height="30" rx="9" fill="url(#gs-soft3d-6)" stroke="#184a9c" stroke-width=".6"/><path d="M6 11Q6 5 12 5h16" stroke="#fff" stroke-opacity=".4" stroke-width="1.35" fill="none" stroke-linecap="round"/><g transform="translate(8 5)"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 7h16l3 3-3 10H3Z"/></g></g></svg><span>Otwórz MAP</span></button>
         </div>
       </div>
@@ -834,16 +840,17 @@
   </dialog>
   <dialog id="parcel-inventory-dialog" class="advanced-select-dialog bulk-dialog parcel-inventory-dialog" aria-labelledby="parcel-inventory-title">
     <div class="dialog-head">
-      <div><div class="eyebrow">EWIDENCJA GRUNTÓW</div><h2 id="parcel-inventory-title">Ewidencja działki</h2></div>
-      <button type="button" class="button ghost" id="parcel-inventory-close" aria-label="Zamknij ewidencję działki">Zamknij</button>
+      <div class="floating-dialog-handle" tabindex="0" aria-label="Przesuń okno ewidencji; użyj myszy lub strzałek" title="Przeciągnij, aby przesunąć okno"><h2 id="parcel-inventory-title">Ewidencja działki</h2></div>
+      <button type="button" class="button ghost" id="parcel-inventory-close" aria-label="Zamknij ewidencję działki" title="Zamknij">×</button>
     </div>
     <div class="parcel-inventory-body">
-      <section class="parcel-inventory-card">
+      <section id="popup-inventory-import" class="parcel-inventory-card">
         <p id="popup-inventory-source" class="registry-note" role="status" aria-live="polite"></p>
         <input type="file" id="popup-inventory-file" accept=".xls,.xlsx" hidden>
         <button type="button" id="popup-inventory-load" class="button primary">Wczytaj Excel</button>
-        <p id="popup-inventory-message" class="registry-note" role="status" aria-live="polite"></p>
       </section>
+      <p id="popup-inventory-message" class="registry-note popup-inventory-feedback" role="status" aria-live="polite"></p>
+      <p id="popup-inventory-query-status" class="registry-note popup-inventory-feedback" role="status" aria-live="polite"></p>
       <div id="popup-inventory-content" hidden>
         <section class="parcel-inventory-card"><h3>Dane działki</h3><div id="popup-inventory-summary"></div><p id="popup-inventory-note" class="registry-note"></p></section>
         <section class="parcel-inventory-card"><h3>Właściciele i udziały</h3><div id="popup-inventory-owners" class="registry-people"></div></section>

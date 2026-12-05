@@ -78,12 +78,20 @@ def test_dispatcher_respects_remap_and_calibration_context():
 const fs=require("node:fs"),assert=require("node:assert/strict");
 const text=fs.readFileSync(process.argv[1],"utf8");
 const catalog=text.slice(text.indexOf("  const shortcutCatalog="),text.indexOf("  const commands = ["));
-const start=text.indexOf('  document.addEventListener("keydown",ev=>{\n    if($("literowanie-dialog")?.open||$("val-dialog")?.open||$("reconciliation-dialog")?.open)return;\n    const attributeDialog');
+// Anchor at the dispatcher body instead of requiring its first guard verbatim.
+const dispatch=text.indexOf("    const attributeDialog=drawingAttributesOpen();");
+assert.ok(dispatch>=0);
+const start=text.lastIndexOf('  document.addEventListener("keydown",ev=>{',dispatch);
 const end=text.indexOf("  const toolbar=",start);
 assert.ok(start>=0&&end>start);
 const calls=[];
-let handler;
-const document={querySelector:()=>null,addEventListener:(name,fn)=>{handler=fn;}};
+let handler,parcelOpen=false;
+const parcelPopup={id:"parcel-inventory-dialog",open:true};
+const document={
+ querySelector:selector=>parcelOpen&&selector.startsWith("dialog[open]")&&
+   !selector.includes(":not(.parcel-inventory-dialog)")?parcelPopup:null,
+ addEventListener:(name,fn)=>{handler=fn;}
+};
 const window={getSelection:()=>({toString:()=>""})};
 const state={edit:{documentToken:"map"},meta:{},tool:"select",editBusy:false,detail:{},selectedVertex:null,
   mapClipboard:{token:"map"}};
@@ -120,6 +128,16 @@ key("F10");assert.deepEqual(calls.splice(0),["raster-gcp-delete-selected"]);
 key("F11");key("Backspace");assert.deepEqual(calls.splice(0),[]);
 gcpView.open=false;
 key("F10");assert.deepEqual(calls.splice(0),["deleteObjects"]);
+// A modeless registry does not block map shortcuts when the map has focus.
+parcelOpen=true;
+key("F8");assert.deepEqual(calls.splice(0),["copyMapSelection"]);
+key("F10");assert.deepEqual(calls.splice(0),["deleteObjects"]);
+// Focus within the registry must never dispatch a destructive map shortcut.
+const insideParcel={closest:selector=>selector.includes("#parcel-inventory-dialog")?parcelPopup:null,
+ isContentEditable:false};
+key("F10",{target:insideParcel});assert.deepEqual(calls.splice(0),[]);
+key("F8",{target:insideParcel});assert.deepEqual(calls.splice(0),[]);
+parcelOpen=false;
 state.editBusy=true;key("F10");assert.deepEqual(calls.splice(0),[]);
 state.drag={};key("Escape");assert.deepEqual(calls.splice(0),["resetTransientDrags","inform"]);
 assert.equal(state.editBusy,true);
