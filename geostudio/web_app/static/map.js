@@ -143,11 +143,11 @@
   }
   function shortcutTyping(event){
     return /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName||"")||
-      !!event.target?.closest?.("input,textarea,select,[contenteditable=true]")||
+      !!event.target?.closest?.("input,textarea,select,[contenteditable=true],#parcel-inventory-dialog")||
       !!event.target?.isContentEditable;
   }
   function shortcutModalOpen(){
-    return !!document.querySelector("dialog[open]:not(.raster-visual-dialog)");
+    return !!document.querySelector("dialog[open]:not(.raster-visual-dialog):not(.parcel-inventory-dialog)");
   }
   function shortcutReserved(key){
     return ["Alt+F4","Alt+Escape","Ctrl+Alt+Delete","Ctrl+Escape","Ctrl+Shift+Escape"].includes(key);
@@ -253,7 +253,7 @@
       // Do not display registry details for a previous revision or reused fID.
       if(typeof state.inventoryRequest==="number")clearInventoryView();
       const parcelPopup=$("parcel-inventory-dialog");
-      if(parcelPopup?.open&&!state.inventoryBusy)parcelPopup.close();
+      if(parcelPopup?.open&&(!state.inventoryBusy||state.edit.documentToken!==status.documentToken))parcelPopup.close();
       if(state.reconAutoConfig?.documentToken===status.documentToken&&
          state.edit.documentToken===status.documentToken){
         markReconForRefresh();
@@ -265,6 +265,7 @@
       if(state.blockRectPicking)cancelBlockRectangle();
       if($("recon-file"))$("recon-file").value="";
       if($("inspector-inventory-file"))$("inspector-inventory-file").value="";
+      for(const id of ["header-inventory-file","popup-inventory-file"])if($(id))$(id).value="";
       state.inventoryName="";state.inventoryCount=0;
       state.legalOwnership=null;state.legalOwnerFids.clear();state.legalOwnerVisible=true;
       renderLegalOwnership();
@@ -313,6 +314,7 @@
       if($(id))$(id).disabled=state.editBusy||!state.meta;
     }
     $("btn-export").disabled=state.editBusy||!state.meta;
+    if(typeof renderInventoryHeader==="function")renderInventoryHeader();
     $("btn-layout").disabled=state.editBusy||!state.meta;
     const baked=$("tool-export-baked");
     if(baked)baked.disabled=state.editBusy||!state.meta;
@@ -467,11 +469,11 @@
         !$("inspector-edit").hidden||quickSession?.kind==="edit"),
       busy:pickerBusy||nativePending>0||state.editBusy||recoveryBusy||state.auditBusy||
         !$("loading-overlay").hidden||
-        !!document.querySelector("dialog[open]"),
+        !!document.querySelector("dialog[open]:not(.parcel-inventory-dialog)"),
       busyReasons:{pickerBusy,nativePending,editBusy:!!state.editBusy,
         recoveryBusy,auditBusy:!!state.auditBusy,
         overlay:!$("loading-overlay").hidden,
-        dialog:(document.querySelector("dialog[open]")||{}).id||""}};
+        dialog:(document.querySelector("dialog[open]:not(.parcel-inventory-dialog)")||{}).id||""}};
   }
   function notifyHost(){
     host()?.status(documentId,editorStatus());
@@ -1793,7 +1795,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!state.meta||!state.edit||state.editBusy){
       inform("Najpierw otwórz mapę GEO-MAP.",true);return;
     }
-    if(document.querySelector("dialog[open]"))return;
+    if(document.querySelector("dialog[open]:not(.parcel-inventory-dialog)"))return;
     $("literowanie-map").textContent="Aktywna mapa: "+state.meta.name+
       ". Zakres: wszystkie wydzielenia 5310, także poza widocznym obszarem. "+
       "Brakujące numery zostaną ustalone z oddziałów 5214. Ctrl+Z cofa całą operację.";
@@ -2068,6 +2070,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.reconciliation=report;state.reconAutoError=null;
     state.inventoryName=report.inventoryName||state.inventoryName;
     state.inventoryCount=report.inventoryCount??state.inventoryCount;
+    if(typeof renderInventoryHeader==="function")renderInventoryHeader();
     if(report.legalOwnership)installLegalOwnership(report.legalOwnership);
     state.reconByFid.clear();
     for(const row of report.rows)for(const id of row.fids)state.reconByFid.set(id,row);
@@ -2084,7 +2087,19 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(detail&&state.inspectorTab==="inventory")refreshInspectorInventory();
     requestDraw();
   }
+  function renderInventoryHeader(){
+    const name=state.inventoryName||"",loaded=!!name;
+    const chip=$("header-inventory"),label=$("header-inventory-name"),button=$("btn-inventory");
+    if(chip){chip.hidden=!loaded;chip.title=loaded?"Ewidencja: "+name:"";}
+    if(label){label.textContent=name;label.title=name;}
+    if(button)button.disabled=!!state.editBusy||!state.meta||!state.edit;
+    const load=$("inspector-inventory-load");
+    if(load)load.hidden=loaded;
+    const section=$("popup-inventory-import");
+    if(section)section.hidden=loaded;
+  }
   function reconSourceUI(){
+    renderInventoryHeader();
     const file=$("recon-file").files[0],loaded=!!state.inventoryName;
     $("recon-inventory-card").dataset.loaded=String(loaded);
     $("recon-inventory-icon").textContent=loaded?"✓":"▤";
@@ -2099,7 +2114,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.inspectorTab==="reconciliation")renderReconSidebar();
   }
   function openReconciliation(){
-    if(state.editBusy||document.querySelector("dialog[open]"))return;
+    if(state.editBusy||document.querySelector("dialog[open]:not(.parcel-inventory-dialog)"))return;
     if(!state.meta||!state.edit){inform("Najpierw otwórz mapę.",true);return;}
     $("recon-map").textContent="Aktywna mapa: "+state.meta.name+" · dane lokalne, bez modyfikowania MAP.";
     reconSourceUI();
@@ -2656,7 +2671,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   function openValDialog(){openSettlementDialog("val");}
   function openExcelDialog(){openSettlementDialog("xlsx");}
   function openSettlementDialog(format){
-    if(state.editBusy||document.querySelector("dialog[open]"))return;
+    if(state.editBusy||document.querySelector("dialog[open]:not(.parcel-inventory-dialog)"))return;
     if(!state.meta||!state.edit){inform("Najpierw otwórz mapę GEO-MAP.",true);return;}
     settlementFormat=format;
     const label=format==="xlsx"?"Excel":"VAL";
@@ -3505,6 +3520,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     }
     floatingWindows.calibration=GeoStudioFloatingDialog.attach($("raster-visual-dialog"),
       {onGeometry:resizeGcpCanvas});
+    floatingWindows.inventory=GeoStudioFloatingDialog.attach($("parcel-inventory-dialog"));
     if(window.ResizeObserver)new ResizeObserver(resizeGcpCanvas).observe($("raster-gcp-canvas"));
   }
   function finishDrawPolygon() {
@@ -9708,7 +9724,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     for(const id of ["inspector-inventory-source","inspector-inventory-note","inspector-inventory-message"]){
       const el=$(id);if(el)el.textContent="";
     }
-    const clear=$("inspector-inventory-clear");if(clear)clear.hidden=true;
+    const clear=$("inspector-inventory-clear");if(clear)clear.hidden=!state.inventoryName;
+    const load=$("inspector-inventory-load");if(load)load.hidden=!!state.inventoryName;
   }
   function setInspectorTab(tab,refresh=true){
     if(!inspectorTabNames.includes(tab))tab="object";
@@ -9780,11 +9797,16 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     source.textContent=data.inventoryCount?
       "Wczytano: "+data.inventoryName+" · "+display(data.inventoryCount)+" działek.":
       "Wczytaj ewidencję Excel (.xls lub .xlsx).";
-    if(prefix==="inspector")$("inspector-inventory-clear").hidden=!data.inventoryCount;
+    if(prefix==="inspector"){
+      $("inspector-inventory-clear").hidden=!data.inventoryCount;
+      $("inspector-inventory-load").hidden=!!data.inventoryCount;
+    }else if(prefix==="popup"){
+      field("import").hidden=!!data.inventoryCount;
+    }
     summary.replaceChildren();uses.replaceChildren();
-    registryLine(summary,"Numer działki",data.number||"—");
+    if(prefix!=="popup"||!data.number)registryLine(summary,"Numer działki",data.number||"—");
     if(data.register)registryLine(summary,"Jednostka rejestrowa",data.register);
-    registryLine(summary,"Źródło danych",data.source||"Brak");
+    if(prefix!=="popup"||data.source!=="Excel")registryLine(summary,"Źródło danych",data.source||"Brak");
     registryLine(summary,"Powierzchnia ewidencyjna",registryHa(data.fieldM2));
     registryLine(summary,"Ls ewidencyjne",registryHa(data.lsM2));
     field("note").textContent=data.note||"";
@@ -9825,32 +9847,37 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     const current=()=>dialog.open&&popupInventorySerial===serial&&popupInventoryFid===fid&&
       request.documentToken===state.edit?.documentToken&&request.revision===state.edit?.revision;
     $("popup-inventory-content").hidden=true;
+    $("popup-inventory-import").hidden=!!state.inventoryName;
     for(const suffix of ["summary","owners","holders","uses"])$("popup-inventory-"+suffix).replaceChildren();
-    $("popup-inventory-source").textContent="Odczytywanie ewidencji działki…";
+    $("popup-inventory-query-status").textContent="Odczytywanie ewidencji działki…";
+    $("popup-inventory-source").textContent="Wczytaj ewidencję Excel (.xls lub .xlsx).";
     try{
       const data=await api("/api/settlement/inventory/parcel/"+encodeURIComponent(fid)+"?"+new URLSearchParams(request));
       if(!current()||data.id!==fid||data.documentToken!==request.documentToken||data.revision!==request.revision)return;
       $("parcel-inventory-title").textContent="Ewidencja działki"+(data.number?" "+data.number:"");
+      $("popup-inventory-query-status").textContent="";
       renderInspectorInventory(data,"popup");
-    }catch(error){if(current())$("popup-inventory-source").textContent="Nie można odczytać ewidencji: "+error.message;}
+    }catch(error){if(current())$("popup-inventory-query-status").textContent="Nie można odczytać ewidencji: "+error.message;}
   }
   function showParcelInventoryPopup(fid){
     const dialog=$("parcel-inventory-dialog");
-    if(state.editBusy||document.querySelector("dialog[open]")||state.detail?.id!==fid||state.detail?.code!=="5216")return;
+    if(state.editBusy||document.querySelector("dialog[open]:not(.parcel-inventory-dialog)")||state.detail?.id!==fid||state.detail?.code!=="5216")return;
     $("parcel-inventory-title").textContent="Ewidencja działki";
     $("popup-inventory-content").hidden=true;$("popup-inventory-message").textContent="";
-    dialog.showModal();notifyHost();refreshParcelInventoryPopup(fid);
+    $("popup-inventory-import").hidden=!!state.inventoryName;
+    floatingWindows.inventory.show();notifyHost();refreshParcelInventoryPopup(fid);
   }
-  function chooseParcelInventory(){
+  function chooseParcelInventory(event){
     if(state.editBusy||state.inventoryBusy||!state.edit)return;
     if(nativeAPI()?.open_inventory){changeInspectorInventory(null,true);return;}
-    const input=$($("parcel-inventory-dialog").open?"popup-inventory-file":
+    const input=$(event?.currentTarget?.id==="btn-inventory"?"header-inventory-file":
+      event?.currentTarget?.id==="popup-inventory-load"?"popup-inventory-file":
       $("reconciliation-dialog").open?"recon-file":"inspector-inventory-file");
     input.value="";input.click();
   }
   function registryBusy(value){
     state.inventoryBusy=value;state.editBusy=value;state.editBusySince=value?Date.now():0;
-    for(const id of ["inspector-inventory-load","inspector-inventory-clear","inspector-inventory-file","recon-file-pick","recon-calculate","recon-close","recon-delete-small","popup-inventory-load","parcel-inventory-close"]){
+    for(const id of ["btn-inventory","header-inventory-file","inspector-inventory-load","inspector-inventory-clear","inspector-inventory-file","recon-file-pick","recon-calculate","recon-close","recon-delete-small","popup-inventory-load","popup-inventory-file","parcel-inventory-close"]){
       const el=$(id);if(el)el.disabled=value;
     }
     updateEditState(state.edit);notifyHost();
@@ -9859,7 +9886,11 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.inventoryBusy||state.editBusy||!state.edit)return;
     const loading=!!file||native;
     if(file&&(!/\.xlsx?$/i.test(file.name)||file.size>16*1024*1024)){
-      $("inspector-inventory-message").textContent="Wybierz plik XLS lub XLSX do 16 MB.";return;
+      const message="Wybierz plik XLS lub XLSX do 16 MB.";
+      $("inspector-inventory-message").textContent=message;
+      if($("parcel-inventory-dialog").open)$("popup-inventory-message").textContent=message;
+      if($("reconciliation-dialog").open)$("recon-status").textContent=message;
+      inform(message,true);return;
     }
     if(!loading&&!window.confirm("Odłączyć ewidencję Excel i usunąć jej dane z pamięci tej mapy?"))return;
     const request=editRequestBody();
@@ -9892,8 +9923,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         $("inspector-inventory-message").textContent=status;
         if(status){
           $("recon-status").textContent=status;
-          if(popup.open)$("popup-inventory-message").textContent=status;
-          if(!popup.open&&!$("reconciliation-dialog").open)inform(status,status.startsWith("Nie można"));
+          const error=status.startsWith("Nie można");
+          if(popup.open)$("popup-inventory-message").textContent=error?status:"";
+          if(!$("reconciliation-dialog").open)inform(status,error);
         }
         if(popup.open&&popupInventoryFid)refreshParcelInventoryPopup(popupInventoryFid);
         reconSourceUI();
@@ -11542,10 +11574,11 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
 
   document.addEventListener("keydown",ev=>{
+    if(ev.target?.closest?.("#parcel-inventory-dialog"))return;
     if($("literowanie-dialog")?.open||$("val-dialog")?.open||$("reconciliation-dialog")?.open)return;
     const attributeDialog=drawingAttributesOpen();
     if(attributeDialog){
-      if(document.querySelector("dialog[open]:not(.drawing-attributes-dialog):not(.raster-visual-dialog)"))return;
+      if(document.querySelector("dialog[open]:not(.drawing-attributes-dialog):not(.raster-visual-dialog):not(.parcel-inventory-dialog)"))return;
       if(ev.key==="Escape"&&!ev.isComposing){
         ev.preventDefault();closeDrawingAttributes();
       }else if(ev.key==="Enter"&&!ev.isComposing&&!ev.repeat&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey&&
@@ -11557,7 +11590,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       // shortcuts must not change the pending sketch while entering A1.
       return;
     }
-    if(activeTrace && !document.querySelector("dialog[open]")){
+    if(activeTrace && !document.querySelector("dialog[open]:not(.parcel-inventory-dialog)")){
       if(ev.key==="Escape"){ev.preventDefault();activeTrace.close();}
       else if(ev.key==="Enter"&&!ev.isComposing&&!ev.repeat&&
               (ev.target===document.body||ev.target===canvas||ev.target.matches(".trace-map-overlay,.trace-a1,.trace-save"))){
@@ -11575,7 +11608,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     }
     if(matchShortcut(ev,"cancel")&&typing&&
        ev.target.closest("#inspector-pane-compartments,#inspector-pane-reconciliation")&&
-       !document.querySelector("dialog[open]")){
+       !document.querySelector("dialog[open]:not(.parcel-inventory-dialog)")){
       ev.preventDefault();clearPanelSelections();clearAdvancedSelection();return;
     }
     if(ev.defaultPrevented||shortcutModalOpen()||typing||ev.target.isContentEditable)return;
@@ -11855,12 +11888,26 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   for(const id of ["move-dx","move-dy","move-detach","move-snap"])
     $(id).addEventListener("input",invalidateMovePreview);
   link("recon-close",()=>{if(!state.reconBusy)$("reconciliation-dialog").close();});
+  link("btn-inventory",chooseParcelInventory);
   link("recon-file-pick",chooseParcelInventory);
   link("recon-delete-small",deleteSmallDivisions);
   link("popup-inventory-load",chooseParcelInventory);
-  link("parcel-inventory-close",()=>{if(!state.inventoryBusy)$("parcel-inventory-dialog").close();});
+  link("parcel-inventory-close",()=>{if(!state.inventoryBusy)floatingWindows.inventory.close();});
   $("parcel-inventory-dialog").addEventListener("cancel",ev=>{if(state.inventoryBusy)ev.preventDefault();});
-  $("parcel-inventory-dialog").addEventListener("close",()=>{popupInventoryFid=null;popupInventorySerial++;$("popup-inventory-content").hidden=true;notifyHost();});
+  $("parcel-inventory-dialog").addEventListener("keydown",ev=>{
+    if(ev.key==="Escape"&&!ev.isComposing){
+      ev.preventDefault();ev.stopPropagation();
+      if(!state.inventoryBusy)floatingWindows.inventory.close();
+    }
+  });
+  $("parcel-inventory-dialog").addEventListener("close",()=>{
+    if($("parcel-inventory-dialog").open)return;
+    popupInventoryFid=null;popupInventorySerial++;
+    $("popup-inventory-content").hidden=true;
+    for(const suffix of ["summary","owners","holders","uses"])$("popup-inventory-"+suffix).replaceChildren();
+    $("popup-inventory-message").textContent="";$("popup-inventory-query-status").textContent="";
+    notifyHost();
+  });
   link("recon-calculate",()=>calculateReconciliation());
   link("recon-side-open",openReconciliation);
   link("recon-side-calculate",()=>calculateReconciliation(true));
@@ -12248,7 +12295,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     });
   }
   link("inspector-inventory-load",chooseParcelInventory);
-  for(const id of ["inspector-inventory-file","recon-file","popup-inventory-file"])
+  for(const id of ["header-inventory-file","inspector-inventory-file","recon-file","popup-inventory-file"])
     $(id).addEventListener("change",()=>{
       const file=$(id).files[0];$(id).value="";
       if(file)changeInspectorInventory(file);
