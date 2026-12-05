@@ -1052,6 +1052,15 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError,TypeError) as exc:
             raise HTTPException(400,str(exc)) from exc
 
+    @app.get("/api/settlement/small-divisions")
+    async def small_divisions(documentToken: str, revision: int, minimum: int):
+        try:
+            return await run_in_threadpool(state.small_division_candidates, documentToken, revision, minimum)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.post("/api/objects/preview")
     async def objects_preview(request: Request):
         payload = await edit_payload(request, 256 * 1024)

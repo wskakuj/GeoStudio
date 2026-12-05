@@ -77,6 +77,10 @@ def read_last_raster_directory(settings: Path) -> str:
     return _read_last_directory(settings, "last_raster_directory")
 
 
+def read_last_inventory_directory(settings: Path) -> str:
+    return _read_last_directory(settings, "last_inventory_directory")
+
+
 _PREFERENCES_LOCK = RLock()
 _HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -121,6 +125,11 @@ def save_last_map_directory(settings: Path, directory: Path) -> None:
 def save_last_raster_directory(settings: Path, directory: Path) -> None:
     if directory.is_dir():
         _save_preferences(settings, {"last_raster_directory": str(directory)})
+
+
+def save_last_inventory_directory(settings: Path, directory: Path) -> None:
+    if directory.is_dir():
+        _save_preferences(settings, {"last_inventory_directory": str(directory)})
 
 
 def _valid_number_size(size):
@@ -516,6 +525,34 @@ class NativeMapPicker:
         # change this independent, per-user preference.
         try:
             save_last_raster_directory(self._settings, chosen.parent)
+        except OSError:
+            pass
+        return result
+
+    def open_inventory(self, document_token: str, revision: int) -> dict:
+        """Import a user-picked workbook; save its directory only on success."""
+        from .reconciliation import MAX_INVENTORY_BYTES
+        directory = read_last_inventory_directory(self._settings)
+        if not directory and self._source_path and self._source_path.parent.is_dir():
+            directory = str(self._source_path.parent)
+        filename = run_dialog(
+            "open", title="GeoStudio — Wczytaj ewidencję Excel",
+            initialdir=directory or read_last_map_directory(self._settings) or str(Path.home()),
+            filetypes=(("Ewidencja Excel", "*.xls *.xlsx"),),
+        )
+        if not filename:
+            return {"cancelled": True}
+        chosen = Path(filename).resolve()
+        if chosen.suffix.casefold() not in (".xls", ".xlsx") or not chosen.is_file():
+            raise ValueError("Wybierz plik ewidencji XLS lub XLSX.")
+        with chosen.open("rb") as stream:
+            raw = stream.read(MAX_INVENTORY_BYTES + 1)
+        if not 0 < len(raw) <= MAX_INVENTORY_BYTES:
+            raise ValueError("Plik ewidencji jest pusty lub przekracza 16 MB.")
+        result = self._workspace.import_parcel_inventory(
+            document_token, revision, raw, "m2", chosen.name)
+        try:
+            save_last_inventory_directory(self._settings, chosen.parent)
         except OSError:
             pass
         return result
