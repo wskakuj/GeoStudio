@@ -257,7 +257,7 @@
           <section id="legal-owner-panel" class="legal-owner-panel" hidden aria-label="Własność działek z ewidencji">
             <label class="legal-owner-label"><input type="checkbox" id="legal-owner-toggle" checked><span class="legal-owner-swatch" aria-hidden="true"></span><span>Osoby prawne i instytucje</span><strong id="legal-owner-count">0</strong></label>
             <p id="legal-owner-note" class="legal-owner-note" role="status"></p>
-            <p class="legal-owner-note">Czerwone działki · po wczytaniu ewidencji wydzielenia 5310 są z nich wycinane. Ctrl+Z cofa wycięcie.</p>
+            <p class="legal-owner-note">Po wczytaniu ewidencji czerwone wypełnienia są zapisywane w MAP, a wydzielenia 5310 są wycinane. Przełącznik dotyczy nakładki kontrolnej, nie zapisanych kolorów. Ctrl+Z cofa zmiany.</p>
           </section>
           <div id="layers-list" class="layers-list">
             <div class="panel-placeholder">
@@ -688,6 +688,16 @@
             </div>
           </div>
           <div id="inspector-pane-object" class="inspector-tab-pane" role="tabpanel" aria-labelledby="inspector-tab-object">
+          <div class="inspector-section inspector-line-card" id="inspector-fill-section" hidden>
+            <div class="inspector-section-heading"><h3>Wypełnienie</h3></div>
+            <label class="inspector-line-label" for="inspector-fill-color">Kolor poligonu</label>
+            <div class="inspector-line-code-row">
+              <input id="inspector-fill-color" type="color" value="#e00000" aria-label="Kolor wypełnienia poligonu">
+              <button type="button" class="button primary" id="inspector-fill-apply">Zastosuj</button>
+            </div>
+            <button type="button" class="button ghost" id="inspector-fill-clear">Usuń własny kolor</button>
+            <p class="inspector-line-note" id="inspector-fill-note">Kolor zapisywany w MAP. Ctrl+Z cofa.</p>
+          </div>
           <div class="inspector-section inspector-line-card" id="inspector-line-code-section" hidden>
             <div class="inspector-line-heading">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7H4v10h4M16 7h4v10h-4M13 5l-2 14"/></svg>
