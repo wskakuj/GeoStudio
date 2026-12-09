@@ -63,14 +63,24 @@ def test_missing_inventory_not_green_and_exact_balance_without_mutation():
     groups=scan()
     assert groups["missing"]["status"]=="unavailable"
     assert groups["balance"]["status"]=="unavailable"
-    assert set(groups)=={"letters","missing","balance","registry"}
+    assert {key:group["title"] for key,group in groups.items()}=={
+        "letters":"Literowanie wydzieleń",
+        "missing":"Niewkreślone lasy",
+        "balance":"Zgodność powierzchni z ewidencją",
+        "registry":"Brak ewidencji działki",
+    }
     w.import_parcel_inventory(token,revision,wb,"m2","Test.xlsx")
     groups=scan()
     assert groups["missing"]["count"]==1
     assert groups["missing"]["issues"][0]["ids"]==["f0"]
+    assert groups["missing"]["issues"][0]["title"]=="Działka 1"
+    assert groups["missing"]["issues"][0]["description"]=="Las niewkreślony. Ls w ewidencji: 0,0080 ha."
     assert groups["balance"]["count"]==1
     assert groups["balance"]["issues"][0]["ids"]==["f2"]
     assert groups["balance"]["issues"][0]["deltaM2"]==101
+    assert groups["balance"]["issues"][0]["settledM2"]==101
+    assert groups["balance"]["issues"][0]["lsM2"]==0
+    assert groups["balance"]["issues"][0]["limitM2"]==100
     assert "Synthetic" not in str(groups)
     assert w._reconciliation is None
     assert not w.editing_status()["dirty"]
@@ -112,4 +122,14 @@ def test_ui_wiring_and_settings():
     assert 'report.inventoryGeneration===(state.legalOwnership?.generation??0)' in js
     assert 'id="completion-check-' not in html
     assert '<option value="combined">' not in html
-    assert "Niewkreślone lasy" in html
+    # Category labels are generated from the API groups, not a duplicate select.
+    assert 'label.textContent=group.title' in js
+    assert '$("completion-category").textContent=report.groups.find(g=>g.key===state.completionGroup)?.title' in js
+
+    assert 'id="completion-filter"' not in html and 'id="completion-pending"' not in html
+    assert 'id="completion-metrics"' in html
+    assert 'state.completionGroup=group.key' in js
+    assert 'id="recon-side-force"' in html
+    assert '$("recon-side-force").checked=$("recon-force").checked' in js
+    assert '$("recon-force").checked=$("recon-side-force").checked' in js
+    assert '$("recon-force").dispatchEvent(new Event("change"))' in js

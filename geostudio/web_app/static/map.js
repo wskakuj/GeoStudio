@@ -73,7 +73,7 @@
     reconViewportSync:null,
     inspectorTab:"object",inventoryRequest:0,inventoryBusy:false,inventoryName:"",inventoryCount:0,
     legalOwnership:null,legalOwnerFids:new Set(),legalOwnerVisible:true,
-    completionReport:null,completionBusy:false,completionSerial:0,completionIndex:0,completionReviewed:new Set(),
+    completionReport:null,completionBusy:false,completionSerial:0,completionIndex:0,completionGroup:"all",completionReviewed:new Set(),
     compartmentReport:null,compartmentSelected:null,compartmentRequest:0,compartmentLoading:false,compartmentTimer:null,compartmentFailed:null,compartmentCustomDash:null,
     compartmentEnabled:false,compartmentIsolation:null,compartmentPicking:false,
     compartmentA1Preview:null,compartmentA1Message:"",compartmentA1Busy:false,
@@ -2334,6 +2334,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(pendingFile)$("recon-side-status").textContent+=" Wybrany plik: "+pendingFile.name+".";
     $("recon-side-open").disabled=!!state.editBusy;
     $("recon-side-calculate").disabled=busy||(!state.inventoryName&&!pendingFile);
+    $("recon-side-force").checked=$("recon-force").checked;
+    $("recon-side-force").disabled=busy;
     $("recon-side-results").hidden=!current;
     $("recon-side-filter").value=$("recon-filter").value;
     if($("recon-side-search").value!==$("recon-search").value)
@@ -9603,7 +9605,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(serial!==state.completionSerial)return;
       if(!completionCurrent(report))throw Error("Mapa lub ewidencja zmieniła się podczas kontroli.");
       state.completionReport=report;state.completionIndex=0;
-      $("completion-filter").value="all";
+      state.completionGroup=report.groups.find(g=>g.issues.length)?.key||report.groups[0]?.key||"all";
       $("completion-status").textContent="Kontrola zakończona. Sprawdź wskazane miejsca przed oddaniem mapy.";
     }catch(error){
       if(serial===state.completionSerial)$("completion-status").textContent="Nie ukończono kontroli: "+error.message;
@@ -9613,10 +9615,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
   }
   function completionIssues(){
     if(!completionCurrent())return [];
-    const key=$("completion-filter").value,pending=$("completion-pending").checked;
+    const key=state.completionGroup;
     return state.completionReport.groups.filter(g=>key==="all"||g.key===key)
-      .flatMap(g=>g.issues.map(i=>({...i,group:g.key})))
-      .filter(i=>!pending||!state.completionReviewed.has(i.id));
+      .flatMap(g=>g.issues.map(i=>({...i,group:g.key})));
   }
   function renderCompletion(){
     const panel=$("completion-summary");if(!panel)return;
@@ -9637,7 +9638,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     for(const group of report.groups){
       const btn=document.createElement("button");btn.type="button";btn.className="completion-group";
       btn.dataset.status=group.status;
-      btn.classList.toggle("active",$("completion-filter").value===group.key);
+      btn.classList.toggle("active",state.completionGroup===group.key);
+      btn.setAttribute("aria-pressed",String(state.completionGroup===group.key));
       const label=document.createElement("span");label.textContent=group.title;
       const status=document.createElement("strong");
       status.textContent=group.status==="issues"?display(group.count):statusLabels[group.status];
@@ -9648,21 +9650,31 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         btn.append(note);
       }
       btn.addEventListener("click",()=>{
-        $("completion-filter").value=group.key;state.completionIndex=0;renderCompletion();
+        state.completionGroup=group.key;state.completionIndex=0;renderCompletion();
+        $("completion-issue").scrollIntoView({block:"nearest"});focusCompletionIssue();
       });
       panel.append(btn);
     }
     const items=completionIssues();
     state.completionIndex=Math.max(0,Math.min(state.completionIndex,items.length-1));
     const item=items[state.completionIndex];
+    $("completion-category").textContent=report.groups.find(g=>g.key===state.completionGroup)?.title||"Problemy";
     $("completion-position").textContent=items.length?(state.completionIndex+1)+" / "+items.length:"0 / 0";
-    $("completion-checked-count").textContent="Oznaczone jako sprawdzone w tym raporcie: "+display(state.completionReviewed.size);
-    $("completion-issue-title").textContent=item?.title||"Brak pozycji w wybranym filtrze";
+    $("completion-checked-count").textContent="Sprawdzone w tej kontroli: "+display(items.filter(i=>state.completionReviewed.has(i.id)).length)+" / "+display(items.length);
+    $("completion-issue-title").textContent=item?.title||"Brak pozycji do sprawdzenia";
+    $("completion-issue-scope").hidden=!item?.scope||item.group==="missing";
+    $("completion-issue-scope").textContent=item?.scope||"";
+    const metrics=!!item&&item.group==="balance"&&[item.settledM2,item.lsM2,item.deltaM2,item.limitM2].every(Number.isFinite);
+    $("completion-metrics").hidden=!metrics;
+    $("completion-issue-detail").hidden=metrics||!item?.description;
     $("completion-issue-detail").textContent=item?.description||"";
-    if(item&&Number.isFinite(item.deltaM2)){
-      const delta=(item.deltaM2>0?"+":"")+(item.deltaM2/10000).toFixed(4).replace(".",",")+" ha";
-      $("completion-issue-title").textContent=item.title+" · "+delta;
+    if(metrics){
+      $("completion-settled").textContent=reconHa(item.settledM2)+" ha";
+      $("completion-expected").textContent=reconHa(item.lsM2)+" ha";
+      $("completion-delta").textContent=(item.deltaM2>0?"+":"")+reconHa(item.deltaM2)+" ha";
+      $("completion-limit").textContent=reconHa(item.limitM2)+" ha";
     }
+    $("completion-reviewed").textContent=item&&state.completionReviewed.has(item.id)?"✓ Sprawdzony":"Oznacz jako sprawdzony";
     $("completion-prev").disabled=state.completionIndex<=0;
     $("completion-next").disabled=state.completionIndex>=items.length-1;
     $("completion-reviewed").disabled=!item||state.completionReviewed.has(item.id);
@@ -9700,7 +9712,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(!item||!completionCurrent())return;
     state.completionReviewed.add(item.id);
     renderCompletion();
-    if($("completion-pending").checked)focusCompletionIssue();
+
   }
   async function openCompletionRepair(){
     const item=completionIssues()[state.completionIndex],report=state.completionReport;
@@ -11771,8 +11783,6 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("completion-repair",openCompletionRepair);
   link("completion-locate",focusCompletionIssue);
   link("completion-inventory",openReconciliation);
-  $("completion-filter").addEventListener("change",()=>{state.completionIndex=0;renderCompletion();});
-  $("completion-pending").addEventListener("change",()=>{state.completionIndex=0;renderCompletion();});
   for(const id of ["completion-mode","completion-absolute","completion-percent"])
     $(id).addEventListener("change",completionPreferenceChanged);
   link("tool-move",()=>setTool("move"));
@@ -11926,6 +11936,10 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     if(state.reconSelected){ev.preventDefault();clearPanelSelections();clearAdvancedSelection();}
   });
   $("reconciliation-dialog").addEventListener("close",notifyHost);
+  $("recon-side-force").addEventListener("change",()=>{
+    $("recon-force").checked=$("recon-side-force").checked;
+    $("recon-force").dispatchEvent(new Event("change"));
+  });
   for(const id of ["recon-force",
       "recon-minimum","recon-adjustment-mode","recon-excess","recon-adjustment-percent"])
     $(id).addEventListener("change",()=>{reconAdjustmentLimitUI();reconSourceUI();invalidateReconciliation("Zmieniono ewidencję lub zasady. Przelicz mapę ponownie.");

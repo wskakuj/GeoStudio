@@ -3189,3 +3189,20 @@ body[data-document-editor="true"][data-theme] .topbar .header-center {margin-rig
 @media(max-width:1060px){#btn-inventory span {display:none;} #btn-inventory {padding:0 7px;}}
 @media(max-width:900px){.header-inventory {flex:0 1 220px;max-width:230px;} #btn-inventory span {display:inline;}}
 #recon-delete-small {margin-top:9px;white-space:normal;}
+
+/* Compact assistant review card, compatible with light and dark themes. */
+.completion-issue {gap:9px;scroll-margin-block:8px;}
+.completion-issue-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--ui-muted);font-size:11px;}
+#completion-position {white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650;}
+.completion-navigation {display:grid;grid-template-columns:1fr 1fr;gap:6px;}
+.completion-navigation .button {min-height:36px;padding:5px 4px;}
+.right-panel .completion-issue #completion-issue-title {font-size:17px;line-height:1.3;}
+.completion-description {font-size:12px;line-height:1.5;margin:0;overflow-wrap:anywhere;}
+.completion-metrics {display:grid;grid-template-columns:1fr;gap:0;margin:0;border:1px solid var(--ui-edge);border-radius:7px;overflow:hidden;}
+.completion-metrics[hidden],.completion-description[hidden],#completion-issue-scope[hidden]{display:none;}
+.completion-metrics>div {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-bottom:1px solid var(--ui-edge);font-size:12px;}
+.completion-metrics>div:last-child {border-bottom:0;}
+.completion-metrics dt {color:var(--ui-muted);}
+.completion-metrics dd {margin:0;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.completion-difference {background:var(--ui-hover);}
+.completion-difference dd {color:var(--ui-ink);font-weight:750;}
