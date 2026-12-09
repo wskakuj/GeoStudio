@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import MapBuilder
+from geostudio.geomap import GeoMap, native_fill_header
 from geostudio.web_app.data import PreviewWorkspace
 from geostudio.web_app.ownership_overlay import owner_kind, parcel_owner_kind
 from geostudio.web_app.server import create_app
@@ -90,6 +91,11 @@ def test_overlay_import_clear_reload_and_cut_history():
         assert c.get("/api/map",headers=auth).json()["legalOwnership"]==overlay
         assert "GMINA" not in str(overlay) and "Testowy" not in str(overlay)
         assert response.json()["clip"]["deleted"]==1
+        assert response.json()["clip"]["fillChanged"]==5
+        saved=GeoMap(w.export_copy(args["documentToken"])[1])
+        assert saved.checksum_valid
+        for uid in ("P1","P3","P4","P5","P7"):
+            assert saved.by_id[uid].style.split()[2]=="224"
         assert "S1" not in ids
         assert w.editing_status()["dirty"]
         rev=response.json()["revision"]
@@ -157,6 +163,9 @@ const ui=new Function("$","state","display","requestDraw","reconViewportCurrent"
 const overlay={documentToken:"doc",revision:1,generation:1,loaded:true,fids:["f1","f2"],unknown:0,unmatched:0};
 ui.installLegalOwnership(overlay);ui.drawLegalOwnership([]);
 assert.deepEqual(fills,[[1,"#e00000","evenodd"]]);assert.deepEqual(paths,[["f1"]]);
+state.features[0].style={nativeFill:"#123456"};ui.drawLegalOwnership([]);assert.equal(fills.length,1);
+state.features[0].style={nativeFill:null};ui.drawLegalOwnership([]);assert.equal(fills.length,1);
+state.features[0].style={nativeFill:"#E00000"};
 state.legalOwnerVisible=false;ui.drawLegalOwnership([]);assert.equal(fills.length,1);
 ui.installLegalOwnership(overlay);assert.equal(state.legalOwnerVisible,false);
 ui.installLegalOwnership({...overlay,generation:2,loaded:false,fids:[]});
@@ -169,3 +178,63 @@ state.edit.revision=1;state.exporting=true;ui.drawLegalOwnership([]);assert.equa
     result=subprocess.run([node,"-e",script,str(static/"map.js")],
                           capture_output=True,text=True,timeout=20)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_native_fill_only_import_and_manual_override_roundtrip():
+    raw=(MapBuilder().object("5216","P",{"A2":"1","A3":SCOPE},rectangle(0,0,10,10),
+                             style="255  15   0  77")
+         .object("5216","PRIVATE",{"A2":"2","A3":SCOPE},rectangle(20,0,10,10),
+                 style="255 15 65280")
+         .object("5214","LINE",{},[(0,0),(1,1)],closed=False).build())
+    wb=xlsx([["1",SCOPE+".1","1",100,"R-RIV",100,"GMINA [OP]"],
+             ["2",SCOPE+".2","2",100,"R-RIV",100,"Synthetic [OF]"]])
+    w=PreviewWorkspace()
+    meta=w.load_map(raw,"Test.MAP")
+    token,rev=meta["documentToken"],meta["revision"]
+    result=w.import_parcel_inventory(token,rev,wb,"m2","Test.xlsx")
+    assert result["revision"]==rev+1 and result["clip"]["fillChanged"]==1
+    assert not result["clip"]["changed"]  # no geometry cut
+    red=w.export_copy(token)[1]
+    expected=GeoMap(raw)
+    expected.lines[expected.by_id["P"].start]=b"*5216 255  15   224  77\r\n" if expected.lines[expected.by_id["P"].start].endswith(b"\r\n") else b"*5216 255  15   224  77\n"
+    assert red==expected.to_bytes()
+    assert w.details("f0")["style"]["nativeFill"]=="#E00000"
+    rev=result["revision"]
+    repeat=w.import_parcel_inventory(token,rev,wb,"m2","Test.xlsx")
+    assert repeat["revision"]==rev and repeat["clip"]["fillChanged"]==0
+    app=create_app(w)
+    auth={"X-GeoStudio-Token":app.state.api_token}
+    with TestClient(app) as c:
+        body={"documentToken":token,"revision":rev,"color":"#123456"}
+        assert c.patch("/api/object/f0/fill",json=body).status_code==403
+        assert c.patch("/api/object/f2/fill",json=body,headers=auth).status_code==400
+        assert c.patch("/api/object/f0/fill",json={**body,"color":"#000000"},headers=auth).status_code==400
+        response=c.patch("/api/object/f0/fill",json=body,headers=auth)
+        assert response.status_code==200,response.text
+        assert response.json()["object"]["style"]["nativeFill"]=="#123456"
+        assert c.patch("/api/object/f0/fill",json=body,headers=auth).status_code==409
+    manual=w.export_copy(token)[1]
+    changed=GeoMap(manual)
+    assert changed.checksum_valid
+    assert changed.by_id["P"].style.split()[2]==str(0x563412)
+    assert changed.by_id["PRIVATE"].style.split()[2]=="65280"
+    rev=w.editing_status()["revision"]
+    w.step_history("undo",document_token=token,revision=rev)
+    assert w.export_copy(token)[1]==red
+    w.step_history("redo",document_token=token,revision=w.editing_status()["revision"])
+    assert w.export_copy(token)[1]==manual
+    w.clear_parcel_inventory(token,w.editing_status()["revision"])
+    assert w.export_copy(token)[1]==manual
+    reopened=PreviewWorkspace()
+    reopened.load_map(manual,"Saved.MAP")
+    assert reopened.details("f0")["style"]["nativeFill"]=="#123456"
+    assert reopened.details("f0")["fillEditable"]
+    assert not reopened.details("f2")["fillEditable"]
+
+
+def test_native_fill_header_preserves_other_words_and_eol():
+    assert native_fill_header(b"*5216 255  15   0  77\r\n",224)==b"*5216 255  15   224  77\r\n"
+    assert native_fill_header(b"*5216 255 15 224\n",0)==b"*5216 255 15 0\n"
+    assert native_fill_header(b"*5216 255 15 224",224)==b"*5216 255 15 224"
+    with pytest.raises(ValueError):
+        native_fill_header(b"*5216 invalid",224)
