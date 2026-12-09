@@ -145,7 +145,9 @@ def test_inspector_line_cards_are_themed_and_show_live_pattern():
     html = (root / "index.html").read_text(encoding="utf-8")
     css = (root / "styles.css").read_text(encoding="utf-8")
     js = (root / "map.js").read_text(encoding="utf-8")
-    assert html.count('class="inspector-section inspector-line-card"') == 2
+    # Other inspector sections (e.g. polygon fill) reuse the same themed card.
+    for section in ("inspector-line-code-section", "inspector-line-style-section"):
+        assert f'class="inspector-section inspector-line-card" id="{section}" hidden' in html
     assert 'id="inspector-line-style-sample"' in html
     assert 'id="inspector-line-custom-style"' in html
     assert 'stroke-dasharray",valid.join(" ")' in js
