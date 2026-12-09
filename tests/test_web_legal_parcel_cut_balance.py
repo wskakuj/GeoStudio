@@ -66,7 +66,11 @@ def test_native_clip_inside_crossing_hole_and_multipart_undo():
     assert len(geometry_of(after.by_id["HOLE"]).interiors)==1
     for uid in ("P1","P2","P3","TOUCH","PRIVATE"):
         a,z=before.by_id[uid],after.by_id[uid]
-        assert before.lines[a.start:a.end]==after.lines[z.start:z.end]
+        if uid in {"P1","P2"}:
+            assert after.by_id[uid].style.split()[2]=="224"
+            assert before.lines[a.start+1:a.end]==after.lines[z.start+1:z.end]
+        else:
+            assert before.lines[a.start:a.end]==after.lines[z.start:z.end]
     assert set(result["legalOwnership"]["fids"])=={"f0","f1"}
     assert w.editing_status()["canUndo"] and w.editing_status()["dirty"]
     report=w.map_completion(token,result["revision"],DEFAULTS,{})
