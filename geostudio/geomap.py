@@ -20,6 +20,22 @@ FIELD_RE = re.compile(rb"^:([A-Za-z0-9]+)\[(.*)\](?:\r?\n)?$")
 EXT_RE = re.compile(rb"^;# EXT\s+\S+\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)")
 
 
+def native_fill_header(header: bytes, colorref: int) -> bytes:
+    """Replace only the native third style word, preserving all other bytes.
+
+    Observed MAP v8 headers use Windows COLORREF (BGR). Zero means
+    no explicit native fill; do not encode pure black as an explicit fill.
+    """
+    if type(colorref) is not int or not 0 <= colorref <= 0xFFFFFF:
+        raise ValueError("Nieprawidłowy kolor wypełnienia.")
+    match = re.match(rb"^\*\d{4}[ \t]+[+-]?\d+[ \t]+[+-]?\d+[ \t]+([+-]?\d+)(?=[ \t\r\n]|$)", header)
+    if not match:
+        raise ValueError("Nie rozpoznano natywnego pola wypełnienia w nagłówku MAP.")
+    if int(match.group(1)) == colorref:
+        return header
+    return header[:match.start(1)] + str(colorref).encode("ascii") + header[match.end(1):]
+
+
 def decode(data: bytes) -> str:
     # Some original datasets contain undefined cp1250 bytes; don't destroy them.
     return data.decode("cp1250", errors="replace")

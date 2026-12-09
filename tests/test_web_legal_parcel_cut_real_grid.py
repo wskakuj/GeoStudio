@@ -43,7 +43,11 @@ def test_long_submillimetre_strip_no_longer_blocks_import(offset,source):
     assert after.checksum_valid and "D" not in after.by_id
     for uid in ("RED","KEEP"):
         a,b=before.by_id[uid],after.by_id[uid]
-        assert before.lines[a.start:a.end]==after.lines[b.start:b.end]
+        if uid=="RED":
+            assert b.style.split()[2]=="224"
+            assert before.lines[a.start+1:a.end]==after.lines[b.start+1:b.end]
+        else:
+            assert before.lines[a.start:a.end]==after.lines[b.start:b.end]
     repeat=w.import_parcel_inventory(token,result["revision"],wb,"m2","Test.xlsx")
     assert not repeat["clip"]["changed"]
     w.step_history("undo",document_token=token,revision=repeat["revision"])

@@ -60,7 +60,11 @@ def test_submillimetre_corner_does_not_block_inventory(offset,source,keep_main):
         assert "D" not in after.by_id
     for uid in ("RED","PRIVATE","UNTOUCHED"):
         old,new=before.by_id[uid],after.by_id[uid]
-        assert before.lines[old.start:old.end]==after.lines[new.start:new.end]
+        if uid=="RED":
+            assert new.style.split()[2]=="224"
+            assert before.lines[old.start+1:old.end]==after.lines[new.start+1:new.end]
+        else:
+            assert before.lines[old.start:old.end]==after.lines[new.start:new.end]
     repeat=w.import_parcel_inventory(token,report["revision"],wb,"m2","Test.xlsx")
     assert not repeat["clip"]["changed"]
     w.step_history("undo",document_token=token,revision=repeat["revision"])
