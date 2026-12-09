@@ -22,7 +22,7 @@ import base64
 
 from .sheet_marks import (KINDS as SHEET_SIGNS, NUMBER as SHEET_NUMBER, DEFAULT_NUMBER_SIZE,
                           ROTATABLE as SHEET_ROTATABLE, primitives as sheet_primitives)
-from geostudio.geomap import GeoMap, FIELD_RE
+from geostudio.geomap import GeoMap, FIELD_RE, native_fill_header
 from geostudio.forest_classes import forest_class_value
 from geostudio.map_layout import detect_source_compilation_scale, validated_compilation_scale, DEFAULT_SCALE
 from geostudio.geometry_index import GeometryIndex
@@ -1689,6 +1689,58 @@ class PreviewWorkspace:
         return any(len(part) >= 2 and any(
             (p.x, p.y) != (part[0].x, part[0].y) for p in part[1:])
             for part in obj.display_parts)
+
+    def _polygon_fill_editable(self, obj) -> bool:
+        if (not obj.is_closed or obj.code in CLOSED_LINE_CODES or
+                not obj.uid or self._uid_counts.get(obj.uid) != 1 or
+                self._doc.by_id.get(obj.uid) is not obj or
+                (obj.code == "5230" and obj.fields.get("A1","").strip().casefold() in {"dr","droga"})):
+            return False
+        groups = self._styles.get("cartography:sheet", {}).get("groups", {})
+        if any(obj.uid in ids for ids in groups.values()):
+            return False
+        try:
+            native_fill_header(self._doc.lines[obj.start], 0)
+        except ValueError:
+            return False
+        return True
+
+    def change_polygon_fill(self, fid: str, color, *, document_token: str, revision: int) -> dict:
+        """Undoable MAP-native fill; no geometry or attribute mutations."""
+        with self._lock:
+            self._require_edit(document_token, revision)
+            entry = self._lookup.get(fid)
+            if entry is None:
+                raise LookupError("Nie znaleziono obiektu na mapie.")
+            obj = entry.obj
+            if not self._polygon_fill_editable(obj):
+                raise ValueError("Wybrany obiekt nie jest bezpiecznie edytowalnym poligonem.")
+            if color is None:
+                value = 0
+            elif isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                red, green, blue = (int(color[i:i+2],16) for i in (1,3,5))
+                value = red | green << 8 | blue << 16
+                if value == 0:
+                    raise ValueError("Czysta czerń jest zarezerwowana w MAP. Wybierz np. #010101.")
+            else:
+                raise ValueError("Wybierz prawidłowy kolor RGB.")
+            original = self._doc.lines[obj.start]
+            updated = native_fill_header(original,value)
+            item_style = self._styles.get(obj.uid,{})
+            clean = {k:v for k,v in item_style.items() if k not in {"fill","opacity"}}
+            if updated == original and clean == item_style:
+                return {**self._editing_status(),"changed":False,"object":self.details(fid)}
+            with self._history.begin("Wypełnienie poligonu",selection_before=(obj.uid,)):
+                self._doc.lines[obj.start] = updated
+                if clean != item_style:
+                    if clean:
+                        self._styles[obj.uid] = clean
+                    else:
+                        self._styles.pop(obj.uid,None)
+                self._doc._parse()
+            self._reindex(self._doc,self._doc.filename)
+            self._revision += 1
+            return {**self._editing_status(),"changed":True,"object":self.details(fid)}
 
     def change_line_code(self, fid: str, code: str, *,
                          document_token: str, revision: int) -> dict:
@@ -3814,14 +3866,32 @@ class PreviewWorkspace:
     def _install_parcel_inventory(self, entries, filename, calculate=None):
         """Atomic native cut and optional reconciliation, followed by registry install."""
         from .legal_parcel_cut import plan_cut, apply_cut
+        from .ownership_overlay import ownership_overlay
         plan=plan_cut(self._doc,self._entries,entries,self._uid_counts)
+        # Prepare all native fill changes before the transaction. Matching is
+        # the same conservative inventory match used for the control overlay.
+        red=set(ownership_overlay(self._doc,entries,self._entries)["fids"])
+        fills={}
+        for entry in self._entries:
+            if entry.fid not in red:
+                continue
+            pos=entry.obj.start
+            header=self._doc.lines[pos]
+            new=native_fill_header(header,224)  # #E00000 in Windows COLORREF
+            if new!=header:
+                fills[pos]=new
         clip={"changed":False,"deleted":0,"trimmed":0,"removedM2":0,"parcelFids":{},
               "precisionAdjusted":0,"sourceRepaired":0,"precisionLostM2":0,"precisionAddedM2":0,
               "remnantsRemoved":0,"remnantAreaM2":0}
-        if plan:
+        if plan or fills:
             deleted={item["uid"] for item in plan if item["rings"] is None}
-            with self._history.begin("Wycięcie 5310 z działek osób prawnych"):
-                clip=apply_cut(self._doc,plan)
+            with self._history.begin("Czerwone działki osób prawnych / wycięcie 5310"):
+                if fills:
+                    for pos,header in fills.items():
+                        self._doc.lines[pos]=header
+                    self._doc._parse()
+                if plan:
+                    clip=apply_cut(self._doc,plan)
                 if deleted:
                     self._styles[TOPOLOGY_STACK_KEY]={"uids":[uid for uid in self._overlay_uids()
                                                                if uid not in deleted]}
@@ -3842,6 +3912,7 @@ class PreviewWorkspace:
             self._trace_batch_preview=None
         else:
             report=calculate() if calculate else None
+        clip["fillChanged"]=len(fills)
         self._parcel_inventory_entries=entries
         self._parcel_inventory_name=filename
         self._parcel_inventory_generation+=1
@@ -4553,12 +4624,12 @@ class PreviewWorkspace:
         elif "fill" in code_style:
             fill_color = _color(code_style["fill"], border)
             opacity = _opacity(code_style.get("opacity", 100), 100)
-        elif obj.code == "5230" and land_use.startswith("ls"):
-            fill_color = "#3D9A62"
-            opacity = _opacity(code_style.get("opacity", 40), 40)
         elif native:
             fill_color = "#" + "".join(f"{c:02X}" for c in native)
             opacity = _opacity(code_style.get("opacity", 100), 100)
+        elif obj.code == "5230" and land_use.startswith("ls"):
+            fill_color = "#3D9A62"
+            opacity = _opacity(code_style.get("opacity", 40), 40)
         elif cdf:
             fill_color = "#" + "".join(f"{c:02X}" for c in cdf.fill)
             opacity = _opacity(code_style.get("opacity", 100), 100)
@@ -4600,6 +4671,7 @@ class PreviewWorkspace:
                        and bool(obj.fields.get("TX")))
         return {
             "fill": fill_color or border,
+            "nativeFill": "#" + "".join(f"{c:02X}" for c in native) if native else None,
             "opacity": opacity / 100,
             "hasFill": fill_color is not None,
             "stroke": stroke,
@@ -5000,7 +5072,9 @@ class PreviewWorkspace:
                            for p in obj.points[:point_limit]],
                 "areaM2": obj.area_m2,
                 "closed": obj.is_closed,
-                "style": {"dash": self._style(entry).get("dash") or [],
+                "fillEditable": self._polygon_fill_editable(obj),
+                "style": {"nativeFill": self._style(entry).get("nativeFill"),
+                          "dash": self._style(entry).get("dash") or [],
                           "stroke": self._style(entry).get("stroke"),
                           "dashCodeOverride":isinstance(self._styles.get("code:"+obj.code,{}).get("dash"),list)},
                 "geometryTruncated": len(obj.points) > point_limit,
