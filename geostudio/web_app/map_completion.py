@@ -116,23 +116,22 @@ def build_checklist(doc,entries,uid_counts,token,revision,generation,
                     continue
                 bounds=locate(ids)
                 title="Działka "+(row["number"] or "(brak A2)")
-                if row["scope"]:
-                    title+=" · "+row["scope"]
+                scope=row["scope"]
                 ls,settled,geo=row["lsM2"],row["settledM2"],row["geoM2"]
                 if ls is not None and ls>0 and geo==0 and not row["parts"]:
-                    out.issue("missing",title,"Brak przecięcia 5310. Ls w ewidencji: "+f"{ls/10000:.4f} ha.",ids,bounds)
+                    out.issue("missing",title,"Las niewkreślony. Ls w ewidencji: "+f"{ls/10000:.4f}".replace(".",",")+" ha.",ids,bounds,scope=scope)
                 if ls is not None and settled is not None:
                     different,limit=exceeds_tolerance(settled,ls,cfg)
                     if different:
                         out.issue("balance",title,
                                   f"Rozliczono {settled/10000:.4f} ha, ewidencja Ls {ls/10000:.4f} ha. Tolerancja {limit/10000:.4f} ha.",
-                                  ids,bounds,deltaM2=settled-ls,limitM2=limit)
+                                  ids,bounds,scope=scope,settledM2=settled,lsM2=ls,deltaM2=settled-ls,limitM2=limit)
                 elif ls is not None:
                     incomplete+=1
                 if row["source"]!="Excel" or ls is None or len(ids)>1:
                     reasons=("Brak dopasowanej ewidencji działki." if row["source"]!="Excel" else
                              "Brak jednoznacznych danych ewidencyjnych działki.")
-                    out.issue("registry",title,reasons,ids,bounds)
+                    out.issue("registry",title,reasons,ids,bounds,scope=scope)
             if incomplete:
                 out.unavailable("balance",f"{incomplete} działek bez pewnego wyniku rozliczenia. Sprawdź Rozliczanie.","partial")
         except (ValueError,ArithmeticError) as exc:
