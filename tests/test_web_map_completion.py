@@ -63,7 +63,12 @@ def test_missing_inventory_not_green_and_exact_balance_without_mutation():
     groups=scan()
     assert groups["missing"]["status"]=="unavailable"
     assert groups["balance"]["status"]=="unavailable"
-    assert set(groups)=={"letters","missing","balance","registry"}
+    assert {key:group["title"] for key,group in groups.items()}=={
+        "letters":"Literowanie wydzieleń",
+        "missing":"Niewkreślone lasy",
+        "balance":"Zgodność powierzchni z ewidencją",
+        "registry":"Brak ewidencji działki",
+    }
     w.import_parcel_inventory(token,revision,wb,"m2","Test.xlsx")
     groups=scan()
     assert groups["missing"]["count"]==1
@@ -117,7 +122,9 @@ def test_ui_wiring_and_settings():
     assert 'report.inventoryGeneration===(state.legalOwnership?.generation??0)' in js
     assert 'id="completion-check-' not in html
     assert '<option value="combined">' not in html
-    assert "Niewkreślone lasy" in html
+    # Category labels are generated from the API groups, not a duplicate select.
+    assert 'label.textContent=group.title' in js
+    assert '$("completion-category").textContent=report.groups.find(g=>g.key===state.completionGroup)?.title' in js
 
     assert 'id="completion-filter"' not in html and 'id="completion-pending"' not in html
     assert 'id="completion-metrics"' in html
