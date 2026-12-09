@@ -44,7 +44,11 @@ def test_cut_remnants_and_previously_cut_strips_are_removed(offset,source):
     assert after.by_id["D"].fields==before.by_id["D"].fields
     for uid in ("RED","PRIVATE","KEEP","FAR"):
         a,b=before.by_id[uid],after.by_id[uid]
-        assert before.lines[a.start:a.end]==after.lines[b.start:b.end]
+        if uid=="RED":
+            assert b.style.split()[2]=="224"
+            assert before.lines[a.start+1:a.end]==after.lines[b.start+1:b.end]
+        else:
+            assert before.lines[a.start:a.end]==after.lines[b.start:b.end]
     repeat=w.import_parcel_inventory(token,result["revision"],wb,"m2","Test.xlsx")
     assert not repeat["clip"]["changed"] and repeat["clip"]["remnantsRemoved"]==0
     w.step_history("undo",document_token=token,revision=repeat["revision"])
