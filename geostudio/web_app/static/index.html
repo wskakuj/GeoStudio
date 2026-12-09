@@ -571,23 +571,25 @@
           <div class="inspector-section recon-side-results" id="completion-results" hidden>
             <div class="completion-score"><strong id="completion-score"></strong><progress id="completion-progress" max="1" value="0"></progress><p id="completion-score-note" class="registry-note"></p></div>
             <div id="completion-summary" class="completion-summary"></div>
-            <label class="recon-side-label">Pokaż problemy<select id="completion-filter">
-              <option value="all">Wszystkie kontrole</option><option value="letters">Literowanie wydzieleń</option>
-              <option value="missing">Niewkreślone lasy</option><option value="balance">Zgodność powierzchni z ewidencją</option><option value="registry">Brak ewidencji działki</option>
-            </select></label>
-            <label class="completion-pending"><input type="checkbox" id="completion-pending" checked> Tylko niesprawdzone</label>
-            <p id="completion-checked-count" class="registry-note"></p>
-            <div class="completion-issue">
-              <strong id="completion-issue-title"></strong>
-              <p class="registry-note" id="completion-issue-detail"></p>
-              <button id="completion-locate" class="button ghost" type="button">Pokaż na mapie</button>
-              <div class="recon-pager">
-                <button id="completion-prev" class="button ghost" type="button" aria-label="Poprzedni problem">‹</button>
-                <span id="completion-position">0 / 0</span>
-                <button id="completion-next" class="button ghost" type="button" aria-label="Następny problem">›</button>
+            <div class="completion-issue" id="completion-issue">
+              <div class="completion-issue-heading"><span id="completion-category"></span><span id="completion-position">0 / 0</span></div>
+              <div class="completion-navigation">
+                <button id="completion-prev" class="button ghost" type="button" aria-label="Poprzedni problem">‹ Poprzedni</button>
+                <button id="completion-next" class="button primary" type="button" aria-label="Następny problem">Następny ›</button>
               </div>
+              <strong id="completion-issue-title"></strong>
+              <p class="registry-note" id="completion-issue-scope" hidden></p>
+              <dl class="completion-metrics" id="completion-metrics" hidden>
+                <div><dt>Rozliczona</dt><dd id="completion-settled"></dd></div>
+                <div><dt>Ls w ewidencji</dt><dd id="completion-expected"></dd></div>
+                <div class="completion-difference"><dt>Różnica</dt><dd id="completion-delta"></dd></div>
+                <div><dt>Tolerancja</dt><dd id="completion-limit"></dd></div>
+              </dl>
+              <p class="completion-description" id="completion-issue-detail"></p>
+              <button id="completion-locate" class="button ghost" type="button">Pokaż na mapie</button>
               <button id="completion-reviewed" class="button ghost" type="button">Oznacz jako sprawdzony</button>
               <button id="completion-repair" class="button ghost" type="button">Przejdź do narzędzia</button>
+              <p id="completion-checked-count" class="registry-note"></p>
               <p class="registry-note">Sprawdzenie nie oznacza naprawy. Oznaczenia są ważne tylko w bieżącym raporcie.</p>
             </div>
           </div>
@@ -601,6 +603,8 @@
               <button type="button" id="recon-side-open" class="button ghost">Excel / ustawienia</button>
               <button type="button" id="recon-side-calculate" class="button primary">Rozlicz</button>
             </div>
+            <label class="recon-switch"><input id="recon-side-force" type="checkbox" role="switch" aria-describedby="recon-side-force-note"><span class="recon-switch-track" aria-hidden="true"></span><span>Rozlicz według ewidencji (wymuś)</span></label>
+            <p id="recon-side-force-note" class="registry-note">Włącz: wyrównanie istniejących Ls niezależnie od limitów. Wyłącz: stosuj ustawione limity.</p>
           </div>
           <div id="recon-side-results" class="inspector-section recon-side-results" hidden>
             <label class="recon-side-label">Filtr <select id="recon-side-filter">
