@@ -68,9 +68,14 @@ def test_missing_inventory_not_green_and_exact_balance_without_mutation():
     groups=scan()
     assert groups["missing"]["count"]==1
     assert groups["missing"]["issues"][0]["ids"]==["f0"]
+    assert groups["missing"]["issues"][0]["title"]=="Działka 1"
+    assert groups["missing"]["issues"][0]["description"]=="Las niewkreślony. Ls w ewidencji: 0,0080 ha."
     assert groups["balance"]["count"]==1
     assert groups["balance"]["issues"][0]["ids"]==["f2"]
     assert groups["balance"]["issues"][0]["deltaM2"]==101
+    assert groups["balance"]["issues"][0]["settledM2"]==101
+    assert groups["balance"]["issues"][0]["lsM2"]==0
+    assert groups["balance"]["issues"][0]["limitM2"]==100
     assert "Synthetic" not in str(groups)
     assert w._reconciliation is None
     assert not w.editing_status()["dirty"]
@@ -113,3 +118,11 @@ def test_ui_wiring_and_settings():
     assert 'id="completion-check-' not in html
     assert '<option value="combined">' not in html
     assert "Niewkreślone lasy" in html
+
+    assert 'id="completion-filter"' not in html and 'id="completion-pending"' not in html
+    assert 'id="completion-metrics"' in html
+    assert 'state.completionGroup=group.key' in js
+    assert 'id="recon-side-force"' in html
+    assert '$("recon-side-force").checked=$("recon-force").checked' in js
+    assert '$("recon-force").checked=$("recon-side-force").checked' in js
+    assert '$("recon-force").dispatchEvent(new Event("change"))' in js
