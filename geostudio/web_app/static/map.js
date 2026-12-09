@@ -2226,7 +2226,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       state.reconOverlay=!!keepOverlay;
       installReconReport(report,!keepFilter);
       $("recon-file").value="";reconSourceUI();
-      if(report.clip?.changed)inform(inventoryClipMessage(report.clip));
+      if(report.clip?.changed||report.clip?.fillChanged)inform(inventoryClipMessage(report.clip));
     }catch(error){invalidateReconciliation("Nie udało się rozliczyć: "+error.message);}
     finally{reconSetBusy(false);if(reconCurrent())renderReconciliation();}
   }
@@ -2481,7 +2481,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(state.detail?.layer){state.visibleLayers.add(state.detail.layer);renderLayers();}
     requestDraw();scheduleViewport();canvas.focus({preventScroll:true});
   }
-  // Ownership is a separate, opaque control overlay, never a MAP style.
+  // Ownership is a separate control overlay; native red fills persist in MAP.
   function renderLegalOwnership(){
     const panel=$("legal-owner-panel");if(!panel)return;
     const data=state.legalOwnership;
@@ -2520,6 +2520,8 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     for(const f of state.features||features){
       if(f.code!=="5216"||!f.closed||!state.legalOwnerFids.has(f.id)||
          !isInView(f.bbox,box))continue;
+      // Do not cover a deliberate manual recoloring or a reverted native fill.
+      if(f.style&&"nativeFill" in f.style&&f.style.nativeFill!=="#E00000")continue;
       addPath(f.geometry);ctx.fill("evenodd");ctx.stroke();
     }
     ctx.restore();
@@ -2554,19 +2556,21 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     ctx.restore();
   }
   function inventoryClipMessage(clip){
-    return "Wycięto 5310 z czerwonych działek: usunięto "+display(clip.deleted)+
+    const colored=clip.fillChanged?"Zapisano czerwone wypełnienie "+display(clip.fillChanged)+" działek w MAP. ":"";
+    if(!clip.changed)return colored+"Ctrl+Z cofa kolorowanie.";
+    return colored+"Wycięto 5310 z czerwonych działek: usunięto "+display(clip.deleted)+
       ", przycięto "+display(clip.trimmed)+" · "+reconHa(clip.removedM2)+" ha."+
       (clip.precisionAdjusted?" Korekta zapisu 1 mm: "+display(clip.precisionAdjusted)+" wydzieleń.":"")+
       (clip.sourceRepaired?" Jednoznaczna korekta konturu: "+display(clip.sourceRepaired)+" wydzieleń.":"")+
       (clip.remnantsRemoved?" Usunięto "+display(clip.remnantsRemoved)+" drobnych resztek przy granicach ("+
         reconHa(clip.remnantAreaM2)+" ha).":"")+
-      " Ctrl+Z cofa wycięcie.";
+      " Ctrl+Z cofa kolorowanie i wycięcie.";
   }
   async function acceptInventoryGeometry(result,request){
     if(result.documentToken!==state.edit?.documentToken||state.edit?.documentToken!==request.documentToken||
        state.edit?.revision!==request.revision)return false;
-    if(!result.clip?.changed)return result.revision===request.revision;
-    if(result.revision!==request.revision+1)throw Error("Nieaktualny wynik wycięcia.");
+    if(!result.clip?.changed&&!result.clip?.fillChanged)return result.revision===request.revision;
+    if(result.revision!==request.revision+1)throw Error("Nieaktualny wynik importu ewidencji.");
     const oldParcel=state.detail?.code==="5216"?state.detail.id:null;
     const selected=oldParcel?(result.clip.parcelFids?.[oldParcel]||oldParcel):null;
     state.pinned.clear();state.active=null;state.detail=null;state.lastPick=null;
@@ -9927,7 +9931,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
       if(result.legalOwnership)installLegalOwnership(result.legalOwnership);
       await refreshInspectorInventory();
       status=loading?"Wczytano "+display(result.count)+" działek. Możesz teraz przeglądać ewidencję lub rozliczyć mapę.":"Odłączono Excel.";
-      if(result.clip?.changed){status+=" "+inventoryClipMessage(result.clip);inform(inventoryClipMessage(result.clip));}
+      if(result.clip?.changed||result.clip?.fillChanged){status+=" "+inventoryClipMessage(result.clip);inform(inventoryClipMessage(result.clip));}
     }catch(error){status="Nie można zmienić ewidencji: "+error.message;}
     finally{
       registryBusy(false);
@@ -9964,6 +9968,19 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     if(dimensions){
       $("inspector-link-length").value=String(Math.round(dimensions.length*1000)/1000);
       $("inspector-link-width").value=String(Math.round(dimensions.width*1000)/1000);
+    }
+    const fillSection=$("inspector-fill-section");
+    if(fillSection){
+      fillSection.hidden=!detail?.fillEditable;
+      if(detail?.fillEditable){
+        const native=detail.style?.nativeFill;
+        $("inspector-fill-color").value=native||"#e00000";
+        const disabled=state.editBusy||selectedObjectIds().length!==1;
+        $("inspector-fill-color").disabled=disabled;
+        $("inspector-fill-apply").disabled=disabled;
+        $("inspector-fill-clear").disabled=disabled||!native;
+        $("inspector-fill-note").textContent=(native?"Kolor MAP: "+native+". ":"Brak jawnego koloru MAP. ")+"Ctrl+Z cofa. Reguły warstw mogą zmieniać wygląd.";
+      }
     }
     const lineCodeSection=$("inspector-line-code-section");
     if(lineCodeSection){
@@ -10017,6 +10034,28 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         "Aktywny styl całego kodu. Zmień go w Styl obrysu.":"Wzór zmienia się od razu na mapie.";
       updateInspectorLinePreview(dash);
     }
+  }
+  async function saveInspectorFill(clear=false){
+    const detail=state.detail;
+    if(state.editBusy||!state.edit||!detail?.fillEditable)return;
+    const ids=selectedObjectIds();
+    if(ids.length!==1||ids[0]!==detail.id||state.active!==detail.id)return;
+    const request=editRequestBody();
+    if(detail.documentToken!==request.documentToken||detail.revision!==request.revision)return;
+    const color=clear?null:$("inspector-fill-color").value;
+    state.editBusy=true;state.editBusySince=Date.now();updateEditState(state.edit);
+    try{
+      const result=await api("/api/object/"+encodeURIComponent(detail.id)+"/fill",{
+        method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...request,color})
+      });
+      if(state.edit?.documentToken!==request.documentToken)return;
+      updateEditState(result);
+      await refreshEditedDocument(detail.id,{documentToken:result.documentToken,revision:result.revision});
+      if(state.edit?.documentToken===request.documentToken)
+        inform(result.changed?"Zmieniono wypełnienie w MAP. Ctrl+Z cofa.":"Kolor bez zmian.");
+    }catch(error){inform("Nie zmieniono wypełnienia: "+error.message,true);}
+    finally{state.editBusy=false;state.editBusySince=0;updateEditState(state.edit);updateInspector();}
   }
   async function saveInspectorLineCode(event){
     event.preventDefault();
@@ -12315,6 +12354,8 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       if(file)changeInspectorInventory(file);
     });
   link("inspector-inventory-clear",()=>changeInspectorInventory(null));
+  link("inspector-fill-apply",()=>saveInspectorFill(false));
+  link("inspector-fill-clear",()=>saveInspectorFill(true));
   link("inspector-edit-toggle",()=>{
     toggleInspectorEdit($("inspector-edit").hidden);
   });
