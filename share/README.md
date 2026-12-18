@@ -7,6 +7,7 @@ GeoStudio Share to osobny, prywatny magazyn podglądów map i przeglądarka WWW 
 - Przycisk **Udostępnij** w głównym oknie i osobne okno **Moje udostępnienia**. Wybór jednej z otwartych map, ważności linku (1/7/30 dni lub bezterminowo), zakresu atrybutów i ewidencji.
 - Migawka zamiast pliku MAP: geometrie i style kodów 5216/5214/5220/5230/5310/6900, opcjonalnie A1–A6 i TX.
 - Ewidencja **opcjonalnie tylko powierzchnia działki i Ls w m²**. Żadne rekordy właścicieli, władających, adresów ani udziałów z importowanego Excela nie są kopiowane. Uwaga: swobodne pola A1–A6/TX mogą same zawierać dane wpisane przez operatora. Sprawdź zawartość przed publikacją.
+- Kolorowanie ewidencyjne działek 5216 jest oddzielną, domyślnie wyłączoną opcją. Do migawki trafia tylko wyróżnienie poprzez wypełnienie, nie dane właścicieli. Kolor ujawnia wyróżnienie działki według klasyfikacji GeoStudio.
 - Prywatny Cloudflare R2 (bez publicznego bucketu), D1 z listą udostępnień, weryfikacja podpisu ID tokenu Firebase i uprawnień użytkownika w Firestore na każdym żądaniu właściciela.
 - Każde konto widzi tylko swoje linki; kopiowanie, wstrzymywanie, wznawianie i **usuwanie z odzyskaniem przestrzeni**. Limity początkowe 500 MB / 20 aktywnych linków na konto, 8 GB globalnie, 5 MB na jedną publikację.
 - Wygasłe linki zwracają HTTP 410, a zadanie dzienne usuwa ich dane z R2. Usunięcie publikacji nie usuwa oryginalnego MAP z dysku.
@@ -26,6 +27,14 @@ Samo połączenie z GitHub nie daje dostępu do Twojego Cloudflare. Do czasu rze
 
 ## Ważne ograniczenia
 
-Pierwszy etap obejmuje migawki, **nie** synchronizację w czasie rzeczywistym. Brak zabezpieczenia linku hasłem, indywidualnych kont odbiorców, pomiarów, komentarzy, prywatnych rastrów/WMS i automatycznych aktualizacji pod dotychczasowym linkiem. Publiczny link można przekazać kolejnej osobie, a danych wyświetlanych w przeglądarce nie da się technicznie zabezpieczyć przed skopiowaniem. Renderer webowy upraszcza niektóre symbole i maski; zgodność z GEO-MAP trzeba przetestować na rzeczywistych mapach.
+Pierwszy etap obejmuje migawki, **nie** synchronizację w czasie rzeczywistym. Brak zabezpieczenia linku hasłem, indywidualnych kont odbiorców, pomiarów, prywatnych rastrów/WMS i automatycznych aktualizacji pod dotychczasowym linkiem. Publiczny link można przekazać kolejnej osobie, a danych wyświetlanych w przeglądarce nie da się technicznie zabezpieczyć przed skopiowaniem. Renderer webowy upraszcza niektóre symbole i maski; zgodność z GEO-MAP trzeba przetestować na rzeczywistych mapach.
 
 **Nie wdrażaj produkcyjnie danych ewidencyjnych, dopóki nie zweryfikujesz ustawień prywatności i nie wykonasz testów bezpieczeństwa.**
+
+## S5: trwałe uwagi do mapy
+
+- Autor przy tworzeniu **nowego** linku może włączyć uwagi. Domyślnie są wyłączone; dotychczasowe linki nadal działają, ale nie przyjmują uwag.
+- Odbiorca wybiera obiekt, grupę (maks. 20 obiektów) albo pinezkę wewnątrz obszaru mapy, wpisuje podpis i wysyła tekst. Podpis jest deklaracją, a nie zweryfikowaną tożsamością. Zapis dotyczy konkretnej opublikowanej migawki, nie zmienia MAP. Limit to 100 uwag na publikację.
+- Autor odczytuje uwagi w **Moje udostępnienia → Pokaż uwagi** po zalogowaniu. Odbiorcy z linkiem nie mogą przeglądać zapisanych uwag. Wstrzymanie i wygaśnięcie blokują wysyłkę; usunięcie publikacji lub jej wyczyszczenie po wygaśnięciu usuwa też uwagi. Brak wątków i powiadomień w S5.
+- Aktualizacja istniejącej instalacji: najpierw ponownie zastosuj idempotentne `share/cloudflare/schema.sql` do właściwej bazy D1. Następnie wdróż Worker z zasobami podglądu oraz zaktualizuj funkcję Pages zgodnie z `share/pages/README.md`. Aplikacja desktopowa z S5 musi być zbudowana z aktualnym adresem Workera. Nie usuwaj istniejących tabel ani magazynu map.
+- Test na fikcyjnej mapie: opublikuj z włączonymi uwagami, otwórz nowy link Pages w oknie prywatnym, wyślij uwagę do obiektu i do pinezki. Odśwież obie sesje; właściciel powinien widzieć obie uwagi, odbiorca nie może ich odczytać. Sprawdź też zwykły link bez opcji, drugie konto i wstrzymanie publikacji.

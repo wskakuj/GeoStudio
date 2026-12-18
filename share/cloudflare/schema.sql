@@ -13,3 +13,18 @@ CREATE TABLE IF NOT EXISTS shares (
 );
 CREATE INDEX IF NOT EXISTS idx_shares_owner ON shares(owner_uid,created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_shares_expiry ON shares(expires_at);
+
+-- S5: apply this idempotent file to the existing D1 before deploying the Worker.
+-- Existing publications have no settings row and cannot receive notes.
+CREATE TABLE IF NOT EXISTS share_note_settings (
+  share_id TEXT PRIMARY KEY NOT NULL REFERENCES shares(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS share_notes (
+  id TEXT PRIMARY KEY NOT NULL,
+  share_id TEXT NOT NULL REFERENCES share_note_settings(share_id) ON DELETE CASCADE,
+  author TEXT NOT NULL,
+  note_text TEXT NOT NULL,
+  anchor_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_share_notes_share ON share_notes(share_id,created_at DESC,id);

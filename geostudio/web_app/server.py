@@ -536,9 +536,10 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
 
     def share_options(data):
         if (not isinstance(data, dict) or set(data) -
-                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "days"}
+                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "days"}
                 or type(data.get("includeAttributes", False)) is not bool
                 or type(data.get("includeInventory", False)) is not bool
+                or type(data.get("allowNotes", False)) is not bool
                 or type(data.get("includeOwnership", False)) is not bool
                 or data.get("days", 30) not in (0, 1, 7, 30)
                 or type(data.get("days", 30)) is not int):
@@ -616,8 +617,21 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 raise ValueError("Publikacja przekracza 5 MB. Użyj mniejszej mapy.")
             return await run_in_threadpool(
                 call_share, "POST", "/api/shares", identity,
-                {"days": data.get("days", 30), "snapshot": json.loads(content)})
+                {"days": data.get("days", 30), "snapshot": json.loads(content),
+                 "allowNotes": data.get("allowNotes", False)})
         except (ShareError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/share/{share_id}/notes")
+    async def share_notes(share_id: str):
+        from .share_client import call_share, ShareError, SHARE_ID
+        if not SHARE_ID.fullmatch(share_id):
+            raise HTTPException(400, "Nieprawidłowy identyfikator publikacji.")
+        identity = online_identity()
+        try:
+            return await run_in_threadpool(
+                call_share, "GET", "/api/shares/" + share_id + "/notes", identity)
+        except ShareError as exc:
             raise HTTPException(400, str(exc)) from exc
 
     @app.delete("/api/share/{share_id}")

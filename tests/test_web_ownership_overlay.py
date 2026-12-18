@@ -192,3 +192,46 @@ def test_share_ownership_colors_independent_of_inventory():
     assert all(not f["fields"] and "registry" not in f for f in colored["features"])
     assert "GMINA" not in json.dumps(colored)
     assert colored["options"]["inventory"] is False
+
+
+def test_share_api_combines_ownership_and_notes_without_leaking_registry(monkeypatch):
+    from fastapi.testclient import TestClient
+    from geostudio.web_app import share_client
+    from geostudio.web_app.server import create_app
+
+    class Gate:
+        def allows_http(self, method, path):
+            return True
+
+        def share_identity(self):
+            return "test-firebase-id"
+
+    workspace = PreviewWorkspace()
+    data = workspace.load_map(setup(), "Fikcyjna.MAP")
+    workspace.import_parcel_inventory(data["documentToken"], data["revision"],
+                                      source(), "m2", "Test.xlsx")
+    captured = []
+
+    def upload(method, path, identity, payload):
+        assert (method, path, identity) == ("POST", "/api/shares", "test-firebase-id")
+        captured.append(payload)
+        return {"id": "x" * 24, "allowNotes": payload["allowNotes"]}
+
+    monkeypatch.setattr(share_client, "call_share", upload)
+    app = create_app(workspace=workspace, access_gate=Gate())
+    with TestClient(app) as client:
+        headers = {"X-GeoStudio-Token": app.state.api_token}
+        assert client.post("/api/share/preview", headers=headers,
+                           json={"includeOwnership": 1}).status_code == 400
+        options = {"includeOwnership": True, "includeAttributes": False,
+                   "includeInventory": False, "allowNotes": True}
+        preview = client.post("/api/share/preview", headers=headers, json=options)
+        assert preview.status_code == 200
+        publish = client.post("/api/share/publish", headers=headers, json=options)
+        assert publish.status_code == 200
+        assert captured[0]["allowNotes"] is True
+        snapshot = captured[0]["snapshot"]
+        assert snapshot["options"] == {"attributes": False, "inventory": False}
+        assert len([f for f in snapshot["features"] if f["style"]["fill"] == "#E00000"]) == 5
+        assert all(not f["fields"] and "registry" not in f for f in snapshot["features"])
+        assert [f["style"] for f in preview.json()["features"]] == [f["style"] for f in snapshot["features"]]

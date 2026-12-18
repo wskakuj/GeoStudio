@@ -7,6 +7,16 @@
 </head>
 <body>
 <header><div class="brand"><span class="logo">◈</span><div><strong>GeoStudio <em>Viewer</em></strong><small>Podgląd mapy · tylko do odczytu</small></div></div><div class="tools"><button id="open" type="button">Otwórz podgląd JSON</button><input id="file" type="file" accept=".json,application/json" hidden><button id="fit" type="button">Dopasuj</button><button id="zoom-in" type="button">+</button><button id="zoom-out" type="button">−</button></div></header>
-<main><aside class="panel"><div class="heading">Warstwy i wyszukiwanie</div><label>Szukaj A1 lub A2<input id="search" type="search" placeholder="Numer działki, wydzielenia..."></label><div id="layers" class="layers"></div><div id="summary" class="small">Otwórz plik GeoStudio Share JSON, aby zobaczyć mapę.</div></aside><div class="map"><canvas id="canvas" aria-label="Mapa tylko do odczytu"></canvas><div class="hint">Kółko: powiększanie · Przeciągnij: przesuwanie · Kliknij obiekt: szczegóły</div></div><aside class="panel inspect"><div class="heading">Inspektor</div><div id="details" class="small">Kliknij obiekt na mapie.</div><p class="notice">Ten podgląd nie ma możliwości edycji ani dostępu do plików źródłowych.</p></aside></main>
+<main><aside class="panel"><div class="heading">Warstwy i wyszukiwanie</div><label>Szukaj A1 lub A2<input id="search" type="search" placeholder="Numer działki, wydzielenia..."></label><div id="layers" class="layers"></div><div id="summary" class="small">Otwórz plik GeoStudio Share JSON, aby zobaczyć mapę.</div></aside><div class="map"><canvas id="canvas" aria-label="Mapa tylko do odczytu"></canvas><div class="hint">Kółko: powiększanie · Przeciągnij: przesuwanie · Kliknij obiekt: szczegóły · Esc: odznacz</div></div><aside class="panel inspect"><div class="heading">Inspektor</div><button id="clear-selection" type="button">Odznacz wszystko</button><label><input id="group-mode" type="checkbox"> Zaznaczanie grupowe (lub Ctrl + klik)</label><p id="group-summary" class="small"></p><button id="pin-mode" type="button" aria-pressed="false">Dodaj pinezkę</button> <button id="clear-pins" type="button">Usuń wszystkie pinezki</button><div id="pins"></div><p class="small">Pinezki i zaznaczenia są tymczasowe.</p><div id="details" class="small">Kliknij obiekt na mapie.</div><section id="notes-section" hidden>
+  <div class="heading">Uwaga dla autora mapy</div>
+  <p class="small">Wybierz obiekt, grupę obiektów lub dodaj pinezkę. Uwagę zobaczy tylko właściciel publikacji.</p>
+  <form id="note-form">
+    <label>Miejsce na mapie<select id="note-anchor" required></select></label>
+    <label>Twój podpis<input id="note-author" maxlength="60" required autocomplete="off"></label>
+    <label>Treść uwagi<textarea id="note-text" rows="3" maxlength="1500" required></textarea></label>
+    <button id="note-submit" type="submit">Wyślij uwagę</button>
+    <p id="note-feedback" class="small" role="status" aria-live="polite"></p>
+  </form>
+</section><p class="notice">Ten podgląd nie ma możliwości edycji ani dostępu do plików źródłowych.</p></aside></main>
 <footer><span id="status">Brak mapy</span><span>GeoStudio Share · odczyt</span></footer>
 </body></html>
