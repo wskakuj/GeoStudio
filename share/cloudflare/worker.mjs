@@ -221,8 +221,9 @@ export default {
         return change(request,env,uid,match[1]);
       }
       if(method==="GET"&&path==="/health")return json({ready:true,service:"GeoStudio Share"});
-      if(method==="GET"&&(path==="/viewer.js"||path==="/viewer.css")){
-        return env.ASSETS.fetch(request);
+      if(method==="GET"&&["/viewer.js","/viewer.css","/s/viewer.js","/s/viewer.css"].includes(path)){
+        const assetName=path.endsWith("viewer.js")?"/viewer.js":"/viewer.css";
+        return env.ASSETS.fetch(new Request(new URL(assetName,request.url)));
       }
       denied(404,"Nie znaleziono strony.");
     }catch(error){
