@@ -12,5 +12,8 @@ OFFLINE_PUBLIC_KEY = ""
 
 ADMIN_URL = ""
 
+# Public HTTPS endpoint of the independent GeoStudio Share Worker (optional).
+SHARE_URL = ""
+
 # Separate release verification key, never the offline licence signing key.
 UPDATE_PUBLIC_KEY = ""
