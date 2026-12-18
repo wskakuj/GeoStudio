@@ -199,6 +199,19 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     async def admin_styles():
         return FileResponse(ROOT / "admin.css", media_type="text/css")
 
+    @app.get("/viewer.html")
+    async def share_viewer_html():
+        # Local read-only preview. No map data comes from this route.
+        return FileResponse(ROOT / "share" / "viewer.html", media_type="text/html")
+
+    @app.get("/viewer.js")
+    async def share_viewer_script():
+        return FileResponse(ROOT / "share" / "viewer.js", media_type="text/javascript")
+
+    @app.get("/viewer.css")
+    async def share_viewer_styles():
+        return FileResponse(ROOT / "share" / "viewer.css", media_type="text/css")
+
     @app.get("/api/documents")
     async def list_documents():
         if registry is None:
