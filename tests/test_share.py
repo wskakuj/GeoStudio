@@ -1,0 +1,133 @@
+"""Privacy, read-only export and local Share API regressions."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import MapBuilder
+from geostudio.web_app.data import PreviewWorkspace
+from geostudio.web_app.server import create_app
+from geostudio.web_app.share_snapshot import build_snapshot
+from geostudio.web_app.share_client import ShareError, share_base_url
+
+
+def map_bytes():
+    return (MapBuilder()
+            .object("5216", "PARCEL-SENSITIVE", {
+                "A2": "101", "A3": "143405_2.0009",
+                "OWNER": "Właściciel: prywatny", "ADDRESS": "ul. Prywatna 10"},
+                points=[(0, 0), (10, 0), (10, 10), (0, 10)])
+            .object("5310", "FOREST-SENSITIVE", {
+                "A1": "70a", "A2": "LsVI", "SECRET": "Nie udostępniaj"},
+                points=[(0, 0), (4, 0), (4, 4), (0, 4)])
+            .build())
+
+
+def workspace():
+    ws = PreviewWorkspace()
+    ws.load_map(map_bytes(), "private.MAP")
+    return ws
+
+
+def test_share_snapshot_excludes_owner_records_and_editing_tokens():
+    ws = workspace()
+    raw = build_snapshot(ws, include_attributes=False)
+    doc = json.loads(raw)
+    assert doc["format"] == "geostudio-share-v1"
+    assert doc["options"] == {"attributes": False, "inventory": False}
+    assert doc["name"] == "private"
+    assert len(doc["features"]) == 2
+    assert all(feature["fields"] == {} for feature in doc["features"])
+    assert all("registry" not in feature for feature in doc["features"])
+    assert all("geometry" in feature and "style" in feature for feature in doc["features"])
+    for secret in (b"Wlasciciel", b"Prywatna", b"PARCEL-SENSITIVE",
+                   b"FOREST-SENSITIVE", b"documentToken", b":ID["):
+        assert secret not in raw
+
+
+def test_share_snapshot_can_opt_in_numeric_inventory_only():
+    ws = workspace()
+    ws._parcel_inventory_entries = {
+        ("143405_2.0009", "101"): {
+            "field": 100.0, "ls": 23.0,
+            "owners": [{"name": "Właściciel Testowy", "address": "ul. Prywatna"}],
+            "holders": [{"name": "Posiadacz Testowy"}],
+            "register": "sekret"
+        }
+    }
+    raw = build_snapshot(ws, include_attributes=True, include_inventory=True)
+    data = json.loads(raw)
+    parcels = [feature for feature in data["features"] if feature["code"] == "5216"]
+    assert parcels[0]["registry"] == {"fieldM2": 100.0, "lsM2": 23.0}
+    assert parcels[0]["fields"]["A2"] == "101"
+    assert parcels[0]["fields"]["A3"] == "143405_2.0009"
+    for secret in ("Właściciel Testowy", "Posiadacz Testowy", "ul. Prywatna",
+                   "sekret", "PARCEL-SENSITIVE", "FOREST-SENSITIVE", "SECRET"):
+        assert secret not in raw.decode("utf-8")
+    assert all("registry" not in f for f in data["features"] if f["code"] != "5216")
+
+
+def test_share_snapshot_rejects_bad_filter_or_empty_map():
+    ws = PreviewWorkspace()
+    with pytest.raises(ValueError):
+        build_snapshot(ws)
+    ws.load_map(map_bytes(), "private.MAP")
+    with pytest.raises(ValueError):
+        build_snapshot(ws, allowed_codes={"TRICK"})
+    with pytest.raises(ValueError):
+        build_snapshot(ws, allowed_codes=set())
+
+
+def test_share_local_preview_readonly_and_publish_requires_online_login():
+    app = create_app()
+    with TestClient(app) as client:
+        headers = {"X-GeoStudio-Token": app.state.api_token}
+        uploaded = client.post("/api/map", content=map_bytes(),
+                               headers={**headers, "X-Map-Name": "private.MAP"})
+        assert uploaded.status_code == 200
+        options = {"includeAttributes": False, "includeInventory": False, "days": 30}
+        preview = client.post("/api/share/preview", json=options, headers=headers)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["features"][0]["fields"] == {}
+        assert preview.headers["content-disposition"].startswith("attachment;")
+        assert client.get("/api/share").status_code == 403
+        assert client.post("/api/share/publish", json=options, headers=headers).status_code == 403
+        assert client.delete("/api/share/" + "a" * 24, headers=headers).status_code == 403
+        assert client.post("/api/share/preview", content=b"{", headers=headers).status_code == 400
+        assert client.post("/api/share/preview", json={"notAllowed": True}, headers=headers).status_code == 400
+        assert client.get("/api/share/config", headers=headers).status_code == 200
+        assert client.get("/api/share/config").status_code == 403
+
+
+def test_share_remote_origin_must_be_https_workers_dev(monkeypatch):
+    from geostudio.web_app import firebase_settings
+    monkeypatch.setattr(firebase_settings, "SHARE_URL", "", raising=False)
+    monkeypatch.setenv("GEOSTUDIO_SHARE_URL", "https://geostudio-share.example.workers.dev")
+    assert share_base_url() == "https://geostudio-share.example.workers.dev"
+    for bad in ("http://geostudio-share.example.workers.dev",
+                "https://evil.example.com", "https://workers.dev",
+                "https://geostudio-share.example.workers.dev.evil.invalid",
+                "https://geostudio-share.example.workers.dev/path",
+                "https://username@geostudio-share.example.workers.dev"):
+        monkeypatch.setenv("GEOSTUDIO_SHARE_URL", bad)
+        with pytest.raises(ShareError):
+            share_base_url()
+
+
+def test_share_ui_and_worker_are_separate_from_local_editor():
+    root = Path(__file__).resolve().parents[1]
+    html = (root / "geostudio/web_app/static/tabs.html").read_text(encoding="utf-8")
+    script = (root / "geostudio/web_app/static/tabs.js").read_text(encoding="utf-8")
+    worker = (root / "share/cloudflare/worker.mjs").read_text(encoding="utf-8")
+    viewer = (root / "geostudio/web_app/static/share/viewer.html").read_text(encoding="utf-8")
+    for identifier in ("share-open", "share-dialog", "share-source", "share-list",
+                       "share-space", "share-publish", "share-inventory", "share-refresh"):
+        assert 'id="' + identifier + '"' in html
+        assert '"'+identifier+'"' in script
+    assert "/api/share/publish" in script and "/api/share/" in script
+    assert "localhost" not in worker.lower()  # worker must not proxy desktop endpoints
+    assert 'format' in worker and "validateSnapshot" in worker
+    assert "readonly" not in viewer or "edyt" in viewer

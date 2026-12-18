@@ -638,6 +638,18 @@ class AccessGate:
         except (ValueError, IndexError, AttributeError, TypeError):
             return False
 
+    def share_identity(self):
+        """Return the online ID token to trusted local Python only.
+
+        Never expose it to JS or a public browser response. Share is disabled
+        in offline mode even when ordinary editing is still licensed.
+        """
+        with self._lock:
+            state = self.status()
+            if not state["active"] or state["offline"] or self._grant is None:
+                raise AuthDenied("Udostępnianie wymaga aktywnej sesji online.")
+            return self._grant.credentials.id_token
+
     def admin_request(self, payload):
         from .firebase_admin_client import call_admin
         with self._lock:

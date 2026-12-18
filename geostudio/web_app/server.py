@@ -103,7 +103,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 scope = current.set(session)
             elif registry is not None and not (
                 request.url.path.startswith("/api/documents") or
-                request.url.path in {"/api/appearance","/api/preferences/shortcuts"}
+                request.url.path in {"/api/appearance","/api/preferences/shortcuts"} or
+                    request.url.path.startswith("/api/share")
             ):
                 return JSONResponse({"detail": "Brak identyfikatora zakładki."}, status_code=400)
         tracked = False
@@ -145,6 +146,15 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 "default-src 'self'; script-src 'self'; style-src 'self'; "
                 "frame-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
                 "object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+            )
+        elif request.url.path == "/viewer.html":
+            # Share preview runs in an opaque sandboxed frame inside the
+            # local desktop shell. Only localhost may frame this static page.
+            response.headers["X-Frame-Options"] = "SAMEORIGIN"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                "img-src 'self' data:; connect-src 'self'; "
+                "object-src 'none'; frame-ancestors 'self'; base-uri 'none'"
             )
         elif request.url.path == "/next":
             response.headers["Content-Security-Policy"] = (
@@ -197,6 +207,19 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     @app.get("/admin.css")
     async def admin_styles():
         return FileResponse(ROOT / "admin.css", media_type="text/css")
+
+    @app.get("/viewer.html")
+    async def share_viewer_html():
+        # Local read-only preview. No map data comes from this route.
+        return FileResponse(ROOT / "share" / "viewer.html", media_type="text/html")
+
+    @app.get("/viewer.js")
+    async def share_viewer_script():
+        return FileResponse(ROOT / "share" / "viewer.js", media_type="text/javascript")
+
+    @app.get("/viewer.css")
+    async def share_viewer_styles():
+        return FileResponse(ROOT / "share" / "viewer.css", media_type="text/css")
 
     @app.get("/api/documents")
     async def list_documents():
@@ -497,6 +520,130 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 raise HTTPException(413, "Plik przekracza dozwoloną wielkość.")
             parts.append(fragment)
         return b"".join(parts)
+
+    # Share is a separate private Cloudflare service. Never make the local
+    # editing API reachable from the internet. Every local call uses the
+    # existing localhost X-GeoStudio-Token middleware above.
+    def share_workspace(document_id):
+        if registry is None:
+            return base.workspace
+        if not isinstance(document_id, str) or not document_id:
+            raise HTTPException(400, "Wybierz otwartą mapę.")
+        try:
+            return registry.get(document_id).workspace
+        except KeyError as exc:
+            raise HTTPException(404, "Zakładka mapy została zamknięta.") from exc
+
+    def share_options(data):
+        if (not isinstance(data, dict) or set(data) -
+                {"documentId", "includeAttributes", "includeInventory", "days"}
+                or type(data.get("includeAttributes", False)) is not bool
+                or type(data.get("includeInventory", False)) is not bool
+                or data.get("days", 30) not in (0, 1, 7, 30)
+                or type(data.get("days", 30)) is not int):
+            raise HTTPException(400, "Nieprawidłowe ustawienia udostępniania.")
+        return data
+
+    def online_identity():
+        from .share_client import ShareError
+        from .firebase_auth import AuthDenied
+        if access_gate is None or not hasattr(access_gate, "share_identity"):
+            raise HTTPException(403, "Udostępnianie wymaga logowania Firebase online.")
+        try:
+            return access_gate.share_identity()
+        except AuthDenied as exc:
+            raise HTTPException(403, str(exc)) from exc
+
+    @app.get("/api/share/config")
+    async def share_config():
+        from .share_client import share_base_url, ShareError
+        try:
+            url = share_base_url()
+        except ShareError:
+            url = ""
+        configured = bool(url)
+        return {"configured": configured, "baseUrl": url,
+                "message": ("GeoStudio Share jest gotowe do publikacji."
+                            if configured else
+                            "Cloudflare Share nie jest skonfigurowane w tej wersji programu.")}
+
+    @app.get("/api/share")
+    async def share_list():
+        from .share_client import call_share, ShareError
+        identity = online_identity()
+        try:
+            return await run_in_threadpool(call_share, "GET", "/api/shares", identity)
+        except ShareError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/share/preview")
+    async def share_preview(request: Request):
+        from .share_snapshot import build_snapshot
+        try:
+            data = share_options(json.loads(await receive(request, 4096)))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowe ustawienia podglądu.") from exc
+        ws = share_workspace(data.get("documentId"))
+        try:
+            content = await run_in_threadpool(
+                build_snapshot, ws,
+                include_attributes=data.get("includeAttributes", False),
+                include_inventory=data.get("includeInventory", False))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return Response(content, media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="geostudio-share.json"'})
+
+    @app.post("/api/share/publish")
+    async def share_publish(request: Request):
+        from .share_snapshot import build_snapshot
+        from .share_client import call_share, ShareError
+        identity = online_identity()
+        try:
+            data = share_options(json.loads(await receive(request, 4096)))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowe ustawienia mapy.") from exc
+        ws = share_workspace(data.get("documentId"))
+        try:
+            content = await run_in_threadpool(
+                build_snapshot, ws,
+                include_attributes=data.get("includeAttributes", False),
+                include_inventory=data.get("includeInventory", False))
+            if len(content) > 5 * 1024 * 1024:
+                raise ValueError("Publikacja przekracza 5 MB. Użyj mniejszej mapy.")
+            return await run_in_threadpool(
+                call_share, "POST", "/api/shares", identity,
+                {"days": data.get("days", 30), "snapshot": json.loads(content)})
+        except (ShareError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.delete("/api/share/{share_id}")
+    async def share_delete(share_id: str):
+        from .share_client import call_share, ShareError, SHARE_ID
+        if not SHARE_ID.fullmatch(share_id):
+            raise HTTPException(400, "Nieprawidłowy identyfikator publikacji.")
+        identity = online_identity()
+        try:
+            return await run_in_threadpool(
+                call_share, "DELETE", "/api/shares/" + share_id, identity)
+        except ShareError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.patch("/api/share/{share_id}")
+    async def share_change(share_id: str, request: Request):
+        from .share_client import call_share, ShareError, SHARE_ID
+        if not SHARE_ID.fullmatch(share_id):
+            raise HTTPException(400, "Nieprawidłowy identyfikator publikacji.")
+        identity = online_identity()
+        try:
+            data = json.loads(await receive(request, 1024))
+            if not isinstance(data, dict) or set(data) != {"action"} or data["action"] not in ("pause", "resume"):
+                raise ValueError
+            return await run_in_threadpool(
+                call_share, "PATCH", "/api/shares/" + share_id, identity, data)
+        except (ShareError, ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc) if isinstance(exc, ShareError)
+                                else "Nieprawidłowa operacja.") from exc
 
     @app.post("/api/map")
     async def open_map(request: Request):

@@ -1,0 +1,31 @@
+# GeoStudio Share — instalacja i bezpieczeństwo
+
+GeoStudio Share to osobny, prywatny magazyn podglądów map i przeglądarka WWW **bez możliwości edycji**. Lokalny FastAPI GeoStudio nadal nasłuchuje wyłącznie na localhost, nie wolno go udostępniać publicznie.
+
+## Dostępne funkcje
+
+- Przycisk **Udostępnij** w głównym oknie i osobne okno **Moje udostępnienia**. Wybór jednej z otwartych map, ważności linku (1/7/30 dni lub bezterminowo), zakresu atrybutów i ewidencji.
+- Migawka zamiast pliku MAP: geometrie i style kodów 5216/5214/5220/5230/5310/6900, opcjonalnie A1–A6 i TX.
+- Ewidencja **opcjonalnie tylko powierzchnia działki i Ls w m²**. Żadne rekordy właścicieli, władających, adresów ani udziałów z importowanego Excela nie są kopiowane. Uwaga: swobodne pola A1–A6/TX mogą same zawierać dane wpisane przez operatora. Sprawdź zawartość przed publikacją.
+- Prywatny Cloudflare R2 (bez publicznego bucketu), D1 z listą udostępnień, weryfikacja podpisu ID tokenu Firebase i uprawnień użytkownika w Firestore na każdym żądaniu właściciela.
+- Każde konto widzi tylko swoje linki; kopiowanie, wstrzymywanie, wznawianie i **usuwanie z odzyskaniem przestrzeni**. Limity początkowe 500 MB / 20 aktywnych linków na konto, 8 GB globalnie, 5 MB na jedną publikację.
+- Wygasłe linki zwracają HTTP 410, a zadanie dzienne usuwa ich dane z R2. Usunięcie publikacji nie usuwa oryginalnego MAP z dysku.
+- Bez serwera chmurowego można wyeksportować podgląd JSON i otworzyć go w niezależnej przeglądarce `geostudio/web_app/static/share/viewer.html` (lokalny plik, bez linku publicznego).
+
+## Wdrożenie usługi — wymagane po stronie właściciela Cloudflare
+
+Samo połączenie z GitHub nie daje dostępu do Twojego Cloudflare. Do czasu rzeczywistego wdrożenia Workera i przygotowania kompilacji desktopowej przycisk **Utwórz link** będzie niedostępny, ale eksport podglądu JSON działa.
+
+1. Zainstaluj Node.js i zaloguj się do Cloudflare komendą `npx wrangler login` w katalogu `share/cloudflare`.
+2. Utwórz prywatny bucket `geostudio-share-private` (`npx wrangler r2 bucket create geostudio-share-private`) i bazę `geostudio-share` (`npx wrangler d1 create geostudio-share`).
+3. Wpisz otrzymany D1 database_id i **Firebase Project ID** w `wrangler.toml`. Nie wpisuj tokenów ani kluczy serwisowych do repozytorium.
+4. Uruchom `npx wrangler d1 execute geostudio-share --remote --file=./schema.sql` oraz `npx wrangler deploy`. Sprawdź `https://<worker>.<account>.workers.dev/health`.
+5. Ustaw adres Worker HTTPS jako **publiczną** zmienną `GEOSTUDIO_SHARE_URL` podczas budowy GeoStudio, analogicznie do istniejącej konfiguracji Firebase, i zbuduj nową wersję desktopową. Zmiana zmiennej po instalacji EXE nie wpływa na zamrożoną konfigurację.
+6. Zaloguj się do GeoStudio online, opublikuj mapę testową i sprawdź wygenerowany link `/s/<id>`. Sprawdź, że inne konto nie widzi Twojej listy i nie może usuwać publikacji; po usunięciu link zwraca 410.
+7. Zweryfikuj aktualny plan Cloudflare i limity. Nawet przy darmowych limitach R2 może wymagać dodania metody płatności; ograniczenia aplikacji nie są gwarancją zerowych opłat.
+
+## Ważne ograniczenia
+
+Pierwszy etap obejmuje migawki, **nie** synchronizację w czasie rzeczywistym. Brak zabezpieczenia linku hasłem, indywidualnych kont odbiorców, pomiarów, komentarzy, prywatnych rastrów/WMS i automatycznych aktualizacji pod dotychczasowym linkiem. Publiczny link można przekazać kolejnej osobie, a danych wyświetlanych w przeglądarce nie da się technicznie zabezpieczyć przed skopiowaniem. Renderer webowy upraszcza niektóre symbole i maski; zgodność z GEO-MAP trzeba przetestować na rzeczywistych mapach.
+
+**Nie wdrażaj produkcyjnie danych ewidencyjnych, dopóki nie zweryfikujesz ustawień prywatności i nie wykonasz testów bezpieczeństwa.**
