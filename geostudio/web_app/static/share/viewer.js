@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id);
 const shareId=/^\/s\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname)?.[1];
 const canvas=$("canvas"),ctx=canvas.getContext("2d");
 let data=null,features=[],visible=new Set(),scale=1,ox=0,oy=0,selected=null;
-let canvasWidth=0,canvasHeight=0;
+let canvasWidth=0,canvasHeight=0,fitScale=1;
 const selection=new Set();let pins=[],pinMode=false,notesEnabled=false,focusPin=null,guestThread=null,guestAnchor=null,accessCode="";
 const accessSlot=()=> "geostudio-access:"+shareId;
 const accessHeaders=()=>accessCode?{"X-GeoStudio-Access-Code":accessCode}:{};
@@ -105,46 +105,69 @@ mobileSheet.addEventListener("click",e=>{
  backdropPress=false;
 });
 mobileLayout.addEventListener("change",()=>{if(!mobileLayout.matches)closeMobilePanel();});
-function fit(){if(!data)return;const [w,s,e,n]=data.bounds,width=canvas.clientWidth,height=canvas.clientHeight;if(!width||!height)return;scale=Math.min((width-80)/Math.max(e-w,.001),(height-80)/Math.max(n-s,.001));scale=Math.max(.0000001,scale);ox=width/2-(w+e)/2*scale;oy=height/2-(s+n)/2*scale;draw();}
+function fit(){if(!data)return;const [w,s,e,n]=data.bounds,width=canvas.clientWidth,height=canvas.clientHeight;if(!width||!height)return;scale=Math.min((width-80)/Math.max(e-w,.001),(height-80)/Math.max(n-s,.001));scale=Math.max(.0000001,scale);fitScale=scale;ox=width/2-(w+e)/2*scale;oy=height/2-(s+n)/2*scale;draw();}
 function path(feature){ctx.beginPath();for(const ring of feature.geometry){ring.forEach((p,i)=>{const [x,y]=point(p);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});if(feature.closed)ctx.closePath();}}
-const compartmentFont="bold 19px Times New Roman, serif";
-const compartmentMaxWidth=140;
+// Same world-height calibration and default sizes as the GeoStudio editor.
+const labelMeterPerPixel=2500*.0254/96;
+function labelPixels(base){
+ return Math.min(96,base*labelMeterPerPixel*scale);
+}
+function compartmentMetrics(){
+ const size=labelPixels(24);
+ return {size,font:"bold "+size+"px Times New Roman, serif",maxWidth:size*8};
+}
 function drawCompartmentCaptions(captions){
- if(!captions.length)return;
+ const {size,font,maxWidth}=compartmentMetrics();
+ if(!captions.length||size<4)return;
  ctx.save();
- ctx.font=compartmentFont;ctx.textAlign="center";ctx.textBaseline="middle";
- ctx.lineJoin="round";ctx.lineWidth=4;ctx.strokeStyle="#fff";
+ ctx.font=font;ctx.textAlign="center";ctx.textBaseline="middle";
+ ctx.lineJoin="round";ctx.lineWidth=size*.21;ctx.strokeStyle="#fff";
  for(const [idx,caption] of captions){
    const [x,y]=point(caption.anchor);
-   if(x<-compartmentMaxWidth/2||x>canvas.clientWidth+compartmentMaxWidth/2||
-      y<-16||y>canvas.clientHeight+16)continue;
+   if(x<-maxWidth/2||x>canvas.clientWidth+maxWidth/2||
+      y<-size||y>canvas.clientHeight+size)continue;
    ctx.fillStyle=selection.has(idx)?"#a84c00":"#111111";
-   ctx.strokeText(caption.text,x,y,compartmentMaxWidth);
-   ctx.fillText(caption.text,x,y,compartmentMaxWidth);
+   ctx.strokeText(caption.text,x,y,maxWidth);
+   ctx.fillText(caption.text,x,y,maxWidth);
  }
  ctx.restore();
 }
 function draw(){
  if(!canvas.width)return;ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,canvas.clientWidth,canvas.clientHeight);
  const search=$("search").value.trim().toLocaleLowerCase("pl-PL"),captions=[];
+ // Snapshot stroke widths are CSS pixels at the initial fit. Thin both the
+ // stroke and dashes when zooming out, but cap growth on extreme zoom-in.
+ const strokeZoom=Math.min(1.75,scale/fitScale);
+ const captionSize={division:labelPixels(16),parcel:labelPixels(12),landUse:labelPixels(11)};
+ ctx.lineJoin="round";ctx.lineCap="round";
  for(const [idx,f] of features.entries()){
   if(!visible.has(f.layer))continue;
   const match=!search||Object.values(f.fields).some(v=>String(v).toLocaleLowerCase("pl-PL").includes(search));
   if(f.caption){if(match)captions.push([idx,f.caption]);continue;}
   ctx.globalAlpha=search&&!match?.16:1;path(f);
   if(f.closed&&f.style.fill&&f.style.opacity>0){ctx.fillStyle=f.style.fill;ctx.globalAlpha=(search&&!match?.12:1)*f.style.opacity;ctx.fill("evenodd");ctx.globalAlpha=search&&!match?.16:1;}
-  ctx.strokeStyle=f.style.stroke;ctx.lineWidth=f.style.strokeWidth;
-  ctx.setLineDash(f.style.dash);ctx.stroke();ctx.setLineDash([]);
+  const width=f.style.strokeWidth*strokeZoom;
+  if(width>=.12){
+   ctx.strokeStyle=f.style.stroke;ctx.lineWidth=width;
+   ctx.setLineDash(f.style.dash.map(d=>d*strokeZoom));ctx.stroke();ctx.setLineDash([]);
+  }
   const label=String(f.fields[f.code==="5310"?"A1":f.code==="6900"?"TX":"A2"]||"").slice(0,40);
-  if(match&&label&&f.closed&&f.geometry[0]?.length>2){
-    const first=f.geometry[0],xs=first.map(p=>p[0]),ys=first.map(p=>p[1]);
-    const left=Math.min(...xs),right=Math.max(...xs),bottom=Math.min(...ys),top=Math.max(...ys);
-    if((right-left)*scale>48&&(top-bottom)*scale>22){
+  const isDivision=f.code==="5310";
+  const size=isDivision?captionSize.division:f.code==="5216"?captionSize.parcel:captionSize.landUse;
+  if(match&&label&&size>=4&&f.closed&&f.geometry[0]?.length>2){
+    let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+    for(const [x,y] of f.geometry[0]){
+      left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
+    }
+    const widthPx=(right-left)*scale,heightPx=(top-bottom)*scale;
+    if(widthPx>=size*2&&heightPx>=size*1.15){
       const [lx,ly]=point([(left+right)/2,(bottom+top)/2]);
-      ctx.globalAlpha=1;ctx.font="600 11px Segoe UI, sans-serif";ctx.textAlign="center";
-      ctx.textBaseline="middle";ctx.fillStyle="#fff";ctx.strokeStyle="#fff";ctx.lineWidth=3;
-      ctx.strokeText(label,lx,ly,140);ctx.fillStyle=f.code==="5310"?"#b91c1c":"#173150";
-      ctx.fillText(label,lx,ly,140);
+      const maxWidth=Math.min(widthPx*.9,size*10);
+      if(lx<-maxWidth/2||lx>canvas.clientWidth+maxWidth/2||ly<-size||ly>canvas.clientHeight+size)continue;
+      ctx.globalAlpha=1;ctx.font=(isDivision?"700 ":"600 ")+size+"px Segoe UI, sans-serif";ctx.textAlign="center";
+      ctx.textBaseline="middle";ctx.strokeStyle="#fff";ctx.lineWidth=size*.22;
+      ctx.strokeText(label,lx,ly,maxWidth);ctx.fillStyle=isDivision?"#b91c1c":"#173150";
+      ctx.fillText(label,lx,ly,maxWidth);
     }
   }
  }
@@ -152,7 +175,7 @@ function draw(){
  for(const index of selection){
   const f=features[index];if(!f||!visible.has(f.layer)||f.caption)continue;path(f);ctx.setLineDash([]);
   if(f.closed){ctx.fillStyle="rgba(255,183,0,.24)";ctx.fill("evenodd");}
-  ctx.strokeStyle="#e78a17";ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle="#e78a17";ctx.lineWidth=Math.max(.75,3*strokeZoom);ctx.stroke();
  }
  drawCompartmentCaptions(captions);
  if(focusPin){
@@ -185,15 +208,18 @@ function hitTest(x,y){
  // Prefer nearby outlines, then the smallest containing polygon. This makes
  // nested parcels and land-use areas independently selectable.
  let edge=null, distance=7, inside=null, area=Infinity;
+ let compartment;
  for(let i=features.length-1;i>=0;i--){
   const f=features[i];if(!visible.has(f.layer))continue;
   if(f.caption){
     const search=$("search").value.trim().toLocaleLowerCase("pl-PL");
     if(search&&!Object.values(f.fields).some(v=>String(v).toLocaleLowerCase("pl-PL").includes(search)))continue;
+    const {size,font,maxWidth}=compartment??=compartmentMetrics();
+    if(size<4)continue; // No hit target for a caption not drawn at this zoom.
     const [lx,ly]=point(f.caption.anchor);
-    if(Math.abs(y-ly)>13||Math.abs(x-lx)>compartmentMaxWidth/2+3)continue;
-    ctx.save();ctx.font=compartmentFont;
-    const half=Math.min(compartmentMaxWidth,ctx.measureText(f.caption.text).width)/2+3;
+    if(Math.abs(y-ly)>size*.65+3||Math.abs(x-lx)>maxWidth/2+3)continue;
+    ctx.save();ctx.font=font;
+    const half=Math.min(maxWidth,ctx.measureText(f.caption.text).width)/2+3;
     ctx.restore();
     if(Math.abs(x-lx)<=half)return i;
     continue;
