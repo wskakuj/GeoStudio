@@ -69,6 +69,16 @@ canvas.addEventListener("wheel",e=>{e.preventDefault();const r=canvas.getBoundin
 canvas.addEventListener("pointerdown",e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,ox,oy,moved:false};});
 canvas.addEventListener("pointermove",e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)drag.moved=true;ox=drag.ox+e.clientX-drag.x;oy=drag.oy+e.clientY-drag.y;draw();});
 canvas.addEventListener("pointerup",e=>{if(!drag)return;const click=!drag.moved;drag=null;if(!click)return;const rect=canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;const pixel=document.createElement("canvas").getContext("2d");pixel.canvas.width=canvas.width;pixel.canvas.height=canvas.height;pixel.setTransform(Math.min(2,window.devicePixelRatio||1),0,0,Math.min(2,window.devicePixelRatio||1),0,0);let found=null;for(let i=0;i<features.length;i++){const f=features[i];if(!visible.has(f.code)||!f.closed)continue;pixel.beginPath();for(const ring of f.geometry){ring.forEach((p,j)=>{const [px,py]=point(p);if(j)pixel.lineTo(px,py);else pixel.moveTo(px,py);});pixel.closePath();}if(pixel.isPointInPath(x,y,"evenodd"))found=i;}inspect(found);});
+window.addEventListener("message",event=>{
+  // The local preview frame has an opaque sandbox origin. Only the GeoStudio
+  // parent on loopback may supply its in-memory snapshot; the public viewer
+  // accepts only the Cloudflare /api/public/{id} response.
+  if(shareId||event.source!==window.parent||
+     !["127.0.0.1","localhost"].includes(location.hostname)||
+     !/^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(event.origin)||
+     event.data?.type!=="geostudio-local-share-preview")return;
+  try{load(event.data.snapshot);}catch(e){$("status").textContent=e.message;}
+});
 window.addEventListener("resize",resize);resize();
 if(shareId){$("open").hidden=true;fetch("/api/public/"+encodeURIComponent(shareId),{credentials:"omit",cache:"no-store"}).then(async response=>{if(!response.ok)throw Error(response.status===410?"Link wygasł lub został usunięty.":"Mapa jest niedostępna.");return response.json();}).then(load).catch(e=>{$("status").textContent=e.message;$("summary").textContent=e.message;});}
 })();
