@@ -43,6 +43,7 @@
   }
   function select(id){
     if(!tabs.has(id))return;
+    if(sharePicking&&sharePicking.id!==id)sharePicking.editor.cancelShareArea();
     active=id;
     for(const [key,tab] of tabs){
       const selected=key===id;
@@ -132,6 +133,7 @@
   }
   async function closeTab(id){
     const tab=tabs.get(id);if(!tab)return;
+    if(sharePicking?.id===id)sharePicking.editor.cancelShareArea();
     const snapshot=getStatus(tab);
     if(snapshot.busy){
       // Zablokowana zakładka nie może być ślepą uliczką: po potwierdzeniu
@@ -681,14 +683,16 @@
   // GeoStudio Share is a separate, optional service. Desktop never exposes
   // Firebase credentials to JS: the local FastAPI endpoint proxies requests.
   const shareDialog=$("share-dialog");
-  let shareOrigin="",shareBusy=false,shareReady=false;
+  let shareOrigin="",shareBusy=false,shareReady=false,shareCrop=null,sharePicking=null;
   const shareBytes=n=>(Number(n||0)/1024/1024).toLocaleString("pl-PL",{maximumFractionDigits:2})+" MB";
   const shareDate=n=>n?new Date(n).toLocaleString("pl-PL"):"Bezterminowo";
   const shareLink=id=>shareOrigin+"/s/"+encodeURIComponent(id);
   function shareOptions(){
     const tab=$("share-source").value;
     if(!tab)throw Error("Wybierz otwartą mapę.");
-    return {documentId:tab,includeAttributes:$("share-attributes").checked,
+    const useCrop=$("share-scope").value==="crop";
+    if(useCrop&&shareCrop?.id!==tab)throw Error("Najpierw zaznacz prostokąt na mapie.");
+    return {documentId:tab,...(useCrop?{crop:shareCrop.value}:{}),includeAttributes:$("share-attributes").checked,
       attributeEncoding:$("share-attribute-encoding").value,
       includeInventory:$("share-inventory").checked,includeOwnership:$("share-ownership").checked,
       allowNotes:!$("share-notes").disabled&&$("share-notes").checked,
@@ -707,9 +711,43 @@
       option.textContent=getStatus(tab).name||"Mapa";select.append(option);
     }
     if([...select.options].some(o=>o.value===chosen))select.value=chosen;
-    $("share-preview").disabled=!select.value||shareBusy;
-    $("share-export").disabled=!select.value||shareBusy;
-    $("share-publish").disabled=!select.value||!shareReady||shareBusy;
+    const cropMode=$("share-scope").value==="crop";
+    const crop=shareCrop?.id===select.value?shareCrop.value:null;
+    const unavailable=!select.value||shareBusy||(cropMode&&!crop);
+    $("share-crop-controls").hidden=!cropMode;
+    $("share-choose-crop").disabled=!select.value||shareBusy;
+    $("share-choose-crop").textContent=crop?"Zmień prostokąt":"Zaznacz prostokąt na mapie";
+    $("share-crop-status").textContent=crop?(
+      "Wybrany wycinek: "+((crop.bounds[2]-crop.bounds[0]).toLocaleString("pl-PL",{maximumFractionDigits:1}))+" × "+
+      ((crop.bounds[3]-crop.bounds[1]).toLocaleString("pl-PL",{maximumFractionDigits:1}))+" m."
+    ):"Narysuj prostokąt. Bez zaznaczenia nie można udostępnić wycinka.";
+    $("share-preview").disabled=unavailable;
+    $("share-export").disabled=unavailable;
+    $("share-publish").disabled=unavailable||!shareReady;
+  }
+  async function chooseShareCrop(){
+    if(shareBusy||sharePicking)return;
+    const id=$("share-source").value,tab=tabs.get(id);
+    const editor=tab?.frame.contentWindow.GeoStudioDocument;
+    if(!editor?.chooseShareArea)return;
+    const previous=shareCrop?.id===id?shareCrop.value.bounds:null;
+    select(id);
+    sharePicking={id,editor};
+    $("share-open").disabled=true;
+    shareDialog.close();
+    try{
+      tab.frame.contentWindow.focus();
+      const value=await editor.chooseShareArea(previous);
+      if(value&&tabs.get(id)===tab&&active===id)shareCrop={id,value};
+      shareFeedback(value?"Zaznaczono wycinek. Sprawdź podgląd odbiorcy.":"Anulowano zaznaczenie.");
+    }catch(e){shareFeedback(e.message,true);}
+    finally{
+      sharePicking=null;
+      $("share-open").disabled=false;
+      shareSources();
+      if(!shareDialog.open)shareDialog.showModal();
+      $("share-choose-crop").focus();
+    }
   }
   const inbox=$("share-inbox");
   const inboxBadge=$("share-inbox-badge");
@@ -1101,15 +1139,28 @@
     await shareList();
   }
   $("share-open").addEventListener("click",openShare);
+  $("share-scope").addEventListener("change",shareSources);
+  $("share-source").addEventListener("change",()=>{
+    if(shareCrop?.id!==$("share-source").value)shareCrop=null;
+    shareSources();
+  });
+  $("share-choose-crop").addEventListener("click",chooseShareCrop);
+  window.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&sharePicking){
+      event.preventDefault();sharePicking.editor.cancelShareArea();
+    }
+  });
   $("share-close").addEventListener("click",()=>{if(!shareBusy)shareDialog.close();});
   shareDialog.addEventListener("cancel",event=>{if(shareBusy)event.preventDefault();});
   $("share-refresh").addEventListener("click",shareList);
   $("share-filter").addEventListener("change",shareList);
-  shareDialog.addEventListener("close",()=>{$("share-access-code").value="";$("share-access-result").hidden=true;});
+  shareDialog.addEventListener("close",()=>{
+    if(!sharePicking&&!shareDialog.open){$("share-access-code").value="";$("share-access-result").hidden=true;}
+  });
   $("share-viewer-close").addEventListener("click",()=>$("share-viewer-dialog").close());
   $("share-preview").addEventListener("click",async()=>{
     if(shareBusy)return;
-    const options=shareOptions();
+    let options;try{options=shareOptions();}catch(e){shareFeedback(e.message,true);return;}
     shareBusy=true;shareSources();shareFeedback("Przygotowywanie bezpiecznego podglądu…");
     try{
       const response=await fetch("/api/share/preview",{method:"POST",cache:"no-store",
@@ -1144,8 +1195,8 @@
   });
   $("share-publish").addEventListener("click",async()=>{
     if(shareBusy||!shareReady)return;
-    const options=shareOptions();
-    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji."+(options.protectShare?" Do otwarcia będzie potrzebny kod.":"")
+    let options;try{options=shareOptions();}catch(e){shareFeedback(e.message,true);return;}
+    if(!confirm((options.crop?"Opublikować tylko zaznaczony wycinek mapy? ":"Opublikować podgląd całej mapy? ")+"Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji."+(options.protectShare?" Do otwarcia będzie potrzebny kod.":"")
       +(options.allowNotes?(options.protectShare?" Odbiorcy z kodem mogą wysłać Ci uwagę.":" Każdy z linkiem może wysłać Ci uwagę."):"")))return;
     shareBusy=true;shareSources();shareFeedback("Publikowanie mapy…");
     try{
