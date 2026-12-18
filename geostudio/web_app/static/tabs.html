@@ -20,6 +20,7 @@
   <span id="tab-count" class="tab-count"></span>
   <button type="button" id="compare-maps" title="Porównaj geometrię dwóch otwartych map" disabled>Porównaj mapy</button>
   <button type="button" id="share-open" title="Publikuj podgląd mapy i zarządzaj udostępnieniami">Udostępnij</button>
+  <button type="button" id="share-inbox-open" title="Nowe uwagi do udostępnionych map">🔔 Uwagi<span id="share-inbox-badge" aria-live="polite"></span></button>
   <button type="button" id="recover-maps" title="Odzyskaj lokalną kopię awaryjną" hidden>Odzyskaj zmiany</button>
   <details id="auth-account" hidden>
     <summary><span id="auth-account-label">Konto</span></summary>
@@ -53,7 +54,15 @@
     <button type="button" id="recovery-restore" class="update-install">Odzyskaj wybraną mapę</button>
   </div></footer>
 </dialog>
-<dialog id="share-viewer-dialog" class="share-viewer-dialog" aria-label="Podgląd mapy przed udostępnieniem">
+<dialog id="share-inbox" class="share-card" aria-labelledby="share-inbox-title">
+  <header class="share-heading"><div><small>GEOSTUDIO · SHARE</small><h2 id="share-inbox-title">Powiadomienia o uwagach</h2></div>
+    <div><button id="share-inbox-refresh" type="button">Odśwież</button>
+    <button id="share-inbox-close" type="button">Zamknij ×</button></div>
+  </header>
+  <div id="share-inbox-list" class="share-list" aria-live="polite"></div>
+  <section id="share-inbox-thread" class="share-notes-list" hidden></section>
+</dialog>
+<dialog id="share-viewer-dialog" class="share-viewer-dialog" aria-label="Podgląd mapy i miejsca uwagi">
   <header><strong>Podgląd odbiorcy · GeoStudio Share</strong>
     <button id="share-viewer-close" type="button">Zamknij ×</button></header>
   <iframe id="share-viewer-frame" title="Podgląd mapy tylko do odczytu" sandbox="allow-scripts"></iframe>

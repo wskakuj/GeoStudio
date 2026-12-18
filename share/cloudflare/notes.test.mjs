@@ -18,7 +18,7 @@ const comment={author:" Podpis ",text:"<strong>Tekst, nie HTML</strong>",anchor:
 const pin={...comment,anchor:{kind:"pin",point:[9,7]}};
 const ctx={waitUntil:p=>{Promise.resolve(p).catch(()=>{});}};
 
-test("S5: opt-in, Pages submission, persistent owner-only read, lifecycle and limits",async t=>{
+test("S5–S8: opt-in, private replies, unread state, exact snapshot, lifecycle and limits",async t=>{
   const db=new DatabaseSync(":memory:");
   t.after(()=>db.close());
   const ddl=readFileSync(new URL("./schema.sql",import.meta.url),"utf8");
@@ -98,7 +98,8 @@ test("S5: opt-in, Pages submission, persistent owner-only read, lifecycle and li
   const sent=await onRequest({request:gatewayRequest(publicPath+"/notes")});
   assert.equal(sent.status,201);
   const receipt=await sent.json();
-  assert.deepEqual(Object.keys(receipt).sort(),["createdAt","id"]);
+  assert.deepEqual(Object.keys(receipt).sort(),["createdAt","guestKey","id"]);
+  assert.match(receipt.guestKey,/^[A-Za-z0-9_-]{43}$/);
   assert.equal((await call(publicPath+"/notes","POST",pin)).status,201);
   assert.equal((await call(publicPath+"/notes")).status,404);
   assert.equal((await call(ownPath+"/notes")).status,401);
@@ -113,8 +114,50 @@ test("S5: opt-in, Pages submission, persistent owner-only read, lifecycle and li
     anchor:{kind:"features",items:[{index:0,code:"5216",label:"101"}]}
   });
   assert.deepEqual(notes.find(n=>n.anchor.kind==="pin").anchor,pin.anchor);
+  const ownerThread=ownPath+"/notes/"+receipt.id;
+  const guestThread=publicPath+"/notes/"+receipt.id;
+  const inbox="/api/shares/notifications";
+  const guest=async (key,method="GET",body) => onRequest({request:new Request(pages+guestThread,{
+    method,headers:{Origin:pages,"X-GeoStudio-Thread-Key":key,"Content-Type":"application/json",
+      Authorization:"private",Cookie:"private=1"},body:body===undefined?undefined:JSON.stringify(body)
+  })});
+  assert.equal((await guest("z".repeat(43))).status,404);
+  assert.equal((await call(ownerThread,"GET",undefined,other)).status,404);
+  assert.equal((await call(ownerThread+"/locate","GET",undefined,other)).status,404);
+  assert.equal((await call(inbox)).status,401);
+  assert.equal((await (await call(inbox,"GET",undefined,other)).json()).unread,0);
+  assert.equal((await (await call(inbox,"GET",undefined,owner)).json()).unread,2);
+  assert.equal((await (await call(ownerThread,"GET",undefined,owner)).json()).guestSeq,0);
+  const witness=await (await call(ownerThread+"/locate","GET",undefined,owner)).json();
+  assert.deepEqual(witness.snapshot,snapshot);
+  assert.deepEqual(witness.anchor,notes.find(n=>n.id===receipt.id).anchor);
+  assert.equal((await call(ownerThread+"/seen","POST",{guestSeq:0},owner)).status,200);
+  assert.equal((await (await call(inbox,"GET",undefined,owner)).json()).unread,1);
+  assert.equal((await call(ownerThread,"POST",{text:"Odpowiedź właściciela"},owner)).status,201);
+  assert.equal((await guest(receipt.guestKey)).status,200);
+  const forGuest=await (await guest(receipt.guestKey)).json();
+  assert.equal(forGuest.replies[0].role,"owner");
+  assert.doesNotMatch(JSON.stringify(forGuest),new RegExp(receipt.guestKey));
+  assert.equal((await guest(receipt.guestKey,"POST",{text:"Uzupełnienie odbiorcy"})).status,201);
+  const beforeRead=await (await call(ownerThread,"GET",undefined,owner)).json();
+  assert.equal(beforeRead.replies[1].role,"guest");
+  assert.equal((await (await call(inbox,"GET",undefined,owner)).json()).unread,2);
+  assert.equal((await guest(receipt.guestKey,"POST",{text:"Jeszcze jedna odpowiedź"})).status,201);
+  // Mark the displayed revision, not a reply that arrived concurrently.
+  assert.equal((await call(ownerThread+"/seen","POST",{guestSeq:beforeRead.guestSeq},owner)).status,200);
+  assert.equal((await (await call(inbox,"GET",undefined,owner)).json()).unread,2);
+  const newest=await (await call(ownerThread,"GET",undefined,owner)).json();
+  assert.equal((await call(ownerThread+"/seen","POST",{guestSeq:newest.guestSeq},owner)).status,200);
+  assert.equal((await (await call(inbox,"GET",undefined,owner)).json()).unread,1);
+  const stored=db.prepare("SELECT token_hash FROM share_note_guest WHERE note_id=?").get(receipt.id);
+  assert.equal(stored.token_hash.length,64);
+  assert.notEqual(stored.token_hash,receipt.guestKey);
+
   assert.equal((await call(ownPath,"PATCH",{action:"pause"},owner)).status,200);
   assert.equal((await call(publicPath+"/notes","POST",pin)).status,410);
+  assert.equal((await guest(receipt.guestKey)).status,410);
+  assert.equal((await call(ownerThread,"POST",{text:"Paused"},owner)).status,410);
+  assert.equal((await call(ownerThread+"/locate","GET",undefined,owner)).status,200);
   assert.equal((await call(ownPath+"/notes","GET",undefined,owner)).status,200);
   assert.equal((await call(ownPath,"PATCH",{action:"resume"},owner)).status,200);
   const insert=db.prepare("INSERT INTO share_notes VALUES(?,?,?,?,?,?)");
@@ -126,5 +169,8 @@ test("S5: opt-in, Pages submission, persistent owner-only read, lifecycle and li
   assert.equal((await call(ownPath,"DELETE",undefined,owner)).status,200);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_notes").get().n,0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_settings").get().n,0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_guest").get().n,0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_replies").get().n,0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_seen").get().n,0);
   assert.equal(maps.size,1);
 });

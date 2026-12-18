@@ -17,6 +17,19 @@
     <button id="note-submit" type="submit">Wyślij uwagę</button>
     <p id="note-feedback" class="small" role="status" aria-live="polite"></p>
   </form>
+  <section id="guest-thread" hidden aria-labelledby="guest-thread-title">
+    <h2 id="guest-thread-title">Prywatny wątek</h2>
+    <p class="small">Zachowaj ten link dla siebie. Daje dostęp do Twojej uwagi i odpowiedzi.</p>
+    <label>Prywatny link<input id="guest-thread-link" readonly></label>
+    <button id="guest-thread-refresh" type="button">Odśwież wątek</button>
+    <button id="guest-thread-locate" type="button" disabled>Pokaż miejsce uwagi</button>
+    <div id="guest-thread-messages"></div>
+    <form id="guest-reply-form" hidden>
+      <label>Odpowiedź<textarea id="guest-reply-text" maxlength="1500" rows="3" required></textarea></label>
+      <button id="guest-reply-submit" type="submit">Wyślij odpowiedź</button>
+    </form>
+    <p id="guest-thread-feedback" class="small" role="status" aria-live="polite"></p>
+  </section>
 </section><p class="notice">Ten podgląd nie ma możliwości edycji ani dostępu do plików źródłowych.</p></aside></main>
 <footer><span id="status">Brak mapy</span><span>GeoStudio Share · odczyt</span></footer>
 </body></html>

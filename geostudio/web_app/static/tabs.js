@@ -704,6 +704,117 @@
     $("share-export").disabled=!select.value||shareBusy;
     $("share-publish").disabled=!select.value||!shareReady||shareBusy;
   }
+  const inbox=$("share-inbox");
+  const inboxBadge=$("share-inbox-badge");
+  const replyOptions=value=>({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value)});
+  const shareThreadPath=(shareId,noteId)=>"/api/share/"+encodeURIComponent(shareId)+"/notes/"+encodeURIComponent(noteId);
+  let inboxBusy=false, inboxEpoch=0;
+  async function refreshInbox(showErrors=false){
+    if(inboxBusy||!ready||!accessActive)return;
+    const list=$("share-inbox-list");
+    const epoch=++inboxEpoch;
+    inboxBusy=true;
+    try{
+      const data=await request("/api/share/notifications");
+      if(epoch!==inboxEpoch)return;
+      const count=Number(data.unread)||0;
+      inboxBadge.textContent=count>0?" ("+count+")":"";
+      if(!inbox.open)return;
+      list.replaceChildren();
+      if(!data.items?.length){list.textContent="Brak nieprzeczytanych uwag. Wcześniejsze uwagi są w Moich udostępnieniach.";return;}
+      if(count>data.items.length){
+        const info=document.createElement("p");
+        info.textContent="Pokazano "+data.items.length+" najnowszych z "+count+" powiadomień.";list.append(info);
+      }
+      for(const row of data.items){
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=(row.kind==="reply"?"Nowa odpowiedź":"Nowa uwaga")+" · "+row.mapName+" · "+shareDate(row.createdAt);
+        button.addEventListener("click",()=>showShareThread($("share-inbox-thread"),row.shareId,row.noteId));
+        list.append(button);
+      }
+    }catch(e){
+      if(epoch===inboxEpoch){inboxBadge.textContent="";if(showErrors&&inbox.open)list.textContent=e.message;}
+    }finally{inboxBusy=false;}
+  }
+  $("share-inbox-open").addEventListener("click",()=>{
+    if(!accessActive)return;
+    $("share-inbox-thread").hidden=true;
+    $("share-inbox-list").textContent="Wczytywanie…";
+    inbox.showModal();void refreshInbox(true);
+  });
+  $("share-inbox-close").addEventListener("click",()=>inbox.close());
+  $("share-inbox-refresh").addEventListener("click",()=>refreshInbox(true));
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshInbox();});
+
+  async function showShareThread(target,shareId,noteId){
+    target.hidden=false;
+    const key=Symbol("thread");
+    target._shareThread=key;
+    target.textContent="Wczytywanie wątku…";
+    const path=shareThreadPath(shareId,noteId);
+    try{
+      const data=await request(path);
+      if(target._shareThread!==key)return;
+      target.replaceChildren();
+      const heading=document.createElement("h3");
+      heading.textContent="Wątek uwagi";target.append(heading);
+      const appendMessage=(label,date,text)=>{
+        const entry=document.createElement("article"),hd=document.createElement("strong"),body=document.createElement("p");
+        hd.textContent=label+" · "+shareDate(date);body.textContent=text;
+        entry.append(hd,body);target.append(entry);
+      };
+      appendMessage(data.note.author+" (podpis odbiorcy)",data.note.createdAt,data.note.text);
+      for(const r of data.replies||[])appendMessage(r.role==="owner"?"Właściciel mapy":"Odbiorca",r.createdAt,r.text);
+      const locate=document.createElement("button"), message=document.createElement("p");
+      locate.type="button";locate.textContent="Pokaż miejsce uwagi";
+      locate.addEventListener("click",async()=>{
+        locate.disabled=true;
+        try{
+          const ids=[active,...tabs.keys()].filter(Boolean).slice(0,10);
+          const place=await request(path+"/locate?documents="+encodeURIComponent(ids.join(",")));
+          if(target._shareThread!==key)return;
+          const tab=tabs.get(place.editor?.documentId);
+          if(tab?.frame.contentWindow.GeoStudioDocument?.focusSharedNote(place.editor)){
+            if(inbox.open)inbox.close();
+            if(shareDialog.open)shareDialog.close();
+            select(place.editor.documentId);
+          }else await showPublishedMap(place.snapshot,place.anchor);
+        }catch(e){message.textContent=e.message;}
+        finally{locate.disabled=false;}
+      });
+      target.append(locate);
+      if(data.canReply){
+        const label=document.createElement("label"), input=document.createElement("textarea"), send=document.createElement("button");
+        label.textContent="Odpowiedź dla odbiorcy";input.maxLength=1500;input.rows=3;
+        label.append(input);send.type="button";send.textContent="Wyślij odpowiedź";
+        send.addEventListener("click",async()=>{
+          if(!input.value.trim())return;
+          send.disabled=true;
+          try{
+            await request(path,replyOptions({text:input.value}));
+            if(target._shareThread===key)await showShareThread(target,shareId,noteId);
+          }catch(e){message.textContent=e.message;}
+          finally{send.disabled=false;}
+        });
+        target.append(label,send);
+      }else message.textContent="Ten wątek jest tylko do odczytu.";
+      message.setAttribute("role","status");target.append(message);
+      try{
+        await request(path+"/seen",replyOptions({guestSeq:data.guestSeq}));
+        void refreshInbox();
+      }catch(e){if(target._shareThread===key)message.textContent=e.message;}
+    }catch(e){if(target._shareThread===key)target.textContent=e.message;}
+  }
+
+  async function showPublishedMap(snapshot,anchor){
+    const frame=$("share-viewer-frame"), dialog=$("share-viewer-dialog");
+    if(dialog.open)throw Error("Zamknij poprzedni podgląd mapy.");
+    const loaded=new Promise(resolve=>frame.addEventListener("load",resolve,{once:true}));
+    frame.src="/viewer.html";dialog.showModal();
+    await loaded;
+    frame.contentWindow.postMessage({type:"geostudio-local-share-preview",snapshot,anchor},"*");
+  }
   async function shareList(){
     const list=$("share-list");
     list.replaceChildren();
@@ -767,7 +878,10 @@
               anchor.textContent=note.anchor?.kind==="pin"
                 ?"Pinezka · "+note.anchor.point.map(n=>Number(n).toFixed(2)).join(", ")
                 :(note.anchor?.items||[]).map(f=>f.code+" · "+(f.label||"obiekt "+(f.index+1))).join("; ");
-              entry.append(heading,body,anchor);notes.append(entry);
+              const open=document.createElement("button"), thread=document.createElement("section");
+              open.type="button";open.textContent="Otwórz wątek";thread.hidden=true;
+              open.addEventListener("click",()=>showShareThread(thread,row.id,note.id));
+              entry.append(heading,body,anchor,open,thread);notes.append(entry);
             }
           }catch(e){notes.textContent="Nie udało się pobrać uwag: "+e.message;}
           finally{control.disabled=false;control.textContent="Odśwież uwagi";}
@@ -868,6 +982,8 @@
       limit=result.limit||10;
       ready=true;
       await syncAccess();
+      void refreshInbox();
+      setInterval(()=>{if(!document.hidden)void refreshInbox();},90000);
       setInterval(syncAccess,3000);
       for(const id of result.documents)append(id);
       if(tabs.size)select([...tabs.keys()][0]);else await newTab();

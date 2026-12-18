@@ -130,7 +130,7 @@ def test_share_ui_and_worker_are_separate_from_local_editor():
     assert "/api/share/publish" in script and "/api/share/" in script
     assert "localhost" not in worker.lower()  # worker must not proxy desktop endpoints
     assert 'format' in worker and "validateSnapshot" in worker
-    assert "readonly" not in viewer or "edyt" in viewer
+    assert "Mapa tylko do odczytu" in viewer and "/api/map" not in viewer
 
 
 def test_s5_local_routes_proxy_notes_only_with_online_identity(monkeypatch):
@@ -169,3 +169,53 @@ def test_s5_local_routes_proxy_notes_only_with_online_identity(monkeypatch):
         assert response.status_code == 200
         assert calls[-1][3]["allowNotes"] is True
         assert "allowNotes" not in calls[-1][3]["snapshot"]["options"]
+
+
+def test_s8_focus_live_editor_only_on_exact_geometry_and_name():
+    from geostudio.web_app.share_snapshot import match_note_location
+    ws = workspace()
+    snapshot = json.loads(build_snapshot(ws, include_attributes=False))
+    pin = {"kind": "pin", "point": [2, -2]}
+    assert match_note_location(ws, snapshot, pin)["extent"] == [2, -2, 2, -2]
+    items = {"kind": "features", "items": [{"index": 0}, {"index": 1}]}
+    extent = match_note_location(ws, snapshot, items)["extent"]
+    assert extent[0] < extent[2] and extent[1] < extent[3]
+    assert match_note_location(ws, {**snapshot, "name": "similar"}, pin) is None
+    snapshot["features"][0]["geometry"][0][0][0] += 1
+    assert match_note_location(ws, snapshot, pin) is None
+
+
+def test_s6_s7_s8_local_proxy_scopes_and_does_not_send_tab_ids(monkeypatch):
+    from geostudio.web_app import share_client
+
+    class Gate:
+        def allows_http(self, method, path):
+            return True
+
+        def share_identity(self):
+            return "owner-session"
+
+    calls = []
+
+    def remote(method, path, identity, payload=None):
+        calls.append((method, path, identity, payload))
+        return {"ok": True}
+
+    monkeypatch.setattr(share_client, "call_share", remote)
+    app = create_app(access_gate=Gate())
+    path = "/api/share/" + "a" * 24 + "/notes/d34db33f-1111-2222-3333-444444444444"
+    worker_path = path.replace("/api/share/", "/api/shares/")
+    with TestClient(app) as client:
+        auth = {"X-GeoStudio-Token": app.state.api_token}
+        assert client.get(path).status_code == 403
+        assert client.get("/api/share/notifications", headers=auth).status_code == 200
+        assert client.get(path, headers=auth).status_code == 200
+        assert client.post(path, headers=auth, json={"text": "Test"}).status_code == 200
+        assert client.post(path+"/seen", headers=auth, json={"guestSeq": 0}).status_code == 200
+        assert client.get(path+"/locate?documents=local-tab-id", headers=auth).status_code == 200
+        assert [x[:2] for x in calls] == [
+            ("GET", "/api/shares/notifications"), ("GET", worker_path),
+            ("POST", worker_path), ("POST", worker_path+"/seen"), ("GET", worker_path+"/locate"),
+        ]
+        assert all(x[2] == "owner-session" for x in calls)
+        assert not any("local-tab-id" in str(x) for x in calls)

@@ -195,3 +195,7 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .share-notes-list:not([hidden]){margin-top:8px;max-height:250px;overflow:auto;overflow-wrap:anywhere}
 .share-notes-list article{margin:8px 0;padding:8px;border-top:1px solid var(--edge)}
 .share-notes-list article p{white-space:pre-wrap;overflow-wrap:anywhere}
+
+#share-inbox{width:min(720px,calc(100vw - 28px))}
+#share-inbox-list button{text-align:left}
+.share-notes-list textarea{display:block;width:100%;margin:6px 0;padding:6px;box-sizing:border-box;font:inherit;color:var(--ink);background:var(--card)}

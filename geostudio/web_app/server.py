@@ -634,6 +634,65 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except ShareError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    async def share_owner_route(method, path, payload=None):
+        from .share_client import call_share, ShareError
+        identity = online_identity()
+        try:
+            return await run_in_threadpool(call_share, method, path, identity, payload)
+        except ShareError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    def share_note_path(share_id, note_id):
+        from .share_client import SHARE_ID, NOTE_ID
+        if not SHARE_ID.fullmatch(share_id) or not NOTE_ID.fullmatch(note_id):
+            raise HTTPException(400, "Nieprawidłowy identyfikator uwagi.")
+        return "/api/shares/" + share_id + "/notes/" + note_id
+
+    @app.get("/api/share/notifications")
+    async def share_notifications():
+        return await share_owner_route("GET", "/api/shares/notifications")
+
+    @app.get("/api/share/{share_id}/notes/{note_id}")
+    async def share_thread(share_id: str, note_id: str):
+        return await share_owner_route("GET", share_note_path(share_id, note_id))
+
+    @app.post("/api/share/{share_id}/notes/{note_id}")
+    async def share_thread_reply(share_id: str, note_id: str, request: Request):
+        try:
+            data = json.loads(await receive(request, 8192))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowa odpowiedź.") from exc
+        return await share_owner_route("POST", share_note_path(share_id, note_id), data)
+
+    @app.post("/api/share/{share_id}/notes/{note_id}/seen")
+    async def share_thread_seen(share_id: str, note_id: str, request: Request):
+        try:
+            data = json.loads(await receive(request, 1024))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowa wersja powiadomienia.") from exc
+        return await share_owner_route("POST", share_note_path(share_id, note_id) + "/seen", data)
+
+    @app.get("/api/share/{share_id}/notes/{note_id}/locate")
+    async def share_thread_locate(share_id: str, note_id: str, documents: str = ""):
+        from .share_snapshot import match_note_location
+        path = share_note_path(share_id, note_id)
+        result = await share_owner_route("GET", path + "/locate")
+        # Never pass local tab identifiers to Cloudflare; a changed map falls back
+        # to the immutable published snapshot. Only the authenticated owner can locate.
+        if registry is not None and len(documents) <= 1024:
+            for key in dict.fromkeys(documents.split(",")[:10]):
+                if not key:
+                    continue
+                try:
+                    ws = registry.get(key).workspace
+                    match = await run_in_threadpool(
+                        match_note_location, ws, result.get("snapshot"), result.get("anchor"))
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if match is not None:
+                    return {**result, "editor": {**match, "documentId": key}}
+        return result
+
     @app.delete("/api/share/{share_id}")
     async def share_delete(share_id: str):
         from .share_client import call_share, ShareError, SHARE_ID

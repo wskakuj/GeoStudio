@@ -12435,6 +12435,23 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
     window.GeoStudioDocument={
       status:editorStatus,openPicker:chooseMapHere,saveCopy:downloadMapCopy,
       setShortcuts:applyShortcutBindings,
+      focusSharedNote:target=>{
+        if(!state.meta||!state.edit||state.edit.documentToken!==target?.documentToken||
+           state.edit.revision!==target.revision||!Array.isArray(target.extent)||
+           target.extent.length!==4||!target.extent.every(Number.isFinite))return false;
+        const [l,t,r,b]=target.extent;
+        if(l>r||t>b)return false;
+        const previous=state.scale;
+        const pin=l===r&&t===b;
+        const scale=pin?Math.max(previous,Math.min(previous*3,3500)):
+          Math.min((state.width-116)/Math.max(.01,r-l),(state.height-112)/Math.max(.01,b-t));
+        if(!Number.isFinite(scale)||scale<=0)return false;
+        state.center={x:(l+r)/2,y:(t+b)/2};
+        state.scale=Math.max(.000001,Math.min(3500,scale));
+        requestDraw();scheduleViewport(true);
+        inform("Wyśrodkowano miejsce uwagi z opublikowanej mapy.");
+        return true;
+      },
       restoreRecovery:async(record)=>{
         if(state.meta)throw Error("Odzyskaj kopię w pustej zakładce.");
         const bridge=nativeAPI();

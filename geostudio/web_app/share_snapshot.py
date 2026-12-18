@@ -107,3 +107,38 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
 
 def snapshot_digest(data: bytes) -> str:
     return sha256(data).hexdigest()
+
+
+def match_note_location(workspace, snapshot, anchor):
+    """Use a live editor only if its name and published geometry still match."""
+    if not isinstance(snapshot, dict) or not isinstance(anchor, dict):
+        return None
+    with workspace._lock:
+        if not workspace._meta.get("loaded") or str(workspace._meta["name"]).rsplit(".", 1)[0][:100] != snapshot.get("name"):
+            return None
+        local = json.loads(build_snapshot(workspace, include_attributes=False))
+        revision = workspace._revision
+        token = workspace._document_token
+    def geometry_only(features):
+        return [(f.get("code"), f.get("closed"), f.get("geometry")) for f in features]
+    remote = snapshot.get("features", [])
+    if not isinstance(remote, list) or not remote or geometry_only(local["features"]) != geometry_only(remote):
+        return None
+    if anchor.get("kind") == "pin":
+        point = anchor.get("point", [])
+        if len(point) != 2 or not all(type(v) in (float, int) and isfinite(v) for v in point):
+            return None
+        x, y = point
+        extent = [x, y, x, y]
+    else:
+        indices = [f.get("index") for f in anchor.get("items", [])]
+        if not indices or len(indices) > 20 or not all(type(i) is int and 0 <= i < len(remote) for i in indices):
+            return None
+        extent = [float("inf"), float("inf"), -float("inf"), -float("inf")]
+        for i in indices:
+            for ring in remote[i]["geometry"]:
+                for x, y in ring:
+                    extent = [min(extent[0], x), min(extent[1], y), max(extent[2], x), max(extent[3], y)]
+        if not all(isfinite(v) for v in extent):
+            return None
+    return {"extent": extent, "revision": revision, "documentToken": token}

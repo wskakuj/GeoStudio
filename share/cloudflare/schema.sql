@@ -28,3 +28,22 @@ CREATE TABLE IF NOT EXISTS share_notes (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_share_notes_share ON share_notes(share_id,created_at DESC,id);
+
+-- S6–S8 additive migration: S5 notes without a guest credential stay owner-only.
+CREATE TABLE IF NOT EXISTS share_note_guest (
+  note_id TEXT PRIMARY KEY NOT NULL REFERENCES share_notes(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS share_note_replies (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  note_id TEXT NOT NULL REFERENCES share_notes(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role IN ('owner','guest')),
+  reply_text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_note_replies_thread ON share_note_replies(note_id,seq);
+CREATE INDEX IF NOT EXISTS idx_note_replies_guest ON share_note_replies(note_id,role,seq);
+CREATE TABLE IF NOT EXISTS share_note_seen (
+  note_id TEXT PRIMARY KEY NOT NULL REFERENCES share_notes(id) ON DELETE CASCADE,
+  guest_seq INTEGER NOT NULL CHECK(guest_seq >= 0)
+);
