@@ -21,7 +21,7 @@ SAFE_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 def build_snapshot(workspace, *, include_attributes: bool = True,
-                   include_inventory: bool = False, allowed_codes=None) -> bytes:
+                   include_inventory: bool = False, include_ownership: bool = False, allowed_codes=None) -> bytes:
     """Export a defensive allowlist of public map fields.
 
     Reads from the workspace under its lock: no edit history or original
@@ -44,6 +44,8 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
         parcel_counts = Counter(parcel_keys)
         scopes = {key[0] for key in parcel_keys}
         entry_scopes = {key[0] for key in entries if key[0]}
+        ownership_fids = (set(workspace._legal_owner_overlay()["fids"])
+                          if include_ownership and workspace._parcel_inventory_entries else set())
         result = []
         for entry in workspace._entries:
             obj = entry.obj
@@ -61,6 +63,8 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
                 "opacity": min(1., max(0., float(style["opacity"]))),
                 "dash": [float(x) for x in style.get("dash", [])[:8]],
             }
+            if obj.code == "5216" and obj.is_closed and entry.fid in ownership_fids:
+                clean_style.update(fill="#E00000", opacity=1.0)
             registry = None
             if include_inventory and obj.code == "5216":
                 key = map_key(obj)
