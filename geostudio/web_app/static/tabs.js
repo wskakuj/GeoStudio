@@ -699,6 +699,7 @@
       option.textContent=getStatus(tab).name||"Mapa";select.append(option);
     }
     if([...select.options].some(o=>o.value===chosen))select.value=chosen;
+    $("share-preview").disabled=!select.value||shareBusy;
     $("share-export").disabled=!select.value||shareBusy;
     $("share-publish").disabled=!select.value||!shareReady||shareBusy;
   }
@@ -775,6 +776,27 @@
   $("share-close").addEventListener("click",()=>{if(!shareBusy)shareDialog.close();});
   shareDialog.addEventListener("cancel",event=>{if(shareBusy)event.preventDefault();});
   $("share-refresh").addEventListener("click",shareList);
+  $("share-viewer-close").addEventListener("click",()=>$("share-viewer-dialog").close());
+  $("share-preview").addEventListener("click",async()=>{
+    if(shareBusy)return;
+    const options=shareOptions();
+    shareBusy=true;shareSources();shareFeedback("Przygotowywanie bezpiecznego podglądu…");
+    try{
+      const response=await fetch("/api/share/preview",{method:"POST",cache:"no-store",
+        headers:{"X-GeoStudio-Token":token,"Content-Type":"application/json"},
+        body:JSON.stringify(options)});
+      if(!response.ok){const e=await response.json().catch(()=>({}));throw Error(e.detail||"HTTP "+response.status);}
+      const snapshot=await response.json();
+      const frame=$("share-viewer-frame");
+      const loaded=new Promise(resolve=>frame.addEventListener("load",resolve,{once:true}));
+      frame.src="/viewer.html";
+      $("share-viewer-dialog").showModal();
+      await loaded;
+      frame.contentWindow.postMessage({type:"geostudio-local-share-preview",snapshot},"*");
+      shareFeedback("Pokazano podgląd odbiorcy. Sprawdź atrybuty i ewidencję przed publikacją.");
+    }catch(e){if($("share-viewer-dialog").open)$("share-viewer-dialog").close();shareFeedback(e.message,true);}
+    finally{shareBusy=false;shareSources();}
+  });
   $("share-export").addEventListener("click",async()=>{
     if(shareBusy)return;
     shareBusy=true;shareSources();shareFeedback("Przygotowywanie podglądu…");
