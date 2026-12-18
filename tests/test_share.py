@@ -256,3 +256,64 @@ def test_s9_s11_local_protection_action_and_archive_are_owner_only(monkeypatch):
             ("PATCH", remote, "owner-session", {"action": "rotate-code"}),
             ("PATCH", remote, "owner-session", {"action": "rename", "name": "Fikcyjna"}),
         ]
+
+
+def test_review_and_inbox_proxy_scoped_to_owner(monkeypatch):
+    from geostudio.web_app import share_client
+
+    class Gate:
+        def allows_http(self, method, path):
+            return True
+
+        def share_identity(self):
+            return "owner-session"
+
+    authorized = []
+
+    def proxy(method, path, identity, payload=None):
+        authorized.append((method, path, identity, payload))
+        return {"ok": True}
+
+    monkeypatch.setattr(share_client, "call_share", proxy)
+    app = create_app(access_gate=Gate())
+    note = "d34db33f-1111-2222-3333-444444444444"
+    local = "/api/share/" + "a" * 24 + "/notes/" + note + "/review"
+    with TestClient(app) as client:
+        auth = {"X-GeoStudio-Token": app.state.api_token}
+        assert client.get("/api/share/inbox").status_code == 403
+        assert client.get("/api/share/inbox?filter=wrong", headers=auth).status_code == 400
+        assert client.get("/api/share/inbox?filter=all&cursor=1%3A"+note, headers=auth).status_code == 200
+        assert client.post(local, headers=auth, json={"reviewed": 1}).status_code == 400
+        assert client.post(local, headers=auth, json={"reviewed": True}).status_code == 200
+        assert authorized == [
+            ("GET", "/api/shares/inbox?filter=all&cursor=1%3A"+note, "owner-session", None),
+            ("POST", local.replace("/api/share/","/api/shares/"), "owner-session", {"reviewed": True}),
+        ]
+
+
+def test_native_note_overlay_strokes_exact_geometry_and_keeps_enclaves():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node not installed")
+    path = Path(__file__).resolve().parents[1] / "geostudio/web_app/static/map.js"
+    script = r"""
+const fs=require("fs"),assert=require("node:assert/strict");
+const calls=[];
+const ctx=new Proxy({}, {get(target,key){return target[key]||((...args)=>calls.push([key,...args]));}});
+const state={edit:{documentToken:"origin",revision:2},shareNoteHighlight:{token:"origin",revision:2,
+ marker:{features:[{closed:true,geometry:[[[0,0],[10,0],[10,10]],[[2,2],[4,2],[4,4]]]}]}}};
+const worldToScreen=(x,y)=>({x,y});
+const source=fs.readFileSync(process.argv[1],"utf8");
+eval(source.slice(source.indexOf("  function drawSharedNoteHighlight()"),source.indexOf("  function draw() {"))+
+ "\ndrawSharedNoteHighlight();");
+assert.equal(calls.filter(c=>c[0]==="closePath").length,2);
+assert.deepEqual(calls.filter(c=>c[0]==="fill"),[["fill","evenodd"]]);
+assert.equal(calls.filter(c=>c[0]==="stroke").length,2);
+state.edit.revision=3;calls.length=0;
+eval(source.slice(source.indexOf("  function drawSharedNoteHighlight()"),source.indexOf("  function draw() {"))+
+ "\ndrawSharedNoteHighlight();");
+assert.deepEqual(calls,[]);
+"""
+    subprocess.run([node, "-e", script, str(path)], check=True, timeout=15)

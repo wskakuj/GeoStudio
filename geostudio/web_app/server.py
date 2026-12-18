@@ -654,6 +654,20 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     async def share_notifications():
         return await share_owner_route("GET", "/api/shares/notifications")
 
+    @app.get("/api/share/inbox")
+    async def share_inbox(filter: str = "all", cursor: str = ""):
+        from urllib.parse import urlencode
+        from .share_client import NOTE_ID
+        if filter not in ("all", "pending", "reviewed", "unread"):
+            raise HTTPException(400, "Nieprawidłowy filtr listy uwag.")
+        params = {"filter": filter}
+        if cursor:
+            moment, sep, note = cursor.partition(":")
+            if not sep or not moment.isascii() or not moment.isdecimal() or not 1 <= len(moment) <= 15 or not NOTE_ID.fullmatch(note):
+                raise HTTPException(400, "Nieprawidłowa strona listy uwag.")
+            params["cursor"] = cursor
+        return await share_owner_route("GET", "/api/shares/inbox?" + urlencode(params))
+
     @app.get("/api/share/{share_id}/archive")
     async def share_archive(share_id: str, after: int = 0, until: int | None = None):
         from .share_client import SHARE_ID
@@ -682,6 +696,16 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, "Nieprawidłowa wersja powiadomienia.") from exc
         return await share_owner_route("POST", share_note_path(share_id, note_id) + "/seen", data)
+
+    @app.post("/api/share/{share_id}/notes/{note_id}/review")
+    async def share_thread_review(share_id: str, note_id: str, request: Request):
+        try:
+            data = json.loads(await receive(request, 1024))
+            if not isinstance(data, dict) or set(data) != {"reviewed"} or type(data["reviewed"]) is not bool:
+                raise ValueError
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowy status rozpatrzenia.") from exc
+        return await share_owner_route("POST", share_note_path(share_id, note_id) + "/review", data)
 
     @app.get("/api/share/{share_id}/notes/{note_id}/locate")
     async def share_thread_locate(share_id: str, note_id: str, documents: str = ""):

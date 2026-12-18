@@ -53,3 +53,9 @@ CREATE TABLE IF NOT EXISTS share_access_codes (
   share_id TEXT PRIMARY KEY NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
   code_hash TEXT NOT NULL
 );
+
+-- Owner review is independent of the unread/seen cursor.
+CREATE TABLE IF NOT EXISTS share_note_review (
+  note_id TEXT PRIMARY KEY NOT NULL REFERENCES share_notes(id) ON DELETE CASCADE,
+  reviewed_at INTEGER NOT NULL
+);

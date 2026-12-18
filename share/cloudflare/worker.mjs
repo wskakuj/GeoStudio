@@ -357,6 +357,27 @@ const unreadClause=guestRevision+">COALESCE(seen.guest_seq,-1)";
 function noteView(n){
   return {id:n.id,author:n.author,text:n.note_text,anchor:JSON.parse(n.anchor_json),createdAt:n.created_at};
 }
+
+async function ownerInbox(env,uid,url){
+  const filter=url.searchParams.get("filter")??"all";
+  const cursor=url.searchParams.get("cursor")??"";
+  const match=cursor?new RegExp("^(\\d{1,15}):("+NOTE_ID+")$").exec(cursor):null;
+  const filters={all:"1=1",pending:"review.note_id IS NULL",reviewed:"review.note_id IS NOT NULL",unread:unreadClause};
+  if(!Object.hasOwn(filters,filter)||(cursor&&!match))denied(400,"Nieprawidłowy filtr listy uwag.");
+  const anchor=match?" AND (n.created_at < ? OR (n.created_at = ? AND n.id < ?))":"";
+  const args=match?[uid,Number(match[1]),Number(match[1]),match[2]]:[uid];
+  const {results}=await env.DB.prepare(
+    "SELECT n.id,n.share_id,s.name,n.author,n.created_at,substr(n.note_text,1,160) AS preview,"+
+    "review.reviewed_at,("+unreadClause+") AS unread FROM share_notes n JOIN shares s ON s.id=n.share_id "+
+    "LEFT JOIN share_note_seen seen ON seen.note_id=n.id LEFT JOIN share_note_review review ON review.note_id=n.id "+
+    "WHERE s.owner_uid=? AND s.status!='deleting' AND ("+filters[filter]+")"+anchor+
+    " ORDER BY n.created_at DESC,n.id DESC LIMIT 41"
+  ).bind(...args).all();
+  const rows=results.slice(0,40);
+  return json({items:rows.map(r=>({noteId:r.id,shareId:r.share_id,mapName:r.name,author:r.author,
+    createdAt:r.created_at,preview:r.preview,reviewed:r.reviewed_at!==null,unread:!!r.unread})),
+    next:results.length>40?rows.at(-1).created_at+":"+rows.at(-1).id:null});
+}
 async function notifications(env,uid){
   const join=" FROM share_notes n JOIN shares s ON s.id=n.share_id LEFT JOIN share_note_seen seen ON seen.note_id=n.id "+
     "WHERE s.owner_uid=? AND s.status!='deleting' AND "+unreadClause;
@@ -397,6 +418,27 @@ async function threadRoute(request,env,shareId,noteId,role,uid,operation){
     if(!object)denied(410,"Opublikowana mapa nie jest dostępna.");
     return json({snapshot:await object.json(),anchor:JSON.parse(row.anchor_json)});
   }
+
+  if(operation==="review"){
+    const input=await noteBody(request);
+    if(!input||Object.keys(input).length!==1||typeof input.reviewed!=="boolean")
+      denied(400,"Podaj poprawny status rozpatrzenia.");
+    // Repeat ownership in the write as well as in threadIdentity.
+    if(input.reviewed){
+      const res=await env.DB.prepare(
+        "INSERT INTO share_note_review(note_id,reviewed_at) SELECT n.id,? FROM share_notes n "+
+        "JOIN shares s ON s.id=n.share_id WHERE n.id=? AND s.id=? AND s.owner_uid=? AND s.status!='deleting' "+
+        "ON CONFLICT(note_id) DO UPDATE SET reviewed_at=excluded.reviewed_at"
+      ).bind(Date.now(),noteId,shareId,uid).run();
+      if(res.meta?.changes!==1)denied(404,"Nie znaleziono uwagi.");
+    }else{
+      await env.DB.prepare(
+        "DELETE FROM share_note_review WHERE note_id IN (SELECT n.id FROM share_notes n JOIN shares s ON s.id=n.share_id "+
+        "WHERE n.id=? AND s.id=? AND s.owner_uid=? AND s.status!='deleting')"
+      ).bind(noteId,shareId,uid).run();
+    }
+    return json({reviewed:input.reviewed});
+  }
   if(operation==="seen"){
     const input=await noteBody(request);
     if(!input||Object.keys(input).length!==1||!Number.isSafeInteger(input.guestSeq)||input.guestSeq<0||
@@ -433,7 +475,9 @@ async function threadRoute(request,env,shareId,noteId,role,uid,operation){
   // Derive the revision from what this response actually contains.
   const guestSeq=results.reduce((n,r)=>r.role==="guest"?Math.max(n,r.seq):n,0);
   const hasGuest=role==="guest"||!!await env.DB.prepare("SELECT note_id FROM share_note_guest WHERE note_id=?").bind(noteId).first();
-  return json({note:noteView(row),guestSeq,canReply:hasGuest&&!!activeShare(row)&&results.length<MAX_REPLIES,
+  const review=role==="owner"?await env.DB.prepare(
+    "SELECT reviewed_at FROM share_note_review WHERE note_id=?").bind(noteId).first():null;
+  return json({note:noteView(row),guestSeq,...(role==="owner"?{reviewed:!!review}:{}),canReply:hasGuest&&!!activeShare(row)&&results.length<MAX_REPLIES,
     replies:results.map(r=>({role:r.role,text:r.reply_text,createdAt:r.created_at}))});
 }
 
@@ -493,13 +537,15 @@ export default {
       const url=new URL(request.url),path=url.pathname,method=request.method;
       if(method==="GET"&&/^\/s\/[a-zA-Z0-9_-]{20,64}$/.test(path))return await htmlAsset(request,env);
 
+      if(path==="/api/shares/inbox"&&method==="GET")
+        return await ownerInbox(env,await authenticate(request,env),url);
       if(path==="/api/shares/notifications"&&method==="GET")
         return await notifications(env,await authenticate(request,env));
-      const thread=new RegExp("^/api/(public|shares)/([A-Za-z0-9_-]{20,64})/notes/("+NOTE_ID+")(?:/(seen|locate))?$").exec(path);
+      const thread=new RegExp("^/api/(public|shares)/([A-Za-z0-9_-]{20,64})/notes/("+NOTE_ID+")(?:/(seen|locate|review))?$").exec(path);
       if(thread){
         const [,scope,shareId,noteId,operation]=thread;
         if(scope==="shares"&&((!operation&&["GET","POST"].includes(method))||
-            (operation==="locate"&&method==="GET")||(operation==="seen"&&method==="POST")))
+            (operation==="locate"&&method==="GET")||(["seen","review"].includes(operation)&&method==="POST")))
           return await threadRoute(request,env,shareId,noteId,"owner",await authenticate(request,env),operation);
         if(scope==="public"&&!operation&&["GET","POST"].includes(method))
           return await threadRoute(request,env,shareId,noteId,"guest",null,null);
