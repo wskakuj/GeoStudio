@@ -185,3 +185,10 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .share-row-actions button{font-size:11px;padding:5px 9px}
 .share-row-actions .danger{border-color:#b65a60;color:#ef9299}
 @media(max-width:850px){.share-grid{grid-template-columns:1fr}.share-list{max-height:250px}}
+
+
+.share-viewer-dialog{width:min(1360px,calc(100vw - 20px));height:min(880px,calc(100vh - 20px));max-width:none;max-height:none;overflow:hidden;padding:0;border:1px solid var(--edge);border-radius:14px;background:var(--card);color:var(--ink)}
+.share-viewer-dialog::backdrop{background:#071120bb}
+.share-viewer-dialog header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--edge);font-size:14px}
+.share-viewer-dialog header button{border:1px solid var(--edge);border-radius:8px;padding:7px 12px;color:var(--ink);background:var(--bg)}
+.share-viewer-dialog iframe{display:block;width:100%;height:calc(100% - 51px);border:0;background:#f8fafc}
