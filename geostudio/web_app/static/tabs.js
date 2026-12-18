@@ -673,6 +673,144 @@
     try{await request("/auth/logout",{method:"POST"});await syncAccess();}
     catch(e){error(e.message);}
   });
+  // GeoStudio Share is a separate, optional service. Desktop never exposes
+  // Firebase credentials to JS: the local FastAPI endpoint proxies requests.
+  const shareDialog=$("share-dialog");
+  let shareOrigin="",shareBusy=false,shareReady=false;
+  const shareBytes=n=>(Number(n||0)/1024/1024).toLocaleString("pl-PL",{maximumFractionDigits:2})+" MB";
+  const shareDate=n=>n?new Date(n).toLocaleString("pl-PL"):"Bezterminowo";
+  const shareLink=id=>shareOrigin+"/s/"+encodeURIComponent(id);
+  function shareOptions(){
+    const tab=$("share-source").value;
+    if(!tab)throw Error("Wybierz otwartą mapę.");
+    return {documentId:tab,includeAttributes:$("share-attributes").checked,
+      includeInventory:$("share-inventory").checked,days:Number($("share-days").value)};
+  }
+  function shareFeedback(message,invalid=false){
+    $("share-feedback").textContent=message;
+    $("share-feedback").classList.toggle("share-error",invalid);
+  }
+  function shareSources(){
+    const select=$("share-source"),chosen=select.value||active;
+    select.replaceChildren();
+    for(const [id,tab] of tabs){
+      if(!getStatus(tab).loaded)continue;
+      const option=document.createElement("option");option.value=id;
+      option.textContent=getStatus(tab).name||"Mapa";select.append(option);
+    }
+    if([...select.options].some(o=>o.value===chosen))select.value=chosen;
+    $("share-export").disabled=!select.value||shareBusy;
+    $("share-publish").disabled=!select.value||!shareReady||shareBusy;
+  }
+  async function shareList(){
+    const list=$("share-list");
+    list.replaceChildren();
+    if(!shareReady){
+      list.textContent="Aby zarządzać publikacjami, skonfiguruj usługę Cloudflare i zaloguj się online.";
+      return;
+    }
+    try{
+      const data=await request("/api/share");
+      const used=data.usage?.usedBytes||0,quota=data.usage?.quotaBytes||1;
+      $("share-usage").textContent=shareBytes(used)+" / "+shareBytes(quota);
+      $("share-space").value=Math.min(100,100*used/quota);
+      $("share-count").textContent=(data.usage?.activeCount||0)+" / "+(data.usage?.maxActive||20)+
+        " aktywnych linków. Usunięcie publikacji zwalnia zajęte miejsce.";
+      if(!Array.isArray(data.shares)||!data.shares.length){
+        list.textContent="Nie masz jeszcze udostępnionych map.";return;
+      }
+      for(const row of data.shares){
+        if(!/^[A-Za-z0-9_-]{20,64}$/.test(row.id))continue;
+        const expired=row.expiresAt&&Number(row.expiresAt)<=Date.now();
+        const item=document.createElement("article");item.className="share-row";
+        const title=document.createElement("strong");
+        title.textContent=String(row.name||"Mapa").slice(0,100);
+        const info=document.createElement("p");info.className="share-muted";
+        const status=expired?"Wygasła":row.status==="paused"?"Wstrzymana":row.status==="deleting"?"Usuwana":"Aktywna";
+        info.textContent=status+" · "+shareBytes(row.bytes)+" · odsłony: "+Number(row.views||0)+
+          " · ważność: "+shareDate(row.expiresAt);
+        const actions=document.createElement("div");actions.className="share-row-actions";
+        const button=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;
+          b.addEventListener("click",fn);actions.append(b);return b;};
+        if(!expired&&row.status!=="deleting"){
+          button("Kopiuj link",async()=>{
+            try{await navigator.clipboard.writeText(shareLink(row.id));shareFeedback("Link skopiowany.");}
+            catch(_){shareFeedback("Nie udało się skopiować automatycznie. Link: "+shareLink(row.id));}
+          });
+          button(row.status==="paused"?"Wznów":"Wstrzymaj",async()=>{
+            try{await request("/api/share/"+encodeURIComponent(row.id),{method:"PATCH",
+              headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({action:row.status==="paused"?"resume":"pause"})});
+              await shareList();
+            }catch(e){shareFeedback(e.message,true);}
+          });
+        }
+        button("Usuń",async()=>{
+          if(!confirm("Usunąć publikację "+String(row.name||"Mapa")+"? Link przestanie działać, a kopia zniknie z serwera. Oryginał MAP pozostanie na komputerze."))return;
+          try{await request("/api/share/"+encodeURIComponent(row.id),{method:"DELETE"});
+            shareFeedback("Publikacja usunięta. Pamięć zwolniona.");await shareList();
+          }catch(e){shareFeedback(e.message,true);}
+        }).classList.add("danger");
+        item.append(title,info,actions);list.append(item);
+      }
+    }catch(e){list.textContent="Nie udało się pobrać publikacji: "+e.message;}
+  }
+  async function openShare(){
+    if(!ready)return;
+    shareDialog.showModal();
+    $("share-created").hidden=true;
+    shareFeedback("");
+    shareSources();
+    $("share-publish").disabled=true;
+    try{
+      const state=await request("/api/share/config");
+      shareReady=!!state.configured;
+      shareOrigin=state.baseUrl||"";
+      if(!shareReady)shareFeedback(state.message+" Możesz pobrać lokalny podgląd JSON.");
+    }catch(e){shareReady=false;shareFeedback(e.message,true);}
+    shareSources();
+    await shareList();
+  }
+  $("share-open").addEventListener("click",openShare);
+  $("share-close").addEventListener("click",()=>{if(!shareBusy)shareDialog.close();});
+  shareDialog.addEventListener("cancel",event=>{if(shareBusy)event.preventDefault();});
+  $("share-refresh").addEventListener("click",shareList);
+  $("share-export").addEventListener("click",async()=>{
+    if(shareBusy)return;
+    shareBusy=true;shareSources();shareFeedback("Przygotowywanie podglądu…");
+    try{
+      const response=await fetch("/api/share/preview",{method:"POST",cache:"no-store",
+        headers:{"X-GeoStudio-Token":token,"Content-Type":"application/json"},
+        body:JSON.stringify(shareOptions())});
+      if(!response.ok){const e=await response.json().catch(()=>({}));throw Error(e.detail||"HTTP "+response.status);}
+      const blob=await response.blob(),url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;a.download="geostudio-share.json";
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
+      shareFeedback("Pobrano podgląd JSON. Sprawdź jego zawartość przed publikacją.");
+    }catch(e){shareFeedback(e.message,true);}
+    finally{shareBusy=false;shareSources();}
+  });
+  $("share-publish").addEventListener("click",async()=>{
+    if(shareBusy||!shareReady)return;
+    const options=shareOptions();
+    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+". Bez możliwości edycji."))return;
+    shareBusy=true;shareSources();shareFeedback("Publikowanie mapy…");
+    try{
+      const result=await request("/api/share/publish",{method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(options)});
+      if(!/^[A-Za-z0-9_-]{20,64}$/.test(result.id))throw Error("Nieprawidłowy identyfikator publikacji.");
+      $("share-created-link").value=shareLink(result.id);
+      $("share-created").hidden=false;
+      shareFeedback("Mapa opublikowana. "+shareBytes(result.bytes)+" w chmurze.");
+      await shareList();
+    }catch(e){shareFeedback(e.message,true);}
+    finally{shareBusy=false;shareSources();}
+  });
+  $("share-copy-new").addEventListener("click",async()=>{
+    try{await navigator.clipboard.writeText($("share-created-link").value);shareFeedback("Link skopiowany.");}
+    catch(_){$("share-created-link").focus();$("share-created-link").select();shareFeedback("Zaznaczony link możesz skopiować skrótem Ctrl+C.");}
+  });
   async function boot(){
     try{
       const result=await request("/api/documents");
