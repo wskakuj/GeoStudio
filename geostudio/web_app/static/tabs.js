@@ -716,6 +716,21 @@
   const replyOptions=value=>({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value)});
   const shareThreadPath=(shareId,noteId)=>"/api/share/"+encodeURIComponent(shareId)+"/notes/"+encodeURIComponent(noteId);
   let inboxBusy=false, inboxEpoch=0, listEpoch=0, inboxCursor=null, loadingMore=false;
+  let inboxSelected=null;
+  function setNoteStatus(badge,reviewed){
+    badge.dataset.status=reviewed?"reviewed":"pending";
+    const icon=document.createElement("span");
+    icon.setAttribute("aria-hidden","true");
+    icon.textContent=reviewed?"✓":"●";
+    badge.replaceChildren(icon,document.createTextNode(reviewed?"Rozpatrzona":"Do rozpatrzenia"));
+  }
+  function markInboxSelection(key){
+    inboxSelected=key;
+    for(const button of $("share-inbox-list").querySelectorAll(".share-inbox-row")){
+      if(button.dataset.noteKey===key)button.setAttribute("aria-current","true");
+      else button.removeAttribute("aria-current");
+    }
+  }
   async function refreshInbox(showErrors=false){
     if(inboxBusy||!ready||!accessActive)return;
     const list=$("share-inbox-list");
@@ -749,13 +764,30 @@
       for(const row of data.items||[]){
         const button=document.createElement("button"),title=document.createElement("strong");
         const meta=document.createElement("small"),preview=document.createElement("span");
+        const badges=document.createElement("span"),status=document.createElement("span");
+        const noteKey=shareThreadPath(row.shareId,row.noteId);
         button.type="button";button.className="share-inbox-row";
-        title.textContent=row.mapName;
-        meta.textContent=(row.reviewed?"Rozpatrzona":"Do rozpatrzenia")+
-          (row.unread?" · Nieprzeczytana":"")+" · "+row.author+" · "+shareDate(row.createdAt);
-        preview.textContent=row.preview;
-        button.append(title,meta,preview);
-        button.addEventListener("click",()=>showShareThread($("share-inbox-thread"),row.shareId,row.noteId));
+        button.dataset.noteKey=noteKey;
+        button.dataset.status=row.reviewed?"reviewed":"pending";
+        if(inboxSelected===noteKey)button.setAttribute("aria-current","true");
+        badges.className="share-inbox-badges";
+        status.className="share-review-state";
+        setNoteStatus(status,row.reviewed===true);
+        badges.append(status);
+        if(row.unread){
+          const unread=document.createElement("span");
+          unread.className="share-note-unread";
+          unread.textContent="Nieprzeczytana";
+          badges.append(unread);
+        }
+        title.className="share-inbox-map";title.textContent=row.mapName;
+        preview.className="share-inbox-preview";preview.textContent=row.preview;
+        meta.textContent=row.author+" · "+shareDate(row.createdAt);
+        button.append(badges,title,preview,meta);
+        button.addEventListener("click",()=>{
+          markInboxSelection(noteKey);
+          void showShareThread($("share-inbox-thread"),row.shareId,row.noteId);
+        });
         list.append(button);
       }
       inboxCursor=data.next||null;more.hidden=!inboxCursor;
@@ -772,7 +804,7 @@
     target.hidden=true;target._shareThread=null;
     inbox.showModal();void loadInbox();void refreshInbox();
   });
-  inbox.addEventListener("close",()=>{listEpoch++;$("share-inbox-thread")._shareThread=null;});
+  inbox.addEventListener("close",()=>{listEpoch++;inboxSelected=null;$("share-inbox-thread")._shareThread=null;});
   $("share-inbox-close").addEventListener("click",()=>inbox.close());
   $("share-inbox-refresh").addEventListener("click",()=>{void loadInbox();void refreshInbox();});
   $("share-inbox-filter").addEventListener("change",()=>loadInbox());
@@ -823,8 +855,9 @@
       });
       const review=document.createElement("button"), reviewState=document.createElement("span");
       review.type="button";reviewState.className="share-review-state";
+      reviewState.setAttribute("role","status");
       const setReview=reviewed=>{
-        reviewState.textContent=reviewed?"Rozpatrzona":"Do rozpatrzenia";
+        setNoteStatus(reviewState,reviewed);
         review.textContent=reviewed?"Oznacz do rozpatrzenia":"Oznacz jako rozpatrzoną";
         review.dataset.reviewed=String(reviewed);
       };
@@ -841,7 +874,7 @@
         finally{review.disabled=false;}
       });
       const toolbar=document.createElement("div");toolbar.className="share-row-actions";
-      toolbar.append(locate,review,reviewState);target.append(toolbar);
+      toolbar.append(reviewState,locate,review);target.append(toolbar);
       if(data.canReply){
         const label=document.createElement("label"), input=document.createElement("textarea"), send=document.createElement("button");
         label.textContent="Odpowiedź dla odbiorcy";input.maxLength=1500;input.rows=3;
