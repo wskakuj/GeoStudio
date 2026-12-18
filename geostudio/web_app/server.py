@@ -537,8 +537,9 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     def share_options(data):
         from .share_snapshot import SHARE_ATTRIBUTE_ENCODINGS
         if (not isinstance(data, dict) or set(data) -
-                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days", "attributeEncoding"}
+                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days", "attributeEncoding", "crop"}
                 or data.get("attributeEncoding", "cp1250") not in SHARE_ATTRIBUTE_ENCODINGS
+                or ("crop" in data and not isinstance(data["crop"], dict))
                 or type(data.get("includeAttributes", False)) is not bool
                 or type(data.get("includeInventory", False)) is not bool
                 or type(data.get("allowNotes", False)) is not bool
@@ -595,7 +596,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 include_attributes=data.get("includeAttributes", False),
                 include_inventory=data.get("includeInventory", False),
                 include_ownership=data.get("includeOwnership", False),
-                attribute_encoding=data.get("attributeEncoding", "cp1250"))
+                attribute_encoding=data.get("attributeEncoding", "cp1250"),
+                crop=data.get("crop"))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return Response(content, media_type="application/json",
@@ -617,9 +619,10 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 include_attributes=data.get("includeAttributes", False),
                 include_inventory=data.get("includeInventory", False),
                 include_ownership=data.get("includeOwnership", False),
-                attribute_encoding=data.get("attributeEncoding", "cp1250"))
+                attribute_encoding=data.get("attributeEncoding", "cp1250"),
+                crop=data.get("crop"))
             if len(content) > 5 * 1024 * 1024:
-                raise ValueError("Publikacja przekracza 5 MB. Użyj mniejszej mapy.")
+                raise ValueError("Publikacja przekracza 5 MB. Wybierz mniejszy wycinek mapy.")
             return await run_in_threadpool(
                 call_share, "POST", "/api/shares", identity,
                 {"days": data.get("days", 30), "snapshot": json.loads(content),

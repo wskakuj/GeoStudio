@@ -83,6 +83,15 @@
     <section class="share-setup">
       <h3>Nowe udostępnienie</h3>
       <label>Otwarta mapa<select id="share-source"></select></label>
+      <label>Zakres udostępnienia<select id="share-scope">
+        <option value="all">Cała mapa</option>
+        <option value="crop">Zaznaczony wycinek</option>
+      </select></label>
+      <div id="share-crop-controls" hidden>
+        <button id="share-choose-crop" type="button">Zaznacz prostokąt na mapie</button>
+        <p id="share-crop-status" class="share-muted" role="status"></p>
+        <p class="share-muted">Geometria zostanie przycięta do prostokąta. Dane ewidencyjne całej działki nie są dołączane do działek przeciętych ramką.</p>
+      </div>
       <label class="share-check"><input id="share-attributes" type="checkbox" checked>
         Pokaż atrybuty A1–A6 i TX <small>Mogą zawierać dowolne wpisane teksty. Sprawdź podgląd przed publikacją.</small></label>
       <label>Kodowanie napisów w podglądzie<select id="share-attribute-encoding">
