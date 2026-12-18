@@ -53,6 +53,11 @@
     <button type="button" id="recovery-restore" class="update-install">Odzyskaj wybraną mapę</button>
   </div></footer>
 </dialog>
+<dialog id="share-viewer-dialog" class="share-viewer-dialog" aria-label="Podgląd mapy przed udostępnieniem">
+  <header><strong>Podgląd odbiorcy · GeoStudio Share</strong>
+    <button id="share-viewer-close" type="button">Zamknij ×</button></header>
+  <iframe id="share-viewer-frame" title="Podgląd mapy tylko do odczytu" sandbox="allow-scripts allow-same-origin"></iframe>
+</dialog>
 <dialog id="share-dialog" class="share-card" aria-labelledby="share-title">
   <header class="share-heading"><div><small>GEOSTUDIO · SHARE</small><h2 id="share-title">Udostępnianie map</h2>
     <p>Bez edycji · migawka mapy · zarządzanie miejscem w chmurze</p></div>
@@ -72,7 +77,8 @@
       </select></label>
       <p class="share-muted">Każdy z linkiem może obejrzeć opublikowane informacje. Nie publikuj danych wymagających poufności. Oryginał MAP pozostaje na komputerze.</p>
       <div class="share-actions">
-        <button type="button" id="share-export">Pobierz podgląd JSON</button>
+        <button type="button" id="share-preview">Sprawdź podgląd</button>
+        <button type="button" id="share-export">Pobierz JSON</button>
         <button type="button" id="share-publish" class="primary">Utwórz link</button>
       </div>
       <p id="share-feedback" role="status" aria-live="polite"></p>
