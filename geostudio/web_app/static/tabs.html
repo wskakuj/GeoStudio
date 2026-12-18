@@ -19,6 +19,7 @@
   <button id="add-tab" type="button" title="Nowa zakładka mapy" aria-label="Nowa zakładka mapy">+</button>
   <span id="tab-count" class="tab-count"></span>
   <button type="button" id="compare-maps" title="Porównaj geometrię dwóch otwartych map" disabled>Porównaj mapy</button>
+  <button type="button" id="share-open" title="Publikuj podgląd mapy i zarządzaj udostępnieniami">Udostępnij</button>
   <button type="button" id="recover-maps" title="Odzyskaj lokalną kopię awaryjną" hidden>Odzyskaj zmiany</button>
   <details id="auth-account" hidden>
     <summary><span id="auth-account-label">Konto</span></summary>
@@ -51,6 +52,41 @@
     <button type="button" id="recovery-later" class="update-later">Pomiń</button>
     <button type="button" id="recovery-restore" class="update-install">Odzyskaj wybraną mapę</button>
   </div></footer>
+</dialog>
+<dialog id="share-dialog" class="share-card" aria-labelledby="share-title">
+  <header class="share-heading"><div><small>GEOSTUDIO · SHARE</small><h2 id="share-title">Udostępnianie map</h2>
+    <p>Bez edycji · migawka mapy · zarządzanie miejscem w chmurze</p></div>
+    <button type="button" id="share-close">Zamknij ×</button>
+  </header>
+  <div class="share-grid">
+    <section class="share-setup">
+      <h3>Nowe udostępnienie</h3>
+      <label>Otwarta mapa<select id="share-source"></select></label>
+      <label class="share-check"><input id="share-attributes" type="checkbox" checked>
+        Pokaż atrybuty A1–A6 i TX <small>Mogą zawierać dowolne wpisane teksty. Sprawdź podgląd przed publikacją.</small></label>
+      <label class="share-check"><input id="share-inventory" type="checkbox">
+        Dodaj powierzchnię ewidencyjną i Ls <small>Wyłącznie liczby; bez właścicieli, udziałów i adresów.</small></label>
+      <label>Ważność linku<select id="share-days">
+        <option value="1">24 godziny</option><option value="7">7 dni</option>
+        <option value="30" selected>30 dni</option><option value="0">Bezterminowo</option>
+      </select></label>
+      <p class="share-muted">Każdy z linkiem może obejrzeć opublikowane informacje. Nie publikuj danych wymagających poufności. Oryginał MAP pozostaje na komputerze.</p>
+      <div class="share-actions">
+        <button type="button" id="share-export">Pobierz podgląd JSON</button>
+        <button type="button" id="share-publish" class="primary">Utwórz link</button>
+      </div>
+      <p id="share-feedback" role="status" aria-live="polite"></p>
+      <div id="share-created" hidden><label>Nowy link do podglądu<input id="share-created-link" readonly></label>
+        <button type="button" id="share-copy-new">Kopiuj link</button></div>
+    </section>
+    <section class="share-managed">
+      <div class="share-list-heading"><div><h3>Moje udostępnienia</h3><span id="share-usage">—</span></div>
+        <button type="button" id="share-refresh">Odśwież</button></div>
+      <progress id="share-space" max="100" value="0"></progress>
+      <p id="share-count" class="share-muted">Lista jest powiązana z zalogowanym kontem GeoStudio.</p>
+      <div id="share-list" class="share-list"><p class="share-muted">Wczytywanie…</p></div>
+    </section>
+  </div>
 </dialog>
 <dialog id="compare-dialog" class="compare-card" aria-labelledby="compare-title">
   <header class="compare-heading"><div><small>GEOSTUDIO · KONTROLA JAKOŚCI</small>
