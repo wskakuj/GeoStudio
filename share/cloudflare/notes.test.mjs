@@ -229,7 +229,12 @@ test("S1–S12: notes, private replies, unread state, code rotation, rate limit,
   const privatePath=lockedPublic+"/notes/"+protectedNotes[0].id;
   assert.equal((await throughPages(privatePath,{key:protectedNotes[0].guestKey})).status,403);
   assert.equal((await throughPages(privatePath,{key:protectedNotes[0].guestKey,code:locked.accessCode})).status,200);
-  assert.equal((await call(lockedOwn,"PATCH",{action:"rename",name:"Mapa do archiwum"},owner)).status,200);
+  const newName="PÓŁNOC – Łąki";
+  assert.equal((await call(lockedOwn,"PATCH",{action:"rename",name:newName},owner)).status,200);
+  const renamed=await throughPages(lockedPublic,{code:locked.accessCode});
+  assert.equal(decodeURIComponent(renamed.headers.get("X-GeoStudio-Map-Name")),newName);
+  assert.notEqual((await renamed.json()).name,newName); // The note anchors still reference the immutable snapshot.
+  assert.equal((await throughPages(lockedPublic)).headers.get("X-GeoStudio-Map-Name"),null);
   assert.equal((await call(lockedOwn,"PATCH",{action:"rotate-code"},other)).status,404);
   const rotated=await (await call(lockedOwn,"PATCH",{action:"rotate-code"},owner)).json();
   assert.notEqual(rotated.accessCode,locked.accessCode);
@@ -237,7 +242,7 @@ test("S1–S12: notes, private replies, unread state, code rotation, rate limit,
   assert.equal((await throughPages(privatePath,{key:protectedNotes[0].guestKey,code:locked.accessCode})).status,403);
   assert.equal((await throughPages(privatePath,{key:protectedNotes[0].guestKey,code:rotated.accessCode})).status,200);
   const listed=(await (await call("/api/shares","GET",undefined,owner)).json()).shares.find(r=>r.id===locked.id);
-  assert.equal(listed.name,"Mapa do archiwum");
+  assert.equal(listed.name,newName);
   assert.equal(listed.notes,10);
   assert.equal(listed.unread,10);
   assert.equal(listed.protected,true);

@@ -11,9 +11,26 @@
 <label>Kod dostępu do mapy<input id="map-access-input" type="password" maxlength="64" required autocomplete="off"></label>
 <button id="map-access-submit" type="submit">Otwórz mapę</button>
 <p id="map-access-feedback" class="small" role="status" aria-live="polite"></p>
-</form><canvas id="canvas" aria-label="Mapa tylko do odczytu"></canvas><div class="hint">Kółko: powiększanie · Przeciągnij: przesuwanie · Kliknij obiekt: szczegóły · Esc: odznacz</div></div><aside class="panel inspect"><div class="heading">Inspektor</div><button id="clear-selection" type="button">Odznacz wszystko</button><label><input id="group-mode" type="checkbox"> Zaznaczanie grupowe (lub Ctrl + klik)</label><p id="group-summary" class="small"></p><button id="pin-mode" type="button" aria-pressed="false">Dodaj pinezkę</button> <button id="clear-pins" type="button">Usuń wszystkie pinezki</button><div id="pins"></div><p class="small">Pinezki i zaznaczenia są tymczasowe.</p><div id="details" class="small">Kliknij obiekt na mapie.</div><section id="notes-section" hidden>
-  <div class="heading">Uwaga dla autora mapy</div>
-  <p class="small">Wybierz obiekt, grupę obiektów lub dodaj pinezkę. Uwagę zobaczy tylko właściciel publikacji.</p>
+</form><canvas id="canvas" aria-label="Mapa tylko do odczytu"></canvas><div class="hint">Kółko: powiększanie · Przeciągnij: przesuwanie · Kliknij obiekt: szczegóły · Esc: odznacz</div></div><aside class="panel inspect" aria-labelledby="inspector-title">
+  <header class="inspect-head"><div><span class="eyebrow">PODGLĄD MAPY</span><h2 id="inspector-title">Inspektor</h2></div><span class="read-badge">Odczyt</span></header>
+  <div id="details" class="inspect-card"><p class="empty-detail">Kliknij obiekt na mapie, aby zobaczyć jego dane.</p></div>
+  <section id="located-note-card" class="inspect-card located-note" hidden aria-labelledby="located-note-title">
+    <h3 id="located-note-title">Uwagi</h3><p id="located-note-meta" class="small"></p><p id="located-note-text"></p>
+  </section>
+  <details class="inspect-card inspect-tools">
+    <summary>Narzędzia mapy</summary>
+    <div class="inspect-actions">
+      <label class="inline-check"><input id="group-mode" type="checkbox"> Zaznaczanie grupowe</label>
+      <p id="group-summary" class="small" role="status" hidden></p>
+      <button id="clear-selection" type="button" disabled>Odznacz</button>
+      <button id="pin-mode" type="button" aria-pressed="false">Dodaj pinezkę</button>
+      <div id="pins"></div>
+      <button id="clear-pins" type="button" hidden>Usuń pinezki</button>
+    </div>
+  </details>
+  <details id="notes-section" class="inspect-card note-composer" hidden>
+    <summary>Napisz uwagę</summary>
+    <p class="small">Wiadomość zobaczy tylko właściciel mapy.</p>
   <form id="note-form">
     <label>Miejsce na mapie<select id="note-anchor" required></select></label>
     <label>Twój podpis<input id="note-author" maxlength="60" required autocomplete="off"></label>
@@ -22,7 +39,7 @@
     <p id="note-feedback" class="small" role="status" aria-live="polite"></p>
   </form>
 
-</section><p class="notice">Ten podgląd nie ma możliwości edycji ani dostępu do plików źródłowych.</p></aside></main>
+</details></aside></main>
 <dialog id="guest-thread" aria-labelledby="guest-thread-title">
   <header class="thread-heading">
     <div><small>GEOSTUDIO · SHARE</small><h2 id="guest-thread-title">Prywatny wątek</h2></div>

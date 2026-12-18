@@ -3206,3 +3206,10 @@ body[data-document-editor="true"][data-theme] .topbar .header-center {margin-rig
 .completion-metrics dd {margin:0;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .completion-difference {background:var(--ui-hover);}
 .completion-difference dd {color:var(--ui-ink);font-weight:750;}
+
+/* Scoped to the note selected from the private Share inbox. */
+.inspector-share-note:not([hidden]){display:grid;gap:6px;margin:12px;padding:12px;border:1px solid #aa5cac80;border-radius:10px;background:#a21caf12}
+.inspector-share-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.inspector-share-note h3,.inspector-share-note p{margin:0}
+#inspector-share-note-meta{opacity:.82;font-size:.81rem}
+#inspector-share-note-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;max-height:14rem;overflow:auto}

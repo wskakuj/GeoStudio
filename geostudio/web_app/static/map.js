@@ -241,6 +241,7 @@
     // Cached viewport geometry is scoped to an edit revision.
     if(state.edit&&(state.edit.revision!==status.revision||
        state.edit.documentToken!==status.documentToken)){
+      if(state.shareNoteHighlight)clearSharedNote();
       if(quickPopup)closeQuickPopup(true);
       if(state.digitize)cancelDigitize();
       state.viewportFeatureCache.clear();
@@ -7874,6 +7875,14 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     });
     ctx.restore();
   }
+  function clearSharedNote() {
+    if(!state.shareNoteHighlight)return;
+    state.shareNoteHighlight=null;
+    $("inspector-share-note").hidden=true;
+    $("inspector-share-note-meta").textContent="";
+    $("inspector-share-note-text").textContent="";
+    requestDraw();
+  }
   function drawSharedNoteHighlight() {
     const target=state.shareNoteHighlight;
     if(!target||target.token!==state.edit?.documentToken||target.revision!==state.edit?.revision)return;
@@ -12465,15 +12474,17 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
 
   if(documentId){
+    $("inspector-share-note-close").addEventListener("click",clearSharedNote);
     window.addEventListener("keydown",event=>{
       if(event.key==="Escape"&&!event.isComposing&&state.shareNoteHighlight){
-        state.shareNoteHighlight=null;requestDraw();
+        clearSharedNote();
       }
     },{capture:true});
     window.GeoStudioDocument={
       status:editorStatus,openPicker:chooseMapHere,saveCopy:downloadMapCopy,
       setShortcuts:applyShortcutBindings,
-      focusSharedNote:(target,marker)=>{
+      clearSharedNote,
+      focusSharedNote:(target,marker,note)=>{
         if(!state.meta||!state.edit||state.edit.documentToken!==target?.documentToken||
            state.edit.revision!==target.revision||!Array.isArray(target.extent)||
            target.extent.length!==4||!target.extent.every(Number.isFinite))return false;
@@ -12487,6 +12498,13 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
         state.center={x:(l+r)/2,y:(t+b)/2};
         state.scale=Math.max(.000001,Math.min(3500,scale));
         state.shareNoteHighlight={token:target.documentToken,revision:target.revision,marker};
+        if(typeof note?.text==="string"){
+          $("inspector-share-note-meta").textContent=[note.author,note.date,note.status].filter(Boolean).join(" · ");
+          $("inspector-share-note-text").textContent=note.text;
+          $("inspector-share-note").hidden=false;
+          if($("panel-collapse-right").getAttribute("aria-pressed")==="true")togglePanel("right");
+          $("inspector-share-note").scrollIntoView?.({block:"nearest"});
+        }
         requestDraw();scheduleViewport(true);
         inform("Podświetlono miejsce uwagi. Esc usuwa podświetlenie.");
         return true;

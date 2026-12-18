@@ -20,13 +20,52 @@ SAFE_FIELDS = frozenset({"A1", "A2", "A3", "A4", "A5", "A6", "TX"})
 SAFE_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
+# Classic Mazovia substitutes these Polish letters in the OEM 437 table.
+# https://www.cs.put.poznan.pl/jjozefowska/wyklady/wspia/Informatyka11.pdf#page=7
+_MAZOVIA_POLISH = dict(zip(bytes.fromhex("86 8D 91 92 A4 A2 9E A6 A7 8F 95 90 9C A5 A3 98 A0 A1"),
+                           "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", strict=True))
+_MAZOVIA_TABLE = "".join(_MAZOVIA_POLISH.get(i, bytes([i]).decode("cp437")) for i in range(256))
+SHARE_ATTRIBUTE_ENCODINGS = ("cp1250", "mazovia", "cp852", "utf-8")
+
+
+def _published_fields(doc, obj, encoding):
+    if encoding == "cp1250":
+        values = obj.fields
+    else:
+        # Decode from the original field bytes, never by replacing letters
+        # in already-decoded text. Limit this override to the published copy.
+        import codecs
+        from ..geomap import FIELD_RE
+
+        values = {}
+        for i in range(obj.start + 1, obj.end):
+            field = FIELD_RE.match(doc.lines[i].rstrip(b"\r\n"))
+            if not field:
+                continue
+            key = field[1].decode("ascii")
+            if key not in SAFE_FIELDS:
+                continue
+            raw = field[2]
+            if encoding == "mazovia":
+                values[key] = codecs.charmap_decode(raw, "strict", _MAZOVIA_TABLE)[0]
+            else:
+                try:
+                    values[key] = raw.decode(encoding, errors="strict")
+                except UnicodeDecodeError as exc:
+                    raise ValueError("Wybrane kodowanie nie pasuje do atrybutów mapy. Sprawdź inne kodowanie.") from exc
+    return {key: str(value)[:160] for key, value in values.items() if key in SAFE_FIELDS and value}
+
+
 def build_snapshot(workspace, *, include_attributes: bool = True,
-                   include_inventory: bool = False, include_ownership: bool = False, allowed_codes=None) -> bytes:
+                   include_inventory: bool = False, include_ownership: bool = False, allowed_codes=None,
+                   attribute_encoding: str = "cp1250") -> bytes:
     """Export a defensive allowlist of public map fields.
 
     Reads from the workspace under its lock: no edit history or original
     MAP, owner names, addresses, inventory, identifiers or editable endpoints.
     """
+    if attribute_encoding not in SHARE_ATTRIBUTE_ENCODINGS:
+        raise ValueError("Nieobsługiwane kodowanie atrybutów.")
     codes = set(SAFE_CODES if allowed_codes is None else allowed_codes)
     if not codes or not codes.issubset(SAFE_CODES):
         raise ValueError("Nieobsługiwane kody mapy.")
@@ -82,11 +121,8 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
                 "geometry": geometry,
                 "style": clean_style,
                 "areaM2": round(float(obj.area_m2), 3) if obj.is_closed else None,
-                "fields": {
-                    key: str(value)[:160]
-                    for key, value in obj.fields.items()
-                    if include_attributes and key in SAFE_FIELDS and value
-                },
+                "fields": (_published_fields(workspace._doc, obj, attribute_encoding)
+                           if include_attributes else {}),
             }
             if registry is not None:
                 item["registry"] = registry

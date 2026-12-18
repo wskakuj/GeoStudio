@@ -232,10 +232,11 @@ async function publicMap(request,env,id,ctx){
   return new Response(object.body,{headers:{"Content-Type":"application/json; charset=utf-8",
     "Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff",
     "X-GeoStudio-Notes":row.notes_enabled===1?"1":"0",
+    "X-GeoStudio-Map-Name":encodeURIComponent(String(row.name||"").toWellFormed()),
     "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"}});
 }
 async function publicShare(env,id){
-  return env.DB.prepare("SELECT owner_uid,expires_at,status,EXISTS(SELECT 1 FROM share_note_settings WHERE share_id=shares.id) AS notes_enabled, "+
+  return env.DB.prepare("SELECT owner_uid,name,expires_at,status,EXISTS(SELECT 1 FROM share_note_settings WHERE share_id=shares.id) AS notes_enabled, "+
     "(SELECT code_hash FROM share_access_codes WHERE share_id=shares.id) AS access_hash FROM shares WHERE id=?").bind(id).first();
 }
 
