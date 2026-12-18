@@ -147,6 +147,15 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 "frame-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
                 "object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
             )
+        elif request.url.path == "/viewer.html":
+            # Share preview runs in an opaque sandboxed frame inside the
+            # local desktop shell. Only localhost may frame this static page.
+            response.headers["X-Frame-Options"] = "SAMEORIGIN"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                "img-src 'self' data:; connect-src 'self'; "
+                "object-src 'none'; frame-ancestors 'self'; base-uri 'none'"
+            )
         elif request.url.path == "/next":
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; "
