@@ -25,7 +25,7 @@ jobs:
           node --check geostudio/web_app/static/tabs.js
       - name: Validate GeoStudio Share Viewer and Cloudflare Worker
         run: |
-          node --check share/public/viewer.js
+          node --check geostudio/web_app/static/share/viewer.js
           node --check share/cloudflare/worker.mjs
           node --test share/cloudflare/*.test.mjs
       - name: Test offline permit signer and administrator gateway
