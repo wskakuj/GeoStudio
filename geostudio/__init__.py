@@ -1,2 +1,2 @@
 """GeoStudio: experimental geodetic map editor."""
-__version__ = '2.0.180'
+__version__ = '2.0.181'

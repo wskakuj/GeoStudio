@@ -7,6 +7,7 @@ GeoStudio Share to osobny, prywatny magazyn podglądów map i przeglądarka WWW 
 - Przycisk **Udostępnij** w głównym oknie i osobne okno **Moje udostępnienia**. Wybór jednej z otwartych map, ważności linku (1/7/30 dni lub bezterminowo), zakresu atrybutów i ewidencji.
 - Migawka zamiast pliku MAP: geometrie i style kodów 5216/5214/5220/5230/5310/6900, opcjonalnie A1–A6 i TX.
 - Ewidencja **opcjonalnie tylko powierzchnia działki i Ls w m²**. Żadne rekordy właścicieli, władających, adresów ani udziałów z importowanego Excela nie są kopiowane. Uwaga: swobodne pola A1–A6/TX mogą same zawierać dane wpisane przez operatora. Sprawdź zawartość przed publikacją.
+- Kolorowanie ewidencyjne działek 5216 jest oddzielną, domyślnie wyłączoną opcją. Do migawki trafia tylko wyróżnienie poprzez wypełnienie, nie dane właścicieli. Kolor ujawnia wyróżnienie działki według klasyfikacji GeoStudio.
 - Prywatny Cloudflare R2 (bez publicznego bucketu), D1 z listą udostępnień, weryfikacja podpisu ID tokenu Firebase i uprawnień użytkownika w Firestore na każdym żądaniu właściciela.
 - Każde konto widzi tylko swoje linki; kopiowanie, wstrzymywanie, wznawianie i **usuwanie z odzyskaniem przestrzeni**. Limity początkowe 500 MB / 20 aktywnych linków na konto, 8 GB globalnie, 5 MB na jedną publikację.
 - Wygasłe linki zwracają HTTP 410, a zadanie dzienne usuwa ich dane z R2. Usunięcie publikacji nie usuwa oryginalnego MAP z dysku.
@@ -34,6 +35,21 @@ Pierwszy etap obejmuje migawki, **nie** synchronizację w czasie rzeczywistym. B
 
 - Autor przy tworzeniu **nowego** linku może włączyć uwagi. Domyślnie są wyłączone; dotychczasowe linki nadal działają, ale nie przyjmują uwag.
 - Odbiorca wybiera obiekt, grupę (maks. 20 obiektów) albo pinezkę wewnątrz obszaru mapy, wpisuje podpis i wysyła tekst. Podpis jest deklaracją, a nie zweryfikowaną tożsamością. Zapis dotyczy konkretnej opublikowanej migawki, nie zmienia MAP. Limit to 100 uwag na publikację.
-- Autor odczytuje uwagi w **Moje udostępnienia → Pokaż uwagi** po zalogowaniu. Odbiorcy z linkiem nie mogą przeglądać zapisanych uwag. Wstrzymanie i wygaśnięcie blokują wysyłkę; usunięcie publikacji lub jej wyczyszczenie po wygaśnięciu usuwa też uwagi. Brak wątków i powiadomień w S5.
+- Autor odczytuje uwagi w **Moje udostępnienia → Pokaż uwagi** po zalogowaniu. Odbiorcy z linkiem nie mogą przeglądać zapisanych uwag. Wstrzymanie i wygaśnięcie blokują wysyłkę; usunięcie publikacji lub jej wyczyszczenie po wygaśnięciu usuwa też uwagi. Wątki i powiadomienia w wydaniach obsługujących S6–S8 opisano niżej.
 - Aktualizacja istniejącej instalacji: najpierw ponownie zastosuj idempotentne `share/cloudflare/schema.sql` do właściwej bazy D1. Następnie wdróż Worker z zasobami podglądu oraz zaktualizuj funkcję Pages zgodnie z `share/pages/README.md`. Aplikacja desktopowa z S5 musi być zbudowana z aktualnym adresem Workera. Nie usuwaj istniejących tabel ani magazynu map.
 - Test na fikcyjnej mapie: opublikuj z włączonymi uwagami, otwórz nowy link Pages w oknie prywatnym, wyślij uwagę do obiektu i do pinezki. Odśwież obie sesje; właściciel powinien widzieć obie uwagi, odbiorca nie może ich odczytać. Sprawdź też zwykły link bez opcji, drugie konto i wstrzymanie publikacji.
+
+## S6–S8: prywatny wątek, powiadomienia i miejsce uwagi
+
+- Po wysłaniu nowej uwagi odbiorca dostaje **prywatny link do wątku**. Zapisany link pozwala odczytać odpowiedzi w innym oknie i dopisać wiadomość. Nie udostępniaj go innym. Zwykły link do mapy nie wyświetla cudzych wątków, a podpis odbiorcy nie jest potwierdzeniem tożsamości. Limit: 30 odpowiedzi na wątek.
+- Właściciel odpowiada z GeoStudio. Dzwonek pokazuje nieprzeczytane uwagi i odpowiedzi, sprawdzane po starcie, po powrocie do okna oraz co 90 sekund przy otwartym programie online. Otworzenie wątku oznacza wyświetloną wersję jako przeczytaną; równocześnie nadesłana odpowiedź pozostaje nowa. To powiadomienia w programie, nie e-mail ani push przy zamkniętym GeoStudio.
+- **Pokaż miejsce uwagi** przybliża zgodną otwartą mapę. Jeśli projekt jest zamknięty lub opublikowana geometria już się różni, otwiera miejsce w niezmiennej migawce publikacji, również dla właściciela wstrzymanego linku. Nie edytuje MAP. Uwaga S5 bez prywatnego linku pozostaje dostępna właścicielowi w trybie odczytu.
+- Wdrożenie: przed aktualizacją Workera zastosuj i sprawdź trzy dodatkowe tabele z idempotentnego `schema.sql`: `share_note_guest`, `share_note_replies`, `share_note_seen`. Następnie wdróż Worker i funkcję Pages. Cofnięcie kodu nie wymaga usuwania tabel ani przywracania całej bazy.
+
+## S9–S12: zarządzanie publikacjami, dostęp i archiwum
+
+- W panelu można filtrować publikacje według stanu albo nieprzeczytanych uwag, zobaczyć liczniki i zmienić nazwę widoczną w panelu. Zmiana nazwy nie podmienia tytułu zapisanej migawki.
+- Opcjonalny losowy kod dostępu chroni mapę i uwagi na obu adresach. Kopiuj go oddzielnie od linku. Po jednorazowym wyświetleniu kodu właściciel może wygenerować nowy, co unieważnia stary kod także dla linków do wątków. Przeglądarka zapamiętuje kod w bieżącej sesji. Zmiana kodu, wstrzymanie i usunięcie nie odzyskują pobranych wcześniej kopii.
+- Limit na publikację: 100 uwag, 10 nowych uwag na 10 minut i 40 odpowiedzi na 10 minut, przy maksymalnie 30 odpowiedziach w jednym wątku. Przy rosnącym ruchu zweryfikuj zużycie usługi u dostawcy.
+- Właściciel może pobrać archiwum uwag i odpowiedzi jako JSON lub CSV z panelu. CSV neutralizuje treści przypominające formuły arkusza. Archiwum nie zawiera kodu mapy, prywatnych kluczy wątków, danych logowania ani surowego pliku MAP. Pobierz je przed skasowaniem publikacji.
+- Przed Workerem zastosuj również dodawaną tabelę `share_access_codes`. Po wdrożeniu Pages sprawdź świeżą publikację: bez kodu mapa jest niedostępna, prawidłowy kod otwiera mapę, zmiana kodu blokuje stary, a zwykły link nie udostępnia prywatnego wątku. Po zalogowaniu zweryfikuj dzwonek, odpowiedź, lokalizację, oba eksporty i wstrzymanie. Użyj fikcyjnej mapy i osobnego okna bez sesji właściciela.

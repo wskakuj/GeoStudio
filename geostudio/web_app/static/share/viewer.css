@@ -5,3 +5,12 @@
 
 #notes-section:not([hidden]){display:block;margin-top:12px;border-top:1px solid #354354;padding-top:12px}
 #note-form{display:grid;gap:8px}#note-form label{display:grid;gap:4px}#note-form select,#note-form textarea{width:100%;font:inherit;color:inherit;background:#182331;border:1px solid #354354;border-radius:6px;padding:6px}#note-form textarea{resize:vertical;box-sizing:border-box}#note-feedback{margin:0;overflow-wrap:anywhere}
+
+#guest-thread{margin-top:12px;border-top:1px solid #354354;padding-top:8px}
+#guest-thread-messages article{border-bottom:1px solid #354354;padding:4px 0}
+#guest-thread-messages p{white-space:pre-wrap;overflow-wrap:anywhere}
+#guest-thread label{display:grid;gap:4px}
+#guest-thread textarea{width:100%;font:inherit;color:inherit;background:#182331;border:1px solid #354354;border-radius:6px;box-sizing:border-box}
+
+#map-access-form:not([hidden]){display:grid;position:absolute;z-index:3;top:16px;left:16px;right:16px;max-width:420px;gap:8px;padding:14px;border:1px solid #354354;border-radius:8px;background:#182331}
+#map-access-form label{display:grid;gap:4px}#map-access-form button{justify-self:start}

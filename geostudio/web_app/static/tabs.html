@@ -20,6 +20,7 @@
   <span id="tab-count" class="tab-count"></span>
   <button type="button" id="compare-maps" title="Porównaj geometrię dwóch otwartych map" disabled>Porównaj mapy</button>
   <button type="button" id="share-open" title="Publikuj podgląd mapy i zarządzaj udostępnieniami">Udostępnij</button>
+  <button type="button" id="share-inbox-open" title="Nowe uwagi do udostępnionych map">🔔 Uwagi<span id="share-inbox-badge" aria-live="polite"></span></button>
   <button type="button" id="recover-maps" title="Odzyskaj lokalną kopię awaryjną" hidden>Odzyskaj zmiany</button>
   <details id="auth-account" hidden>
     <summary><span id="auth-account-label">Konto</span></summary>
@@ -53,7 +54,15 @@
     <button type="button" id="recovery-restore" class="update-install">Odzyskaj wybraną mapę</button>
   </div></footer>
 </dialog>
-<dialog id="share-viewer-dialog" class="share-viewer-dialog" aria-label="Podgląd mapy przed udostępnieniem">
+<dialog id="share-inbox" class="share-card" aria-labelledby="share-inbox-title">
+  <header class="share-heading"><div><small>GEOSTUDIO · SHARE</small><h2 id="share-inbox-title">Powiadomienia o uwagach</h2></div>
+    <div><button id="share-inbox-refresh" type="button">Odśwież</button>
+    <button id="share-inbox-close" type="button">Zamknij ×</button></div>
+  </header>
+  <div id="share-inbox-list" class="share-list" aria-live="polite"></div>
+  <section id="share-inbox-thread" class="share-notes-list" hidden></section>
+</dialog>
+<dialog id="share-viewer-dialog" class="share-viewer-dialog" aria-label="Podgląd mapy i miejsca uwagi">
   <header><strong>Podgląd odbiorcy · GeoStudio Share</strong>
     <button id="share-viewer-close" type="button">Zamknij ×</button></header>
   <iframe id="share-viewer-frame" title="Podgląd mapy tylko do odczytu" sandbox="allow-scripts"></iframe>
@@ -71,8 +80,12 @@
         Pokaż atrybuty A1–A6 i TX <small>Mogą zawierać dowolne wpisane teksty. Sprawdź podgląd przed publikacją.</small></label>
       <label class="share-check"><input id="share-inventory" type="checkbox">
         Dodaj powierzchnię ewidencyjną i Ls <small>Wyłącznie liczby; bez właścicieli, udziałów i adresów.</small></label>
+      <label class="share-check"><input id="share-ownership" type="checkbox">
+        Uwzględnij kolorowanie ewidencyjne <small>Wyróżnione działki 5216; bez nazw właścicieli, udziałów i adresów.</small></label>
       <label class="share-check"><input id="share-notes" type="checkbox" disabled>
         Zezwól osobom z linkiem na wysyłanie uwag widocznych tylko dla mnie</label>
+      <label class="share-check"><input id="share-protect" type="checkbox" disabled>
+        Chroń mapę kodem dostępu <small>Po publikacji otrzymasz jednorazowy podgląd kodu; przekaż go odbiorcy osobno.</small></label>
       <label>Ważność linku<select id="share-days">
         <option value="1">24 godziny</option><option value="7">7 dni</option>
         <option value="30" selected>30 dni</option><option value="0">Bezterminowo</option>
@@ -84,6 +97,10 @@
         <button type="button" id="share-publish" class="primary">Utwórz link</button>
       </div>
       <p id="share-feedback" role="status" aria-live="polite"></p>
+      <div id="share-access-result" hidden>
+        <label>Kod dostępu (zachowaj teraz)<input id="share-access-code" readonly autocomplete="off"></label>
+        <button id="share-copy-access" type="button">Kopiuj kod</button>
+      </div>
       <div id="share-created" hidden><label>Nowy link do podglądu<input id="share-created-link" readonly></label>
         <button type="button" id="share-copy-new">Kopiuj link</button></div>
     </section>
@@ -92,6 +109,11 @@
         <button type="button" id="share-refresh">Odśwież</button></div>
       <progress id="share-space" max="100" value="0"></progress>
       <p id="share-count" class="share-muted">Lista jest powiązana z zalogowanym kontem GeoStudio.</p>
+      <label>Filtr publikacji<select id="share-filter">
+        <option value="all">Wszystkie</option><option value="active">Aktywne</option>
+        <option value="paused">Wstrzymane</option><option value="expired">Wygasłe</option>
+        <option value="unread">Z nieprzeczytanymi uwagami</option>
+      </select></label>
       <div id="share-list" class="share-list"><p class="share-muted">Wczytywanie…</p></div>
     </section>
   </div>

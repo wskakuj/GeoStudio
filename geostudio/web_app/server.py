@@ -536,10 +536,12 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
 
     def share_options(data):
         if (not isinstance(data, dict) or set(data) -
-                {"documentId", "includeAttributes", "includeInventory", "allowNotes", "days"}
+                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days"}
                 or type(data.get("includeAttributes", False)) is not bool
                 or type(data.get("includeInventory", False)) is not bool
                 or type(data.get("allowNotes", False)) is not bool
+                or type(data.get("protectShare", False)) is not bool
+                or type(data.get("includeOwnership", False)) is not bool
                 or data.get("days", 30) not in (0, 1, 7, 30)
                 or type(data.get("days", 30)) is not int):
             raise HTTPException(400, "Nieprawidłowe ustawienia udostępniania.")
@@ -589,7 +591,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             content = await run_in_threadpool(
                 build_snapshot, ws,
                 include_attributes=data.get("includeAttributes", False),
-                include_inventory=data.get("includeInventory", False))
+                include_inventory=data.get("includeInventory", False),
+                include_ownership=data.get("includeOwnership", False))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return Response(content, media_type="application/json",
@@ -609,13 +612,15 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             content = await run_in_threadpool(
                 build_snapshot, ws,
                 include_attributes=data.get("includeAttributes", False),
-                include_inventory=data.get("includeInventory", False))
+                include_inventory=data.get("includeInventory", False),
+                include_ownership=data.get("includeOwnership", False))
             if len(content) > 5 * 1024 * 1024:
                 raise ValueError("Publikacja przekracza 5 MB. Użyj mniejszej mapy.")
             return await run_in_threadpool(
                 call_share, "POST", "/api/shares", identity,
                 {"days": data.get("days", 30), "snapshot": json.loads(content),
-                 "allowNotes": data.get("allowNotes", False)})
+                 "allowNotes": data.get("allowNotes", False),
+                 "protectShare": data.get("protectShare", False)})
         except (ShareError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -630,6 +635,74 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 call_share, "GET", "/api/shares/" + share_id + "/notes", identity)
         except ShareError as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    async def share_owner_route(method, path, payload=None):
+        from .share_client import call_share, ShareError
+        identity = online_identity()
+        try:
+            return await run_in_threadpool(call_share, method, path, identity, payload)
+        except ShareError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    def share_note_path(share_id, note_id):
+        from .share_client import SHARE_ID, NOTE_ID
+        if not SHARE_ID.fullmatch(share_id) or not NOTE_ID.fullmatch(note_id):
+            raise HTTPException(400, "Nieprawidłowy identyfikator uwagi.")
+        return "/api/shares/" + share_id + "/notes/" + note_id
+
+    @app.get("/api/share/notifications")
+    async def share_notifications():
+        return await share_owner_route("GET", "/api/shares/notifications")
+
+    @app.get("/api/share/{share_id}/archive")
+    async def share_archive(share_id: str, after: int = 0, until: int | None = None):
+        from .share_client import SHARE_ID
+        if not SHARE_ID.fullmatch(share_id) or not 0 <= after <= 9007199254740991 or (
+                until is not None and not 0 < until <= 9007199254740991) or (after and until is None):
+            raise HTTPException(400, "Nieprawidłowa strona eksportu.")
+        suffix = "" if until is None else f"?after={after}&until={until}"
+        return await share_owner_route("GET", "/api/shares/" + share_id + "/archive" + suffix)
+
+    @app.get("/api/share/{share_id}/notes/{note_id}")
+    async def share_thread(share_id: str, note_id: str):
+        return await share_owner_route("GET", share_note_path(share_id, note_id))
+
+    @app.post("/api/share/{share_id}/notes/{note_id}")
+    async def share_thread_reply(share_id: str, note_id: str, request: Request):
+        try:
+            data = json.loads(await receive(request, 8192))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowa odpowiedź.") from exc
+        return await share_owner_route("POST", share_note_path(share_id, note_id), data)
+
+    @app.post("/api/share/{share_id}/notes/{note_id}/seen")
+    async def share_thread_seen(share_id: str, note_id: str, request: Request):
+        try:
+            data = json.loads(await receive(request, 1024))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowa wersja powiadomienia.") from exc
+        return await share_owner_route("POST", share_note_path(share_id, note_id) + "/seen", data)
+
+    @app.get("/api/share/{share_id}/notes/{note_id}/locate")
+    async def share_thread_locate(share_id: str, note_id: str, documents: str = ""):
+        from .share_snapshot import match_note_location
+        path = share_note_path(share_id, note_id)
+        result = await share_owner_route("GET", path + "/locate")
+        # Never pass local tab identifiers to Cloudflare; a changed map falls back
+        # to the immutable published snapshot. Only the authenticated owner can locate.
+        if registry is not None and len(documents) <= 1024:
+            for key in dict.fromkeys(documents.split(",")[:10]):
+                if not key:
+                    continue
+                try:
+                    ws = registry.get(key).workspace
+                    match = await run_in_threadpool(
+                        match_note_location, ws, result.get("snapshot"), result.get("anchor"))
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if match is not None:
+                    return {**result, "editor": {**match, "documentId": key}}
+        return result
 
     @app.delete("/api/share/{share_id}")
     async def share_delete(share_id: str):
@@ -651,7 +724,13 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         identity = online_identity()
         try:
             data = json.loads(await receive(request, 1024))
-            if not isinstance(data, dict) or set(data) != {"action"} or data["action"] not in ("pause", "resume"):
+            if not isinstance(data, dict):
+                raise ValueError
+            action = data.get("action")
+            if action == "rename":
+                if set(data) != {"action", "name"} or not isinstance(data["name"], str):
+                    raise ValueError
+            elif set(data) != {"action"} or action not in ("pause", "resume", "rotate-code"):
                 raise ValueError
             return await run_in_threadpool(
                 call_share, "PATCH", "/api/shares/" + share_id, identity, data)

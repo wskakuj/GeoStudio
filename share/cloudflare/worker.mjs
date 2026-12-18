@@ -9,6 +9,8 @@ const ALLOWED_FIELDS = new Set(["A1","A2","A3","A4","A5","A6","TX"]);
 const HEX = /^#[a-fA-F0-9]{6}$/;
 const ID = /^[a-zA-Z0-9_-]{20,64}$/;
 const MAX_NOTES=100, MAX_NOTE_BYTES=8192, MAX_ANCHORS=20;
+const NOTE_ID="[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", MAX_REPLIES=30;
+const NOTE_WINDOW_MS=600000, NOTES_PER_WINDOW=10, REPLIES_PER_WINDOW=40, ARCHIVE_PAGE=100;
 const PAGES_ORIGIN="https://geostudio-share.pages.dev";
 const activeShare=(row,now=Date.now())=>row&&row.status==="active"&&(row.expires_at===null||row.expires_at>now);
 let keysCache = null, keysUntil = 0;
@@ -126,8 +128,15 @@ async function usage(env,uid){
           globalLimitBytes:GLOBAL_BYTES};
 }
 async function list(env,uid){
-  const {results}=await env.DB.prepare("SELECT id,name,created_at,expires_at,size_bytes,view_count,status,attributes,inventory FROM shares WHERE owner_uid=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();
-  return json({notesSupported:true,shares:results.map(r=>({id:r.id,name:r.name,createdAt:r.created_at,expiresAt:r.expires_at,bytes:r.size_bytes,views:r.view_count,status:r.status,attributes:!!r.attributes,inventory:!!r.inventory})),usage:await usage(env,uid)});
+  const {results}=await env.DB.prepare(
+    "SELECT s.id,s.name,s.created_at,s.expires_at,s.size_bytes,s.view_count,s.status,s.attributes,s.inventory, "+
+    "EXISTS(SELECT 1 FROM share_access_codes ac WHERE ac.share_id=s.id) AS protected, "+
+    "(SELECT COUNT(*) FROM share_notes n WHERE n.share_id=s.id) AS notes_count, "+
+    "(SELECT COUNT(*) FROM share_notes n LEFT JOIN share_note_seen seen ON seen.note_id=n.id "+
+      "WHERE n.share_id=s.id AND "+unreadClause+") AS unread_count "+
+    "FROM shares s WHERE s.owner_uid=? ORDER BY s.created_at DESC LIMIT 200"
+  ).bind(uid).all();
+  return json({notesSupported:true,codesSupported:true,archivesSupported:true,shares:results.map(r=>({id:r.id,name:r.name,createdAt:r.created_at,expiresAt:r.expires_at,bytes:r.size_bytes,views:r.view_count,status:r.status,attributes:!!r.attributes,inventory:!!r.inventory,protected:!!r.protected,notes:Number(r.notes_count),unread:Number(r.unread_count)})),usage:await usage(env,uid)});
 }
 async function publish(request,env,uid){
   const declared=Number(request.headers.get("content-length")||0);
@@ -137,6 +146,7 @@ async function publish(request,env,uid){
   let input;
   try{input=JSON.parse(raw);}catch(_){denied(400,"Nieprawidłowe dane publikacji.");}
   if(input?.allowNotes!==undefined&&typeof input.allowNotes!=="boolean")denied(400,"Nieprawidłowe ustawienie uwag.");
+  if(input?.protectShare!==undefined&&typeof input.protectShare!=="boolean")denied(400,"Nieprawidłowe ustawienie kodu dostępu.");
   if(!input||!input.snapshot||![1,7,30,0].includes(input.days))denied(400,"Wybierz ważność udostępnienia.");
   validateSnapshot(input.snapshot);
   const snapshot=JSON.stringify(input.snapshot),size=new TextEncoder().encode(snapshot).length;
@@ -148,6 +158,7 @@ async function publish(request,env,uid){
   const id=btoa(String.fromCharCode(...random)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"");
   const key="shares/"+uid+"/"+id+".json";
   const now=Date.now(),expiry=input.days?now+input.days*86400000:null;
+  const accessCode=input.protectShare===true?randomAccessCode():null;
   await env.MAPS.put(key,snapshot,{httpMetadata:{contentType:"application/json"}});
   try{
     // Atomic quota checks in the INSERT avoid concurrent uploads bypassing
@@ -161,17 +172,20 @@ async function publish(request,env,uid){
       .bind(id,uid,input.snapshot.name,now,expiry,size,
         input.snapshot.options.attributes?1:0,input.snapshot.options.inventory?1:0,
         uid,size,USER_BYTES,uid,now,MAX_ACTIVE,size,GLOBAL_BYTES);
-    const committed=input.allowNotes===true
-      ? (await env.DB.batch([insert,env.DB.prepare(
-          "INSERT INTO share_note_settings (share_id) SELECT id FROM shares WHERE id=? AND owner_uid=?"
-        ).bind(id,uid)]))[0]
-      : await insert.run();
+    const batch=[insert];
+    if(input.allowNotes===true)batch.push(env.DB.prepare(
+      "INSERT INTO share_note_settings (share_id) SELECT id FROM shares WHERE id=? AND owner_uid=?"
+    ).bind(id,uid));
+    if(accessCode)batch.push(env.DB.prepare(
+      "INSERT INTO share_access_codes (share_id,code_hash) SELECT id,? FROM shares WHERE id=? AND owner_uid=?"
+    ).bind(await hashGuest(accessCode),id,uid));
+    const committed=batch.length>1?(await env.DB.batch(batch))[0]:await insert.run();
     if(committed.meta?.changes!==1){
       await env.MAPS.delete(key);
       denied(409,"Brak miejsca na publikację. Usuń niepotrzebne udostępnienia.");
     }
   }catch(e){await env.MAPS.delete(key);throw e;}
-  return json({id,allowNotes:input.allowNotes===true,url:new URL("/s/"+id,request.url).href,bytes:size,expiresAt:expiry},201);
+  return json({id,allowNotes:input.allowNotes===true,...(accessCode?{accessCode}:{}),url:new URL("/s/"+id,request.url).href,bytes:size,expiresAt:expiry},201);
 }
 async function change(request,env,uid,id){
   const row=await env.DB.prepare("SELECT id,status,expires_at FROM shares WHERE id=? AND owner_uid=?").bind(id,uid).first();
@@ -182,17 +196,36 @@ async function change(request,env,uid,id){
     await env.DB.prepare("DELETE FROM shares WHERE id=? AND owner_uid=?").bind(id,uid).run();
     return json({deleted:true,id});
   }
-  let body;try{body=await request.json();}catch(_){denied(400,"Nieprawidłowa operacja.");}
+  const body=await noteBody(request);
   const mode=body?.action;
+  if(mode==="rename"){
+    const name=typeof body.name==="string"?body.name.trim():"";
+    if(!name||name.length>100||/[\u0000-\u001F]/.test(name))denied(400,"Nazwa powinna mieć od 1 do 100 znaków.");
+    const r=await env.DB.prepare("UPDATE shares SET name=? WHERE id=? AND owner_uid=? AND status!='deleting'")
+      .bind(name,id,uid).run();
+    if(r.meta?.changes!==1)denied(409,"Udostępnienie jest usuwane.");
+    return json({id,name});
+  }
+  if(mode==="rotate-code"){
+    if(!activeShare(row))denied(409,"Najpierw wznów aktywny link.");
+    const accessCode=randomAccessCode();
+    const res=await env.DB.prepare("INSERT INTO share_access_codes (share_id,code_hash) "+
+      "SELECT id,? FROM shares WHERE id=? AND owner_uid=? AND status='active' "+
+      "AND (expires_at IS NULL OR expires_at>?) ON CONFLICT(share_id) DO UPDATE SET code_hash=excluded.code_hash")
+      .bind(await hashGuest(accessCode),id,uid,Date.now()).run();
+    if(res.meta?.changes!==1)denied(409,"Udostępnienie jest nieaktywne.");
+    return json({id,accessCode});
+  }
   if(!["pause","resume"].includes(mode))denied(400,"Nieprawidłowa operacja.");
   if(row.status==="deleting"||mode==="resume"&&row.expires_at!==null&&row.expires_at<=Date.now())denied(409,"Link wygasł lub jest usuwany.");
   const changed=await env.DB.prepare("UPDATE shares SET status=? WHERE id=? AND owner_uid=? AND status!='deleting'").bind(mode==="pause"?"paused":"active",id,uid).run();
   if(changed.meta?.changes!==1)denied(409,"Udostępnienie jest usuwane.");
   return json({id,status:mode==="pause"?"paused":"active"});
 }
-async function publicMap(env,id,ctx){
+async function publicMap(request,env,id,ctx){
   const row=await publicShare(env,id);
   if(!activeShare(row))denied(410,"Link wygasł lub został usunięty.");
+  await verifyAccessCode(request,row);
   const object=await env.MAPS.get("shares/"+row.owner_uid+"/"+id+".json");
   if(!object)denied(410,"Mapa jest niedostępna.");
   ctx.waitUntil(env.DB.prepare("UPDATE shares SET view_count=view_count+1 WHERE id=?").bind(id).run().catch(()=>{}));
@@ -202,7 +235,8 @@ async function publicMap(env,id,ctx){
     "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"}});
 }
 async function publicShare(env,id){
-  return env.DB.prepare("SELECT owner_uid,expires_at,status,EXISTS(SELECT 1 FROM share_note_settings WHERE share_id=shares.id) AS notes_enabled FROM shares WHERE id=?").bind(id).first();
+  return env.DB.prepare("SELECT owner_uid,expires_at,status,EXISTS(SELECT 1 FROM share_note_settings WHERE share_id=shares.id) AS notes_enabled, "+
+    "(SELECT code_hash FROM share_access_codes WHERE share_id=shares.id) AS access_hash FROM shares WHERE id=?").bind(id).first();
 }
 
 async function noteBody(request){
@@ -248,13 +282,33 @@ function normalizeNote(input){
   denied(400,"Nieprawidłowe wskazanie na mapie.");
 }
 
-async function addNote(request,env,id){
+function requirePublicOrigin(request){
   const origin=request.headers.get("Origin");
   if(origin!==new URL(request.url).origin&&origin!==PAGES_ORIGIN)denied(403,"Nieprawidłowe źródło uwagi.");
+}
+const hashGuest=async token=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token))),
+  n=>n.toString(16).padStart(2,"0")).join("");
+function randomAccessCode(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+  n=>n.toString(16).padStart(2,"0")).join("");}
+async function verifyAccessCode(request,row){
+  if(!row.access_hash)return;
+  const code=request.headers.get("X-GeoStudio-Access-Code")||"";
+  if(!/^[a-f0-9]{32}$/.test(code)||await hashGuest(code)!==row.access_hash)
+    denied(403,"Wymagany poprawny kod dostępu do mapy.");
+}
+function randomGuestToken(){
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"");
+}
+async function addNote(request,env,id){
+  requirePublicOrigin(request);
   const note=normalizeNote(await noteBody(request));
   const row=await publicShare(env,id);
   if(!activeShare(row))denied(410,"Link wygasł lub został wyłączony.");
+  await verifyAccessCode(request,row);
   if(row.notes_enabled!==1)denied(403,"Autor mapy nie włączył uwag.");
+  const baseline=Date.now()-NOTE_WINDOW_MS;
+  const recent=await env.DB.prepare("SELECT COUNT(*) AS count FROM share_notes WHERE share_id=? AND created_at>=?").bind(id,baseline).first();
+  if(Number(recent.count)>=NOTES_PER_WINDOW)denied(429,"Limit nowych uwag na 10 minut osiągnięty. Spróbuj później.");
   const count=await env.DB.prepare("SELECT COUNT(*) AS count FROM share_notes WHERE share_id=?").bind(id).first();
   if(Number(count?.count)>=MAX_NOTES)denied(409,"Osiągnięto limit uwag dla tej mapy.");
   const object=await env.MAPS.get("shares/"+row.owner_uid+"/"+id+".json");
@@ -272,14 +326,19 @@ async function addNote(request,env,id){
     if(x<left||x>right||y<bottom||y>top)denied(400,"Pinezka musi leżeć w obszarze udostępnionej mapy.");
   }
   const createdAt=Date.now(), noteId=crypto.randomUUID();
-  const result=await env.DB.prepare(
+  const insert=env.DB.prepare(
     "INSERT INTO share_notes (id,share_id,author,note_text,anchor_json,created_at) "+
     "SELECT ?,s.id,?,?,?,? FROM shares s JOIN share_note_settings cfg ON cfg.share_id=s.id "+
     "WHERE s.id=? AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>?) "+
-    "AND (SELECT COUNT(*) FROM share_notes WHERE share_id=s.id) < ?"
-  ).bind(noteId,note.author,note.text,JSON.stringify(anchor),createdAt,id,createdAt,MAX_NOTES).run();
+    "AND (SELECT COUNT(*) FROM share_notes WHERE share_id=s.id) < ? "+
+    "AND (SELECT COUNT(*) FROM share_notes WHERE share_id=s.id AND created_at>=?) < ?"
+  ).bind(noteId,note.author,note.text,JSON.stringify(anchor),createdAt,id,createdAt,MAX_NOTES,baseline,NOTES_PER_WINDOW);
+  const guestKey=randomGuestToken();
+  const [result]=await env.DB.batch([insert,env.DB.prepare(
+    "INSERT INTO share_note_guest (note_id,token_hash) SELECT id,? FROM share_notes WHERE id=? AND share_id=?"
+  ).bind(await hashGuest(guestKey),noteId,id)]);
   if(result.meta?.changes!==1)denied(409,"Mapa przestała przyjmować uwagi lub osiągnęła ich limit.");
-  return json({id:noteId,createdAt},201);
+  return json({id:noteId,createdAt,guestKey},201);
 }
 async function ownerNotes(env,uid,id){
   const own=await env.DB.prepare("SELECT id FROM shares WHERE id=? AND owner_uid=? AND status!='deleting'").bind(id,uid).first();
@@ -291,6 +350,119 @@ async function ownerNotes(env,uid,id){
   ).bind(id,uid,MAX_NOTES).all();
   return json({notes:results.map(n=>({id:n.id,author:n.author,text:n.note_text,
     anchor:JSON.parse(n.anchor_json),createdAt:n.created_at}))});
+}
+
+const guestRevision="COALESCE((SELECT MAX(r.seq) FROM share_note_replies r WHERE r.note_id=n.id AND r.role='guest'),0)";
+const unreadClause=guestRevision+">COALESCE(seen.guest_seq,-1)";
+function noteView(n){
+  return {id:n.id,author:n.author,text:n.note_text,anchor:JSON.parse(n.anchor_json),createdAt:n.created_at};
+}
+async function notifications(env,uid){
+  const join=" FROM share_notes n JOIN shares s ON s.id=n.share_id LEFT JOIN share_note_seen seen ON seen.note_id=n.id "+
+    "WHERE s.owner_uid=? AND s.status!='deleting' AND "+unreadClause;
+  const count=await env.DB.prepare("SELECT COUNT(*) AS count"+join).bind(uid).first();
+  const {results}=await env.DB.prepare(
+    "SELECT n.id,n.share_id,s.name,n.author,n.created_at,"+guestRevision+" AS guest_seq, "+
+    "COALESCE((SELECT created_at FROM share_note_replies WHERE seq="+guestRevision+"),n.created_at) AS event_at"+
+    join+" ORDER BY event_at DESC,n.id LIMIT 40"
+  ).bind(uid).all();
+  return json({unread:Number(count.count),items:results.map(r=>({noteId:r.id,shareId:r.share_id,
+    mapName:r.name,author:r.author,createdAt:r.event_at,kind:r.guest_seq?"reply":"note"}))});
+}
+async function threadIdentity(request,env,shareId,noteId,role,uid){
+  if(role==="owner"){
+    const row=await env.DB.prepare("SELECT n.*,s.owner_uid,s.expires_at,s.status,"+guestRevision+" AS guest_seq "+
+      "FROM share_notes n JOIN shares s ON s.id=n.share_id WHERE s.id=? AND n.id=? AND s.owner_uid=? AND s.status!='deleting'")
+      .bind(shareId,noteId,uid).first();
+    if(!row)denied(404,"Nie znaleziono uwagi.");
+    return row;
+  }
+  const key=request.headers.get("X-GeoStudio-Thread-Key")||"";
+  if(!/^[A-Za-z0-9_-]{43}$/.test(key))denied(404,"Nie znaleziono wątku.");
+  const row=await env.DB.prepare(
+    "SELECT n.*,s.expires_at,s.status,(SELECT code_hash FROM share_access_codes WHERE share_id=s.id) AS access_hash "+
+    "FROM share_notes n JOIN shares s ON s.id=n.share_id "+
+    "JOIN share_note_guest g ON g.note_id=n.id WHERE s.id=? AND n.id=? AND g.token_hash=? AND s.status!='deleting'"
+  ).bind(shareId,noteId,await hashGuest(key)).first();
+  if(!row)denied(404,"Nie znaleziono wątku.");
+  if(!activeShare(row))denied(410,"Link jest wstrzymany, wygasł lub został usunięty.");
+  await verifyAccessCode(request,row);
+  return row;
+}
+async function threadRoute(request,env,shareId,noteId,role,uid,operation){
+  if(role==="guest"&&request.method==="POST")requirePublicOrigin(request);
+  const row=await threadIdentity(request,env,shareId,noteId,role,uid);
+  if(operation==="locate"){
+    const object=await env.MAPS.get("shares/"+row.owner_uid+"/"+shareId+".json");
+    if(!object)denied(410,"Opublikowana mapa nie jest dostępna.");
+    return json({snapshot:await object.json(),anchor:JSON.parse(row.anchor_json)});
+  }
+  if(operation==="seen"){
+    const input=await noteBody(request);
+    if(!input||Object.keys(input).length!==1||!Number.isSafeInteger(input.guestSeq)||input.guestSeq<0||
+       input.guestSeq>row.guest_seq)denied(400,"Nieprawidłowa wersja powiadomienia.");
+    // Accept only sequence numbers from this thread (or the initial note).
+    if(input.guestSeq!==0&&!await env.DB.prepare("SELECT seq FROM share_note_replies WHERE note_id=? AND role='guest' AND seq=?")
+       .bind(noteId,input.guestSeq).first())denied(400,"Nieprawidłowa wersja powiadomienia.");
+    await env.DB.prepare("INSERT INTO share_note_seen (note_id,guest_seq) SELECT id,? FROM share_notes WHERE id=? "+
+      "ON CONFLICT(note_id) DO UPDATE SET guest_seq=MAX(share_note_seen.guest_seq,excluded.guest_seq)")
+      .bind(input.guestSeq,noteId).run();
+    return json({read:true});
+  }
+  if(request.method==="POST"){
+    if(!activeShare(row))denied(410,"Wstrzymana lub wygasła publikacja nie przyjmuje odpowiedzi.");
+    if(role==="owner"&&!await env.DB.prepare("SELECT note_id FROM share_note_guest WHERE note_id=?").bind(noteId).first())
+      denied(409,"Ta uwaga powstała bez prywatnego linku do odpowiedzi.");
+    const input=await noteBody(request),reply=typeof input?.text==="string"?input.text.trim():"";
+    if(!input||Object.keys(input).length!==1||!reply||reply.length>1500||
+       /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(reply))denied(400,"Wpisz odpowiedź (do 1500 znaków).");
+    const now=Date.now();
+    const result=await env.DB.prepare(
+      "INSERT INTO share_note_replies (note_id,role,reply_text,created_at) "+
+      "SELECT n.id,?,?,? FROM share_notes n JOIN shares s ON s.id=n.share_id "+
+      "WHERE n.id=? AND s.id=? AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>?) "+
+      "AND (SELECT COUNT(*) FROM share_note_replies WHERE note_id=n.id) < ? "+
+      "AND (SELECT COUNT(*) FROM share_note_replies r JOIN share_notes n2 ON r.note_id=n2.id "+
+      "WHERE n2.share_id=s.id AND r.created_at>=?) < ?"
+    ).bind(role,reply,now,noteId,shareId,now,MAX_REPLIES,now-NOTE_WINDOW_MS,REPLIES_PER_WINDOW).run();
+    if(result.meta?.changes!==1)denied(409,"Nie można dodać odpowiedzi: limit wątku albo link stał się nieaktywny.");
+    return json({sent:true},201);
+  }
+  const {results}=await env.DB.prepare("SELECT seq,role,reply_text,created_at FROM share_note_replies WHERE note_id=? ORDER BY seq LIMIT ?")
+    .bind(noteId,MAX_REPLIES).all();
+  // Derive the revision from what this response actually contains.
+  const guestSeq=results.reduce((n,r)=>r.role==="guest"?Math.max(n,r.seq):n,0);
+  const hasGuest=role==="guest"||!!await env.DB.prepare("SELECT note_id FROM share_note_guest WHERE note_id=?").bind(noteId).first();
+  return json({note:noteView(row),guestSeq,canReply:hasGuest&&!!activeShare(row)&&results.length<MAX_REPLIES,
+    replies:results.map(r=>({role:r.role,text:r.reply_text,createdAt:r.created_at}))});
+}
+
+async function archiveShare(env,uid,id,url){
+  const parse=(key,fallback)=>{
+    const value=url.searchParams.get(key);
+    if(value===null)return fallback;
+    if(!/^(0|[1-9][0-9]{0,15})$/.test(value)||!Number.isSafeInteger(Number(value)))denied(400,"Nieprawidłowa strona eksportu.");
+    return Number(value);
+  };
+  if([...url.searchParams.keys()].some(k=>!["after","until"].includes(k)))denied(400,"Nieprawidłowa strona eksportu.");
+  const now=Date.now(),after=parse("after",0),until=parse("until",now-1);
+  if(until>now||until<now-900000||after>0&&!url.searchParams.has("until"))
+    denied(400,"Sesja eksportu wygasła. Zacznij ponownie.");
+  const row=await env.DB.prepare("SELECT id,name,status,created_at,expires_at FROM shares WHERE id=? AND owner_uid=? AND status!='deleting'")
+    .bind(id,uid).first();
+  if(!row)denied(404,"Nie znaleziono udostępnienia.");
+  const notes=after===0?(await env.DB.prepare(
+    "SELECT n.* FROM share_notes n JOIN shares s ON s.id=n.share_id WHERE s.id=? AND s.owner_uid=? "+
+    "AND s.status!='deleting' AND n.created_at<=? ORDER BY n.created_at,n.id LIMIT ?"
+  ).bind(id,uid,until,MAX_NOTES).all()).results.map(noteView):[];
+  const {results}=await env.DB.prepare(
+    "SELECT r.seq,r.note_id,r.role,r.reply_text,r.created_at FROM share_note_replies r "+
+    "JOIN share_notes n ON n.id=r.note_id JOIN shares s ON s.id=n.share_id WHERE s.id=? AND s.owner_uid=? "+
+    "AND s.status!='deleting' AND n.created_at<=? AND r.created_at<=? AND r.seq>? ORDER BY r.seq LIMIT ?"
+  ).bind(id,uid,until,until,after,ARCHIVE_PAGE+1).all();
+  const replies=results.slice(0,ARCHIVE_PAGE).map(r=>({sequence:r.seq,noteId:r.note_id,role:r.role,text:r.reply_text,createdAt:r.created_at}));
+  return json({share:{id:row.id,name:row.name,status:row.status,createdAt:row.created_at,expiresAt:row.expires_at},
+    asOf:until,notes,replies,next:results.length>ARCHIVE_PAGE?replies.at(-1).sequence:null});
 }
 const browserHeaders=new Headers({"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
  "X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff",
@@ -305,7 +477,7 @@ async function htmlAsset(request,env){
   return new Response(r.body,{status:200,headers});
 }
 async function cleanup(env){
-  const {results}=await env.DB.prepare("SELECT id,owner_uid FROM shares WHERE status='deleting' OR expires_at IS NOT NULL AND expires_at <= ? LIMIT 200").bind(Date.now()).all();
+  const {results}=await env.DB.prepare("SELECT id,owner_uid FROM shares WHERE status='deleting' OR expires_at IS NOT NULL AND expires_at <= ? LIMIT 20").bind(Date.now()).all();
   for(const row of results){
     try{
       await env.DB.prepare("UPDATE shares SET status='deleting' WHERE id=?").bind(row.id).run();
@@ -320,14 +492,29 @@ export default {
       if(!env.DB||!env.MAPS)denied(503,"Brak konfiguracji bazy i magazynu map.");
       const url=new URL(request.url),path=url.pathname,method=request.method;
       if(method==="GET"&&/^\/s\/[a-zA-Z0-9_-]{20,64}$/.test(path))return await htmlAsset(request,env);
+
+      if(path==="/api/shares/notifications"&&method==="GET")
+        return await notifications(env,await authenticate(request,env));
+      const thread=new RegExp("^/api/(public|shares)/([A-Za-z0-9_-]{20,64})/notes/("+NOTE_ID+")(?:/(seen|locate))?$").exec(path);
+      if(thread){
+        const [,scope,shareId,noteId,operation]=thread;
+        if(scope==="shares"&&((!operation&&["GET","POST"].includes(method))||
+            (operation==="locate"&&method==="GET")||(operation==="seen"&&method==="POST")))
+          return await threadRoute(request,env,shareId,noteId,"owner",await authenticate(request,env),operation);
+        if(scope==="public"&&!operation&&["GET","POST"].includes(method))
+          return await threadRoute(request,env,shareId,noteId,"guest",null,null);
+        denied(404,"Nie znaleziono strony.");
+      }
       const publicNote=/^\/api\/public\/([A-Za-z0-9_-]{20,64})\/notes$/.exec(path);
       if(publicNote&&method==="POST")return await addNote(request,env,publicNote[1]);
+      const archive=/^\/api\/shares\/([A-Za-z0-9_-]{20,64})\/archive$/.exec(path);
+      if(archive&&method==="GET")return await archiveShare(env,await authenticate(request,env),archive[1],url);
       const ownerNote=/^\/api\/shares\/([A-Za-z0-9_-]{20,64})\/notes$/.exec(path);
       if(ownerNote&&method==="GET")return await ownerNotes(env,await authenticate(request,env),ownerNote[1]);
       if(method==="GET"&&path.startsWith("/api/public/")){
         const id=path.slice("/api/public/".length);
         if(!ID.test(id))denied(404,"Nie znaleziono mapy.");
-        return await publicMap(env,id,ctx);
+        return await publicMap(request,env,id,ctx);
       }
       if(path==="/api/shares"&&(method==="GET"||method==="POST")){
         const uid=await authenticate(request,env);

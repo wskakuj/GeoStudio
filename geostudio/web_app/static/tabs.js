@@ -684,7 +684,9 @@
     const tab=$("share-source").value;
     if(!tab)throw Error("Wybierz otwartą mapę.");
     return {documentId:tab,includeAttributes:$("share-attributes").checked,
-      includeInventory:$("share-inventory").checked,allowNotes:!$("share-notes").disabled&&$("share-notes").checked,days:Number($("share-days").value)};
+      includeInventory:$("share-inventory").checked,includeOwnership:$("share-ownership").checked,
+      allowNotes:!$("share-notes").disabled&&$("share-notes").checked,
+      protectShare:!$("share-protect").disabled&&$("share-protect").checked,days:Number($("share-days").value)};
   }
   function shareFeedback(message,invalid=false){
     $("share-feedback").textContent=message;
@@ -703,10 +705,179 @@
     $("share-export").disabled=!select.value||shareBusy;
     $("share-publish").disabled=!select.value||!shareReady||shareBusy;
   }
+  const inbox=$("share-inbox");
+  const inboxBadge=$("share-inbox-badge");
+  const replyOptions=value=>({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value)});
+  const shareThreadPath=(shareId,noteId)=>"/api/share/"+encodeURIComponent(shareId)+"/notes/"+encodeURIComponent(noteId);
+  let inboxBusy=false, inboxEpoch=0;
+  async function refreshInbox(showErrors=false){
+    if(inboxBusy||!ready||!accessActive)return;
+    const list=$("share-inbox-list");
+    const epoch=++inboxEpoch;
+    inboxBusy=true;
+    try{
+      const data=await request("/api/share/notifications");
+      if(epoch!==inboxEpoch)return;
+      const count=Number(data.unread)||0;
+      inboxBadge.textContent=count>0?" ("+count+")":"";
+      if(!inbox.open)return;
+      list.replaceChildren();
+      if(!data.items?.length){list.textContent="Brak nieprzeczytanych uwag. Wcześniejsze uwagi są w Moich udostępnieniach.";return;}
+      if(count>data.items.length){
+        const info=document.createElement("p");
+        info.textContent="Pokazano "+data.items.length+" najnowszych z "+count+" powiadomień.";list.append(info);
+      }
+      for(const row of data.items){
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=(row.kind==="reply"?"Nowa odpowiedź":"Nowa uwaga")+" · "+row.mapName+" · "+shareDate(row.createdAt);
+        button.addEventListener("click",()=>showShareThread($("share-inbox-thread"),row.shareId,row.noteId));
+        list.append(button);
+      }
+    }catch(e){
+      if(epoch===inboxEpoch){inboxBadge.textContent="";if(showErrors&&inbox.open)list.textContent=e.message;}
+    }finally{inboxBusy=false;}
+  }
+  $("share-inbox-open").addEventListener("click",()=>{
+    if(!accessActive)return;
+    $("share-inbox-thread").hidden=true;
+    $("share-inbox-list").textContent="Wczytywanie…";
+    inbox.showModal();void refreshInbox(true);
+  });
+  $("share-inbox-close").addEventListener("click",()=>inbox.close());
+  $("share-inbox-refresh").addEventListener("click",()=>refreshInbox(true));
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshInbox();});
+
+  async function showShareThread(target,shareId,noteId){
+    target.hidden=false;
+    const key=Symbol("thread");
+    target._shareThread=key;
+    target.textContent="Wczytywanie wątku…";
+    const path=shareThreadPath(shareId,noteId);
+    try{
+      const data=await request(path);
+      if(target._shareThread!==key)return;
+      target.replaceChildren();
+      const heading=document.createElement("h3");
+      heading.textContent="Wątek uwagi";target.append(heading);
+      const appendMessage=(label,date,text)=>{
+        const entry=document.createElement("article"),hd=document.createElement("strong"),body=document.createElement("p");
+        hd.textContent=label+" · "+shareDate(date);body.textContent=text;
+        entry.append(hd,body);target.append(entry);
+      };
+      appendMessage(data.note.author+" (podpis odbiorcy)",data.note.createdAt,data.note.text);
+      for(const r of data.replies||[])appendMessage(r.role==="owner"?"Właściciel mapy":"Odbiorca",r.createdAt,r.text);
+      const locate=document.createElement("button"), message=document.createElement("p");
+      locate.type="button";locate.textContent="Pokaż miejsce uwagi";
+      locate.addEventListener("click",async()=>{
+        locate.disabled=true;
+        try{
+          const ids=[active,...tabs.keys()].filter(Boolean).slice(0,10);
+          const place=await request(path+"/locate?documents="+encodeURIComponent(ids.join(",")));
+          if(target._shareThread!==key)return;
+          const tab=tabs.get(place.editor?.documentId);
+          if(tab?.frame.contentWindow.GeoStudioDocument?.focusSharedNote(place.editor)){
+            if(inbox.open)inbox.close();
+            if(shareDialog.open)shareDialog.close();
+            select(place.editor.documentId);
+          }else await showPublishedMap(place.snapshot,place.anchor);
+        }catch(e){message.textContent=e.message;}
+        finally{locate.disabled=false;}
+      });
+      target.append(locate);
+      if(data.canReply){
+        const label=document.createElement("label"), input=document.createElement("textarea"), send=document.createElement("button");
+        label.textContent="Odpowiedź dla odbiorcy";input.maxLength=1500;input.rows=3;
+        label.append(input);send.type="button";send.textContent="Wyślij odpowiedź";
+        send.addEventListener("click",async()=>{
+          if(!input.value.trim())return;
+          send.disabled=true;
+          try{
+            await request(path,replyOptions({text:input.value}));
+            if(target._shareThread===key)await showShareThread(target,shareId,noteId);
+          }catch(e){message.textContent=e.message;}
+          finally{send.disabled=false;}
+        });
+        target.append(label,send);
+      }else message.textContent="Ten wątek jest tylko do odczytu.";
+      message.setAttribute("role","status");target.append(message);
+      try{
+        await request(path+"/seen",replyOptions({guestSeq:data.guestSeq}));
+        void refreshInbox();
+      }catch(e){if(target._shareThread===key)message.textContent=e.message;}
+    }catch(e){if(target._shareThread===key)target.textContent=e.message;}
+  }
+
+  async function showPublishedMap(snapshot,anchor){
+    const frame=$("share-viewer-frame"), dialog=$("share-viewer-dialog");
+    if(dialog.open)throw Error("Zamknij poprzedni podgląd mapy.");
+    const loaded=new Promise(resolve=>frame.addEventListener("load",resolve,{once:true}));
+    frame.src="/viewer.html";dialog.showModal();
+    await loaded;
+    frame.contentWindow.postMessage({type:"geostudio-local-share-preview",snapshot,anchor},"*");
+  }
+
+  function showAccessCode(code){
+    if(!/^[a-f0-9]{32}$/.test(code||""))return false;
+    $("share-access-result").hidden=false;
+    $("share-access-code").value=code;
+    $("share-access-code").focus();$("share-access-code").select();
+    return true;
+  }
+  $("share-copy-access").addEventListener("click",async()=>{
+    const field=$("share-access-code");
+    try{await navigator.clipboard.writeText(field.value);shareFeedback("Kod skopiowany. Przekaż go odbiorcy osobno.");}
+    catch(_){field.focus();field.select();shareFeedback("Skopiuj zaznaczony kod skrótem Ctrl+C.");}
+  });
+  const csvCell=value=>{
+    let text=String(value??"");
+    // Prevent Excel from interpreting exported comment text as a formula.
+    if(/^[\s\u0000-\u0020\uFEFF]*[=+\-@＝＋－＠]/.test(text))text="'"+text;
+    return '"'+text.replace(/"/g,'""')+'"';
+  };
+  async function downloadShareArchive(row,format){
+    let after=0,data=null,archive=null;
+    const url="/api/share/"+encodeURIComponent(row.id)+"/archive";
+    for(let n=0;n<31;n++){
+      data=await request(url+(after?"?after="+after+"&until="+archive.asOf:""));
+      if(!archive){
+        if(!Array.isArray(data.notes)||!Number.isSafeInteger(data.asOf))
+          throw Error("Serwer zwrócił nieprawidłowe archiwum.");
+        archive={format:"geostudio-share-archive-v1",asOf:data.asOf,share:data.share,notes:data.notes,replies:[]};
+      }
+      if(data.asOf!==archive.asOf||data.share?.id!==row.id||!Array.isArray(data.replies))
+        throw Error("Publikacja zmieniła się podczas eksportu.");
+      archive.replies.push(...data.replies);
+      if(data.next===null)break;
+      if(!Number.isSafeInteger(data.next)||data.next<=after)throw Error("Nieprawidłowy fragment archiwum.");
+      after=data.next;
+    }
+    if(!archive||data?.next!==null)throw Error("Eksport nie został ukończony. Spróbuj ponownie.");
+    let output=JSON.stringify(archive,null,2),mime="application/json;charset=utf-8";
+    if(format==="csv"){
+      const rows=[["Mapa","Identyfikator uwagi","Rodzaj","Podpis","Data UTC","Treść","Miejsce"]];
+      const labels=new Map();
+      for(const note of archive.notes){
+        labels.set(note.id,note.author);
+        const place=note.anchor?.kind==="pin"?"Pinezka: "+note.anchor.point?.join(", "):
+          (note.anchor?.items||[]).map(x=>x.code+" "+(x.label||("obiekt "+(x.index+1)))).join("; ");
+        rows.push([archive.share.name,note.id,"Uwaga",note.author,new Date(note.createdAt).toISOString(),note.text,place]);
+      }
+      for(const r of archive.replies)
+        rows.push([archive.share.name,r.noteId,"Odpowiedź",r.role==="owner"?"Właściciel":labels.get(r.noteId)||"Odbiorca",
+          new Date(r.createdAt).toISOString(),r.text,""]);
+      output="\uFEFF"+rows.map(line=>line.map(csvCell).join(";")).join("\r\n");
+      mime="text/csv;charset=utf-8";
+    }
+    const blob=new Blob([output],{type:mime}),object=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=object;link.download="GeoStudio-uwagi-"+row.id+"."+format;
+    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(object),1500);
+  }
   async function shareList(){
     const list=$("share-list");
     list.replaceChildren();
     $("share-notes").disabled=true;
+    $("share-protect").disabled=true;
     if(!shareReady){
       list.textContent="Aby zarządzać publikacjami, skonfiguruj usługę Cloudflare i zaloguj się online.";
       return;
@@ -715,6 +886,8 @@
       const data=await request("/api/share");
       $("share-notes").disabled=data.notesSupported!==true;
       if($("share-notes").disabled)$("share-notes").checked=false;
+      $("share-protect").disabled=data.codesSupported!==true;
+      if($("share-protect").disabled)$("share-protect").checked=false;
       const used=data.usage?.usedBytes||0,quota=data.usage?.quotaBytes||1;
       $("share-usage").textContent=shareBytes(used)+" / "+shareBytes(quota);
       $("share-space").value=Math.min(100,100*used/quota);
@@ -723,16 +896,20 @@
       if(!Array.isArray(data.shares)||!data.shares.length){
         list.textContent="Nie masz jeszcze udostępnionych map.";return;
       }
+      const filter=$("share-filter").value;
       for(const row of data.shares){
         if(!/^[A-Za-z0-9_-]{20,64}$/.test(row.id))continue;
         const expired=row.expiresAt&&Number(row.expiresAt)<=Date.now();
+        const current=expired?"expired":row.status;
+        if(filter!=="all"&&(filter==="unread"?!(row.unread>0):filter!==current))continue;
         const item=document.createElement("article");item.className="share-row";
         const title=document.createElement("strong");
         title.textContent=String(row.name||"Mapa").slice(0,100);
         const info=document.createElement("p");info.className="share-muted";
         const status=expired?"Wygasła":row.status==="paused"?"Wstrzymana":row.status==="deleting"?"Usuwana":"Aktywna";
         info.textContent=status+" · "+shareBytes(row.bytes)+" · odsłony: "+Number(row.views||0)+
-          " · ważność: "+shareDate(row.expiresAt);
+          " · ważność: "+shareDate(row.expiresAt)+" · uwagi: "+Number(row.notes||0)+
+          " · nowe: "+Number(row.unread||0)+(row.protected?" · chronione kodem":"");
         const actions=document.createElement("div");actions.className="share-row-actions";
         const button=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;
           b.addEventListener("click",fn);actions.append(b);return b;};
@@ -766,11 +943,42 @@
               anchor.textContent=note.anchor?.kind==="pin"
                 ?"Pinezka · "+note.anchor.point.map(n=>Number(n).toFixed(2)).join(", ")
                 :(note.anchor?.items||[]).map(f=>f.code+" · "+(f.label||"obiekt "+(f.index+1))).join("; ");
-              entry.append(heading,body,anchor);notes.append(entry);
+              const open=document.createElement("button"), thread=document.createElement("section");
+              open.type="button";open.textContent="Otwórz wątek";thread.hidden=true;
+              open.addEventListener("click",()=>showShareThread(thread,row.id,note.id));
+              entry.append(heading,body,anchor,open,thread);notes.append(entry);
             }
           }catch(e){notes.textContent="Nie udało się pobrać uwag: "+e.message;}
           finally{control.disabled=false;control.textContent="Odśwież uwagi";}
         });
+        if(row.status!=="deleting"&&data.codesSupported){
+          button("Zmień nazwę",async()=>{
+            const name=prompt("Nazwa w panelu udostępnień:",String(row.name||""));
+            if(!name?.trim())return;
+            try{await request("/api/share/"+encodeURIComponent(row.id),{method:"PATCH",
+              headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"rename",name})});
+              await shareList();
+            }catch(e){shareFeedback(e.message,true);}
+          });
+          if(!expired&&row.status==="active")button(row.protected?"Wygeneruj nowy kod":"Włącz kod",async()=>{
+            if(!confirm("Odbiorcy po tej zmianie będą potrzebować nowego kodu. Kontynuować?"))return;
+            try{
+              const response=await request("/api/share/"+encodeURIComponent(row.id),{method:"PATCH",
+                headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"rotate-code"})});
+              if(!showAccessCode(response.accessCode))throw Error("Nie udało się odczytać kodu. Wygeneruj kolejny.");
+              await shareList();
+            }catch(e){shareFeedback(e.message,true);}
+          });
+        }
+        if(row.status!=="deleting"&&data.archivesSupported&&Number(row.notes)>0){
+          for(const format of ["json","csv"])button("Eksport "+format.toUpperCase(),async event=>{
+            const control=event.currentTarget;control.disabled=true;
+            shareFeedback("Przygotowywanie archiwum…");
+            try{await downloadShareArchive(row,format);shareFeedback("Archiwum pobrane na komputer.");}
+            catch(e){shareFeedback(e.message,true);}
+            finally{control.disabled=false;}
+          });
+        }
         button("Usuń",async()=>{
           if(!confirm("Usunąć publikację "+String(row.name||"Mapa")+"? Link przestanie działać, a kopia i jej uwagi znikną z serwera. Oryginał MAP pozostanie na komputerze."))return;
           try{await request("/api/share/"+encodeURIComponent(row.id),{method:"DELETE"});
@@ -779,10 +987,14 @@
         }).classList.add("danger");
         item.append(title,info,actions,notes);list.append(item);
       }
+      if(!list.children.length)list.textContent="Brak publikacji pasujących do filtra.";
     }catch(e){list.textContent="Nie udało się pobrać publikacji: "+e.message;}
   }
   async function openShare(){
     if(!ready)return;
+    $("share-ownership").checked=false;
+    $("share-protect").checked=false;
+    $("share-access-result").hidden=true;$("share-access-code").value="";
     shareDialog.showModal();
     $("share-created").hidden=true;
     shareFeedback("");
@@ -801,6 +1013,8 @@
   $("share-close").addEventListener("click",()=>{if(!shareBusy)shareDialog.close();});
   shareDialog.addEventListener("cancel",event=>{if(shareBusy)event.preventDefault();});
   $("share-refresh").addEventListener("click",shareList);
+  $("share-filter").addEventListener("change",shareList);
+  shareDialog.addEventListener("close",()=>{$("share-access-code").value="";$("share-access-result").hidden=true;});
   $("share-viewer-close").addEventListener("click",()=>$("share-viewer-dialog").close());
   $("share-preview").addEventListener("click",async()=>{
     if(shareBusy)return;
@@ -840,7 +1054,8 @@
   $("share-publish").addEventListener("click",async()=>{
     if(shareBusy||!shareReady)return;
     const options=shareOptions();
-    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+". Bez możliwości edycji."+(options.allowNotes?" Każdy z linkiem może wysłać Ci uwagę.":"")))return;
+    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji."+(options.protectShare?" Do otwarcia będzie potrzebny kod.":"")
+      +(options.allowNotes?(options.protectShare?" Odbiorcy z kodem mogą wysłać Ci uwagę.":" Każdy z linkiem może wysłać Ci uwagę."):"")))return;
     shareBusy=true;shareSources();shareFeedback("Publikowanie mapy…");
     try{
       const result=await request("/api/share/publish",{method:"POST",
@@ -849,7 +1064,10 @@
       if(!/^[A-Za-z0-9_-]{20,64}$/.test(result.id))throw Error("Nieprawidłowy identyfikator publikacji.");
       $("share-created-link").value=shareLink(result.id);
       $("share-created").hidden=false;
-      if(options.allowNotes&&result.allowNotes!==true)
+      if(result.accessCode)showAccessCode(result.accessCode);
+      if(options.protectShare&&!result.accessCode)
+        shareFeedback("Publikacja powstała bez potwierdzonego kodu. Włącz kod przed wysłaniem linku.",true);
+      else if(options.allowNotes&&result.allowNotes!==true)
         shareFeedback("Mapa opublikowana, ale serwer nie potwierdził przyjmowania uwag.",true);
       else shareFeedback("Mapa opublikowana. "+shareBytes(result.bytes)+" w chmurze.");
       await shareList();
@@ -866,6 +1084,8 @@
       limit=result.limit||10;
       ready=true;
       await syncAccess();
+      void refreshInbox();
+      setInterval(()=>{if(!document.hidden)void refreshInbox();},90000);
       setInterval(syncAccess,3000);
       for(const id of result.documents)append(id);
       if(tabs.size)select([...tabs.keys()][0]);else await newTab();

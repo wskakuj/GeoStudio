@@ -20,6 +20,14 @@ from . import firebase_settings
 MAX_REPLY_BYTES = 2 * 1024 * 1024
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 SHARE_ID = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
+NOTE_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+ARCHIVE_PATH = re.compile(
+    r"/api/shares/[A-Za-z0-9_-]{20,64}/archive(?:\?after=[0-9]{1,16}&until=[0-9]{1,16})?"
+)
+THREAD_PATH = re.compile(
+    r"/api/shares/[A-Za-z0-9_-]{20,64}/notes/(?P<note>" + NOTE_ID.pattern
+    + r")(?P<operation>/seen|/locate)?"
+)
 
 
 class ShareError(ValueError):
@@ -51,9 +59,16 @@ def call_share(method: str, path: str, identity: str, payload=None) -> dict:
     base = share_base_url()
     if not base:
         raise ShareError("GeoStudio Share nie jest skonfigurowane w tej wersji programu.")
+    thread = THREAD_PATH.fullmatch(path)
+    thread_allowed = bool(thread and method in {
+        None: {"GET", "POST"}, "/seen": {"POST"}, "/locate": {"GET"},
+    }[thread["operation"]])
     if (method not in {"GET", "POST", "DELETE", "PATCH"}
             or not (re.fullmatch(r"/api/shares(?:/[A-Za-z0-9_-]{20,64})?", path)
-                    or method == "GET" and re.fullmatch(r"/api/shares/[A-Za-z0-9_-]{20,64}/notes", path))):
+                    or method == "GET" and (
+                        path == "/api/shares/notifications" or ARCHIVE_PATH.fullmatch(path)
+                        or re.fullmatch(r"/api/shares/[A-Za-z0-9_-]{20,64}/notes", path))
+                    or thread_allowed)):
         raise ShareError("Nieprawidłowa operacja udostępniania.")
     if not isinstance(identity, str) or not identity:
         raise ShareError("Zaloguj się do GeoStudio w trybie online.")
@@ -75,9 +90,11 @@ def call_share(method: str, path: str, identity: str, payload=None) -> dict:
             context = ssl.create_default_context()
         opener = urllib.request.build_opener(
             _NoRedirect(), urllib.request.HTTPSHandler(context=context))
+        limit = (MAX_UPLOAD_BYTES + 64 * 1024
+                 if thread and thread["operation"] == "/locate" else MAX_REPLY_BYTES)
         with opener.open(request, timeout=15) as result:
-            raw = result.read(MAX_REPLY_BYTES + 1)
-        if len(raw) > MAX_REPLY_BYTES:
+            raw = result.read(limit + 1)
+        if len(raw) > limit:
             raise ShareError("Odpowiedź usługi Share jest zbyt duża.")
         data = json.loads(raw)
         if not isinstance(data, dict):
@@ -94,7 +111,7 @@ def call_share(method: str, path: str, identity: str, payload=None) -> dict:
             raise ShareError("Sesja Firebase wymaga odświeżenia. Sprawdź połączenie z internetem.") from None
         if error.code == 403:
             raise ShareError("Konto nie ma uprawnień do tej publikacji.") from None
-        if error.code in (400, 409, 413):
+        if error.code in (400, 409, 410, 413, 429):
             raise ShareError(detail or "Nie udało się opublikować mapy.") from None
         if error.code == 404:
             raise ShareError("Nie znaleziono udostępnionej mapy.") from None
