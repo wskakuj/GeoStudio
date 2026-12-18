@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from math import isfinite
 from hashlib import sha256
 import json
@@ -56,9 +57,82 @@ def _published_fields(doc, obj, encoding):
     return {key: str(value)[:160] for key, value in values.items() if key in SAFE_FIELDS and value}
 
 
+def _crop_bounds(crop):
+    """Use a frame rounded inward to the public coordinate resolution."""
+    if (not isinstance(crop, dict) or set(crop) != {"bounds", "documentToken", "revision"}
+            or not isinstance(crop["documentToken"], str)
+            or not 1 <= len(crop["documentToken"]) <= 128
+            or type(crop["revision"]) is not int or crop["revision"] < 0
+            or not isinstance(crop["bounds"], list) or len(crop["bounds"]) != 4
+            or not all(type(v) in (float, int) and -1e12 <= v <= 1e12 for v in crop["bounds"])):
+        raise ValueError("Nieprawidłowy prostokąt udostępniania.")
+    grid = Decimal("0.0001")
+    bounds = [float(Decimal(str(value)).quantize(grid,
+                    rounding=ROUND_CEILING if i < 2 else ROUND_FLOOR))
+              for i, value in enumerate(crop["bounds"])]
+    if not bounds[0] < bounds[2] or not bounds[1] < bounds[3]:
+        raise ValueError("Prostokąt udostępniania jest zbyt mały lub odwrócony.")
+    return bounds
+
+
+def _components(shape, kind):
+    if shape.is_empty:
+        return
+    if shape.geom_type == kind:
+        yield shape
+    elif hasattr(shape, "geoms"):
+        for child in shape.geoms:
+            yield from _components(child, kind)
+
+
+def _cropped_geometry(obj, parts, frame, bounds):
+    """Clip in (east, south) coordinates; keep dimension and even/odd holes."""
+    from shapely import affinity
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.errors import GEOSException
+    from .geometry_6a import geometry_of
+
+    def coords(ring):
+        return [[min(bounds[2], max(bounds[0], round(x, 4))),
+                 min(bounds[3], max(bounds[1], round(y, 4)))] for x, y in ring]
+
+    try:
+        if obj.is_closed:
+            # geometry_of reconstructs holes and islands from native P records.
+            shape = geometry_of(obj)
+            clipped = affinity.affine_transform(shape, (0, 1, -1, 0, 0, 0)).intersection(frame)
+            rings = []
+            area = 0.
+            for poly in _components(clipped, "Polygon"):
+                exterior = coords(poly.exterior.coords)
+                holes = [coords(ring.coords) for ring in poly.interiors]
+                result = Polygon(exterior, holes)
+                if not result.is_valid or result.area <= 0:
+                    raise ValueError("Kontur zanika po zaokrągleniu.")
+                rings.extend([exterior, *holes])
+                area += result.area
+            return rings, round(area, 3)
+        output = []
+        for part in parts:
+            if len(part) == 1:
+                if frame.covers(Point(*part[0])):
+                    output.append(coords(part))
+            elif len(part) > 1:
+                clipped = LineString(part).intersection(frame)
+                for line in _components(clipped, "LineString"):
+                    segment = coords(line.coords)
+                    if any(pt != segment[0] for pt in segment[1:]):
+                        output.append(segment)
+        return output, None
+    except (GEOSException, ValueError) as err:
+        raise ValueError(
+            "Nie można bezpiecznie przyciąć obiektu przy granicy. Zmień prostokąt lub popraw geometrię mapy."
+        ) from err
+
+
 def build_snapshot(workspace, *, include_attributes: bool = True,
                    include_inventory: bool = False, include_ownership: bool = False, allowed_codes=None,
-                   attribute_encoding: str = "cp1250") -> bytes:
+                   attribute_encoding: str = "cp1250", crop=None) -> bytes:
     """Export a defensive allowlist of public map fields.
 
     Reads from the workspace under its lock: no edit history or original
@@ -69,10 +143,18 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
     codes = set(SAFE_CODES if allowed_codes is None else allowed_codes)
     if not codes or not codes.issubset(SAFE_CODES):
         raise ValueError("Nieobsługiwane kody mapy.")
+    bounds = _crop_bounds(crop) if crop is not None else None
+    frame = None
+    if bounds is not None:
+        from shapely.geometry import box
+        frame = box(*bounds)
     with workspace._lock:
         if workspace._doc is None or not workspace._meta.get("loaded"):
             raise ValueError("Najpierw otwórz mapę.")
-        if len(workspace._entries) > MAX_FEATURES:
+        if crop is not None and (crop["documentToken"] != workspace._document_token
+                                 or crop["revision"] != workspace._revision):
+            raise ValueError("Mapa zmieniła się od zaznaczenia. Zaznacz prostokąt ponownie.")
+        if crop is None and len(workspace._entries) > MAX_FEATURES:
             raise ValueError("Mapa jest zbyt duża do publikacji (limit 100 000 obiektów).")
         from .reconciliation import map_key, inventory_match
         # A map can contain repeated parcel numbers. Never match registry
@@ -90,10 +172,35 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
             obj = entry.obj
             if obj.code not in codes:
                 continue
-            geometry = [[[round(float(p.y), 4), round(-float(p.x), 4)]
-                         for p in ring] for ring in obj.display_parts if ring]
-            if not geometry:
+            whole = True
+            if bounds is not None:
+                left, top, right, bottom = entry.bbox
+                if right < bounds[0] or left > bounds[2] or bottom < bounds[1] or top > bounds[3]:
+                    continue
+                whole = bounds[0] <= left <= right <= bounds[2] and bounds[1] <= top <= bottom <= bounds[3]
+            parts = [[(float(p.y), -float(p.x)) for p in ring]
+                     for ring in obj.display_parts if ring]
+            if not parts:
                 continue
+            area = round(float(obj.area_m2), 3) if obj.is_closed else None
+            if whole:
+                geometry = [[[round(x, 4), round(y, 4)] for x, y in ring] for ring in parts]
+            else:
+                geometry, area = _cropped_geometry(obj, parts, frame, bounds)
+                if not geometry:
+                    continue
+            fields = _published_fields(workspace._doc, obj, attribute_encoding) if include_attributes else {}
+            if frame is not None and not whole and not obj.is_closed and obj.code == "6900" and fields.get("TX", "").strip():
+                # 6900 text belongs at the original mean, not at a new position
+                # computed from the portion of its baseline that survived clipping.
+                points = [pt for ring in parts for pt in ring]
+                x = sum(pt[0] for pt in points) / len(points)
+                y = sum(pt[1] for pt in points) / len(points)
+                if not (bounds[0] <= x <= bounds[2] and bounds[1] <= y <= bounds[3]):
+                    continue
+                geometry = [[[round(x, 4), round(y, 4)]]]
+            if bounds is not None and (len(geometry) > 128 or any(len(ring) > 100_000 for ring in geometry)):
+                raise ValueError("Wycinek ma zbyt złożony obrys. Wybierz mniejszy prostokąt.")
             style = workspace._style(entry)
             clean_style = {
                 "stroke": style["stroke"] if SAFE_HEX.fullmatch(style["stroke"]) else "#526276",
@@ -105,7 +212,7 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
             if obj.code == "5216" and obj.is_closed and entry.fid in ownership_fids:
                 clean_style.update(fill="#E00000", opacity=1.0)
             registry = None
-            if include_inventory and obj.code == "5216":
+            if include_inventory and whole and obj.code == "5216":
                 key = map_key(obj)
                 if key[1] and parcel_counts[key] == 1:
                     record, _ = inventory_match(key, entries, scopes, entry_scopes)
@@ -120,14 +227,19 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
                 "closed": bool(obj.is_closed),
                 "geometry": geometry,
                 "style": clean_style,
-                "areaM2": round(float(obj.area_m2), 3) if obj.is_closed else None,
-                "fields": (_published_fields(workspace._doc, obj, attribute_encoding)
-                           if include_attributes else {}),
+                "areaM2": area,
+                "fields": fields,
             }
             if registry is not None:
                 item["registry"] = registry
             result.append(item)
-        bounds = [round(float(x), 4) for x in workspace._meta["bounds"]]
+        if bounds is not None:
+            if not result:
+                raise ValueError("W prostokącie nie ma obiektów do udostępnienia.")
+            if len(result) > MAX_FEATURES or sum(len(ring) for item in result for ring in item["geometry"]) > 400_000:
+                raise ValueError("Wycinek jest zbyt duży do publikacji. Wybierz mniejszy prostokąt.")
+        else:
+            bounds = [round(float(x), 4) for x in workspace._meta["bounds"]]
         name = str(workspace._meta["name"]).rsplit(".", 1)[0][:100]
         payload = {"format": "geostudio-share-v1", "name": name,
                    "bounds": bounds, "features": result,
