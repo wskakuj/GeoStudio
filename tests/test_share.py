@@ -122,7 +122,7 @@ def test_share_ui_and_worker_are_separate_from_local_editor():
     html = (root / "geostudio/web_app/static/tabs.html").read_text(encoding="utf-8")
     script = (root / "geostudio/web_app/static/tabs.js").read_text(encoding="utf-8")
     worker = (root / "share/cloudflare/worker.mjs").read_text(encoding="utf-8")
-    viewer = (root / "share/public/viewer.html").read_text(encoding="utf-8")
+    viewer = (root / "geostudio/web_app/static/share/viewer.html").read_text(encoding="utf-8")
     for identifier in ("share-open", "share-dialog", "share-source", "share-list",
                        "share-space", "share-publish", "share-inventory", "share-refresh"):
         assert 'id="' + identifier + '"' in html
