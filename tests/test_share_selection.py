@@ -129,3 +129,44 @@ assert.equal(app.hitTest(41,24),null);
 """
     result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_viewer_pointer_gestures_keep_anchor_and_never_tap_after_pinch():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js unavailable")
+    path = Path(__file__).resolve().parents[1] / "geostudio/web_app/static/share/viewer.js"
+    script = r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const code=fs.readFileSync(process.argv[1],"utf8");
+const logic=code.slice(code.indexOf("const pointers=new Map()"),code.indexOf('window.addEventListener("keydown"'));
+const handlers={},taps=[];
+const canvas={
+ getBoundingClientRect:()=>({left:0,top:0}),
+ setPointerCapture(){},addEventListener:(type,fn)=>{handlers[type]=fn;}
+};
+const app=new Function("canvas","taps",`
+ let ox=0,oy=0,scale=1,pinMode=false;
+ const draw=()=>{},inspect=i=>taps.push(i),hitTest=()=>1;
+ const $=()=>({checked:false}),mobileLayout={matches:false};
+ `+logic+`
+ return {state:()=>[ox,oy,scale],size:()=>pointers.size};
+`)(canvas,taps);
+const e=(pointerId,clientX,clientY)=>({pointerId,clientX,clientY,pointerType:"touch"});
+handlers.pointerdown(e(1,40,50));
+handlers.pointerdown(e(2,60,50));
+handlers.pointermove(e(1,30,50));handlers.pointermove(e(2,70,50));
+assert.deepEqual(app.state(),[-50,-50,2]); // world (50,50) is still at screen (50,50)
+handlers.pointerup(e(2,70,50));
+handlers.pointermove(e(1,34,55));
+assert.deepEqual(app.state(),[-46,-45,2]); // one finger remains, with no jump
+handlers.pointerup(e(1,34,55));
+assert.deepEqual(taps,[]);
+assert.equal(app.size(),0);
+handlers.pointerdown(e(3,10,10));handlers.pointermove(e(3,12,10));handlers.pointerup(e(3,12,10));
+assert.deepEqual(taps,[1]);
+handlers.pointerdown(e(4,10,10));handlers.pointercancel(e(4,10,10));
+handlers.pointerup(e(4,10,10));assert.deepEqual(taps,[1]);
+"""
+    result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
