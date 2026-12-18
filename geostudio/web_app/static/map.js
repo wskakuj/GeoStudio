@@ -79,7 +79,7 @@
     compartmentA1Preview:null,compartmentA1Message:"",compartmentA1Busy:false,
     snapEnabled: true, sharedNodes: false, vertexDrag: null,
     hoverInsert: null, selectedVertex: null, mapEPSG:"",
-    blockRectPicking:false,blockRectDrag:null
+    blockRectPicking:false,blockRectDrag:null,shareAreaPick:null
   };
   let activeTrace=null;
   let quickPopup=null,quickSession=null,quickEpoch=0;
@@ -236,10 +236,9 @@
       updateEditState(state.edit);requestDraw();
     }
   },4000);
-  let shareAreaPick=null;
   function updateEditState(status) {
     if(!status)return;
-    if(shareAreaPick&&(shareAreaPick.documentToken!==status.documentToken||shareAreaPick.revision!==status.revision)){
+    if(state.shareAreaPick&&(state.shareAreaPick.documentToken!==status.documentToken||state.shareAreaPick.revision!==status.revision)){
       finishExportAreaSelection(true);
     }
     // Cached viewport geometry is scoped to an edit revision.
@@ -8115,7 +8114,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.exportAreaPicking=true;
     state.exportAreaDrag=null;
     canvas.style.cursor="var(--gs-crosshair)";
-    inform(shareAreaPick
+    inform(state.shareAreaPick
       ?"Przytrzymaj mysz i narysuj prostokąt udostępniania. Esc — anuluj."
       :"Przytrzymaj mysz i narysuj prostokąt eksportu. Esc — anuluj.");
     requestDraw();
@@ -8125,7 +8124,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
        editorStatus().busy||editorStatus().unfinished)
       return Promise.reject(Error("Zakończ bieżącą operację na mapie przed zaznaczeniem wycinka."));
     return new Promise(resolve=>{
-      shareAreaPick={resolve,previous,documentToken:state.edit.documentToken,revision:state.edit.revision};
+      state.shareAreaPick={resolve,previous,documentToken:state.edit.documentToken,revision:state.edit.revision};
       startAreaSelection();
     });
   }
@@ -8134,9 +8133,9 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     state.exportAreaDrag=null;
     canvas.style.cursor="";
     if(cancel)inform("Anulowano wybieranie prostokąta.");
-    if(shareAreaPick){
-      const {resolve,documentToken,revision}=shareAreaPick;
-      shareAreaPick=null;
+    if(state.shareAreaPick){
+      const {resolve,documentToken,revision}=state.shareAreaPick;
+      state.shareAreaPick=null;
       resolve(cancel?null:{bounds:rect,documentToken,revision});
     }else{
       openLayoutDialog(true);
@@ -8147,7 +8146,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     // Only a temporary screen overlay while picking. Export bounds are
     // retained for the dialog but never obscure the editable map.
     if(!state.meta||!state.exportAreaPicking)return;
-    let b=shareAreaPick?shareAreaPick.previous:state.exportAreaBounds;
+    let b=state.shareAreaPick?state.shareAreaPick.previous:state.exportAreaBounds;
     if(state.exportAreaPicking&&state.exportAreaDrag){
       const d=state.exportAreaDrag;
       b=[Math.min(d.start.x,d.end.x),Math.min(d.start.y,d.end.y),
@@ -8207,7 +8206,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
         state.exportAreaDrag=null;
         inform("Zaznacz obszar wewnątrz mapy.",true);requestDraw();return;
       }
-      if(!shareAreaPick){
+      if(!state.shareAreaPick){
         state.exportAreaBounds=rect;
         $("layout-scope").value="rect";
       }
@@ -12510,7 +12509,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
       status:editorStatus,openPicker:chooseMapHere,saveCopy:downloadMapCopy,
       setShortcuts:applyShortcutBindings,
       clearSharedNote,chooseShareArea,
-      cancelShareArea:()=>{if(shareAreaPick)finishExportAreaSelection(true);},
+      cancelShareArea:()=>{if(state.shareAreaPick)finishExportAreaSelection(true);},
       focusSharedNote:(target,marker,note)=>{
         if(!state.meta||!state.edit||state.edit.documentToken!==target?.documentToken||
            state.edit.revision!==target.revision||!Array.isArray(target.extent)||
