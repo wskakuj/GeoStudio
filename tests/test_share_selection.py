@@ -82,3 +82,50 @@ for(const invalid of ["__proto__",5216])assert.throws(()=>ctx.validate({
 """
     result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_viewer_compartment_caption_replaces_native_baseline():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js unavailable")
+    path = Path(__file__).resolve().parents[1] / "geostudio/web_app/static/share/viewer.js"
+    script = r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const code=fs.readFileSync(process.argv[1],"utf8");
+const logic=code.slice(code.indexOf("function compartmentCaption("),code.indexOf("function validate("));
+const drawing=code.slice(code.indexOf("function path("),code.indexOf("function renderLayers("));
+const picking=code.slice(code.indexOf("function hitTest("),code.indexOf("function locationNote("));
+const events=[];
+const ctx=new Proxy({}, {get(o,key) {return o[key]??((...args)=>{
+ events.push([key,...args]);if(key==="measureText")return {width:24};
+});}});
+const visible=new Set(["Numery oddziałów","Linia obrębu"]),selection=new Set([0]);
+const search={value:""};
+const app=new Function("ctx","visible","selection","$",logic+drawing+picking+`
+ const point=p=>p, canvas={width:200,clientWidth:200,clientHeight:100};
+ const focusPin=null,pins=[];
+ const raw=[
+  {code:"6900",fields:{TX:" 17a "},geometry:[[[10,20],[70,20]]],layer:"Numery oddziałów"},
+  {code:"6900",fields:{},geometry:[[[15,60],[75,60]]],layer:"Numery oddziałów"},
+  {code:"5214",fields:{},geometry:[[[30,80],[90,80]]],layer:"Linia obrębu"}
+ ];
+ const features=raw.map(f=>({...f,closed:false,areaM2:null,style:{stroke:"#000000",strokeWidth:1,dash:[]},
+   caption:compartmentCaption(f.code,f.fields,f.geometry)}));
+ return {draw,hitTest,features};
+`)(ctx,visible,selection,()=>search);
+app.draw();
+assert.deepEqual(app.features[0].caption,{text:"17a",anchor:[40,20]});
+assert.deepEqual(events.filter(x=>x[0]==="fillText"),[["fillText","17a",40,20,140]]);
+assert.deepEqual(events.filter(x=>x[0]==="moveTo"),[["moveTo",15,60],["moveTo",30,80]]);
+assert.equal(app.hitTest(41,24),0);
+assert.equal(app.hitTest(12,20),null); // transparent old baseline is not clickable
+assert.equal(app.hitTest(50,60),1);
+search.value="brak";
+assert.equal(app.hitTest(41,24),null);
+search.value="";
+visible.delete("Numery oddziałów");events.length=0;app.draw();
+assert.equal(events.some(x=>x[0]==="fillText"),false);
+assert.equal(app.hitTest(41,24),null);
+"""
+    result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr

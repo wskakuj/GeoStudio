@@ -32,13 +32,22 @@ function layerForFeature(code,fields){
     /^Ls(?:[IVX]+[a-d]?)?$/i.test(fields[key].replace(/\s+/g,""))))return "Użytki Leśne";
  return name;
 }
+// A GEO-MAP 6900 with TX is text; its points are placement geometry, not an outline.
+function compartmentCaption(code,fields,geometry){
+ if(code!=="6900"||typeof fields.TX!=="string")return null;
+ const text=fields.TX.trim().slice(0,40);
+ if(!text)return null;
+ let x=0,y=0,n=0;
+ for(const part of geometry)for(const p of part){x+=p[0];y+=p[1];n++;}
+ return n?{text,anchor:[x/n,y/n]}:null;
+}
 function validate(input){
  if(!input||input.format!=="geostudio-share-v1"||!Array.isArray(input.features)||input.features.length>100000||!Array.isArray(input.bounds)||input.bounds.length!==4)throw Error("Nieprawidłowy plik GeoStudio Share.");
  const safe=[];
  for(const raw of input.features){
   if(typeof raw?.code!=="string"||!Object.hasOwn(layerByCode,raw.code)||!Array.isArray(raw.geometry)||raw.geometry.length>128||!raw.geometry.every(r=>Array.isArray(r)&&r.length<=100000&&r.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))throw Error("Nieprawidłowa geometria.");
   const s=raw.style||{},fields=raw.fields&&typeof raw.fields==="object"?raw.fields:{};
-  safe.push({code:raw.code,closed:raw.closed===true,geometry:raw.geometry,fields,layer:layerForFeature(raw.code,fields),registry:raw.registry&&typeof raw.registry==="object"?raw.registry:null,style:{stroke:/^#[0-9a-f]{6}$/i.test(s.stroke)?s.stroke:"#586b7f",fill:/^#[0-9a-f]{6}$/i.test(s.fill)?s.fill:null,opacity:Number.isFinite(s.opacity)?Math.max(0,Math.min(1,s.opacity)):0,strokeWidth:Number.isFinite(s.strokeWidth)?Math.max(.5,Math.min(8,s.strokeWidth)):1,dash:Array.isArray(s.dash)?s.dash.slice(0,8).filter(x=>Number.isFinite(x)&&x>0):[]},areaM2:Number.isFinite(raw.areaM2)?raw.areaM2:null});
+  safe.push({code:raw.code,closed:raw.closed===true,geometry:raw.geometry,fields,caption:compartmentCaption(raw.code,fields,raw.geometry),layer:layerForFeature(raw.code,fields),registry:raw.registry&&typeof raw.registry==="object"?raw.registry:null,style:{stroke:/^#[0-9a-f]{6}$/i.test(s.stroke)?s.stroke:"#586b7f",fill:/^#[0-9a-f]{6}$/i.test(s.fill)?s.fill:null,opacity:Number.isFinite(s.opacity)?Math.max(0,Math.min(1,s.opacity)):0,strokeWidth:Number.isFinite(s.strokeWidth)?Math.max(.5,Math.min(8,s.strokeWidth)):1,dash:Array.isArray(s.dash)?s.dash.slice(0,8).filter(x=>Number.isFinite(x)&&x>0):[]},areaM2:Number.isFinite(raw.areaM2)?raw.areaM2:null});
  }
  if(!input.bounds.every(Number.isFinite))throw Error("Nieprawidłowy obszar mapy.");
  return safe;
@@ -47,12 +56,30 @@ function resize(){const rect=canvas.getBoundingClientRect(),dpr=Math.min(2,windo
 function point(p){return [p[0]*scale+ox,p[1]*scale+oy];}
 function fit(){if(!data)return;const [w,s,e,n]=data.bounds,width=canvas.clientWidth,height=canvas.clientHeight;if(!width||!height)return;scale=Math.min((width-80)/Math.max(e-w,.001),(height-80)/Math.max(n-s,.001));scale=Math.max(.0000001,scale);ox=width/2-(w+e)/2*scale;oy=height/2-(s+n)/2*scale;draw();}
 function path(feature){ctx.beginPath();for(const ring of feature.geometry){ring.forEach((p,i)=>{const [x,y]=point(p);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});if(feature.closed)ctx.closePath();}}
+const compartmentFont="bold 19px Times New Roman, serif";
+const compartmentMaxWidth=140;
+function drawCompartmentCaptions(captions){
+ if(!captions.length)return;
+ ctx.save();
+ ctx.font=compartmentFont;ctx.textAlign="center";ctx.textBaseline="middle";
+ ctx.lineJoin="round";ctx.lineWidth=4;ctx.strokeStyle="#fff";
+ for(const [idx,caption] of captions){
+   const [x,y]=point(caption.anchor);
+   if(x<-compartmentMaxWidth/2||x>canvas.clientWidth+compartmentMaxWidth/2||
+      y<-16||y>canvas.clientHeight+16)continue;
+   ctx.fillStyle=selection.has(idx)?"#a84c00":"#111111";
+   ctx.strokeText(caption.text,x,y,compartmentMaxWidth);
+   ctx.fillText(caption.text,x,y,compartmentMaxWidth);
+ }
+ ctx.restore();
+}
 function draw(){
  if(!canvas.width)return;ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,canvas.clientWidth,canvas.clientHeight);
- const search=$("search").value.trim().toLocaleLowerCase("pl-PL");
+ const search=$("search").value.trim().toLocaleLowerCase("pl-PL"),captions=[];
  for(const [idx,f] of features.entries()){
   if(!visible.has(f.layer))continue;
   const match=!search||Object.values(f.fields).some(v=>String(v).toLocaleLowerCase("pl-PL").includes(search));
+  if(f.caption){if(match)captions.push([idx,f.caption]);continue;}
   ctx.globalAlpha=search&&!match?.16:1;path(f);
   if(f.closed&&f.style.fill&&f.style.opacity>0){ctx.fillStyle=f.style.fill;ctx.globalAlpha=(search&&!match?.12:1)*f.style.opacity;ctx.fill("evenodd");ctx.globalAlpha=search&&!match?.16:1;}
   ctx.strokeStyle=f.style.stroke;ctx.lineWidth=f.style.strokeWidth;
@@ -72,10 +99,11 @@ function draw(){
  }
  ctx.globalAlpha=1;
  for(const index of selection){
-  const f=features[index];if(!f||!visible.has(f.layer))continue;path(f);ctx.setLineDash([]);
+  const f=features[index];if(!f||!visible.has(f.layer)||f.caption)continue;path(f);ctx.setLineDash([]);
   if(f.closed){ctx.fillStyle="rgba(255,183,0,.24)";ctx.fill("evenodd");}
   ctx.strokeStyle="#e78a17";ctx.lineWidth=3;ctx.stroke();
  }
+ drawCompartmentCaptions(captions);
  if(focusPin){
    const [x,y]=point(focusPin);ctx.beginPath();ctx.arc(x,y,11,0,Math.PI*2);
    ctx.fillStyle="#a21caf";ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();
@@ -108,6 +136,17 @@ function hitTest(x,y){
  let edge=null, distance=7, inside=null, area=Infinity;
  for(let i=features.length-1;i>=0;i--){
   const f=features[i];if(!visible.has(f.layer))continue;
+  if(f.caption){
+    const search=$("search").value.trim().toLocaleLowerCase("pl-PL");
+    if(search&&!Object.values(f.fields).some(v=>String(v).toLocaleLowerCase("pl-PL").includes(search)))continue;
+    const [lx,ly]=point(f.caption.anchor);
+    if(Math.abs(y-ly)>13||Math.abs(x-lx)>compartmentMaxWidth/2+3)continue;
+    ctx.save();ctx.font=compartmentFont;
+    const half=Math.min(compartmentMaxWidth,ctx.measureText(f.caption.text).width)/2+3;
+    ctx.restore();
+    if(Math.abs(x-lx)<=half)return i;
+    continue;
+  }
   let contains=false;
   for(const ring of f.geometry){
    for(let j=0;j<ring.length;j++){
