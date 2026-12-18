@@ -2,11 +2,19 @@
 const origin = "https://geostudio-share.nie-pyszcz.workers.dev";
 export async function onRequest({request}) {
   const path = new URL(request.url).pathname;
-  if (request.method !== "GET") return new Response("Method not allowed", {status:405});
-  if (!/^\/(?:s\/[A-Za-z0-9_-]{20,64}|api\/public\/[A-Za-z0-9_-]{20,64}|viewer\.(?:js|css)|s\/viewer\.(?:js|css)|health)$/.test(path))
+  const isNote = /^\/api\/public\/[A-Za-z0-9_-]{20,64}\/notes$/.test(path);
+  const postNote = isNote && request.method === "POST";
+  if (request.method !== "GET" && !postNote) return new Response("Method not allowed", {status:405});
+  if (postNote && request.headers.get("Origin") !== new URL(request.url).origin)
+    return new Response("Forbidden", {status:403});
+  if (!postNote && !/^\/(?:s\/[A-Za-z0-9_-]{20,64}|api\/public\/[A-Za-z0-9_-]{20,64}|viewer\.(?:js|css)|s\/viewer\.(?:js|css)|health)$/.test(path))
     return new Response("Not found", {status:404});
   try {
-    const upstream = await fetch(origin + path, {redirect:"manual"});
+    // Forward only the bounded public note request. Never pass cookies or Authorization.
+    const init = postNote ? {method:"POST",body:request.body,duplex:"half",
+      headers:{"Content-Type":request.headers.get("Content-Type")||"",
+        "Origin":new URL(request.url).origin}} : {};
+    const upstream = await fetch(origin + path, {...init,redirect:"manual"});
     if (upstream.status >= 300 && upstream.status < 400) return new Response("Unavailable", {status:502});
     const headers = new Headers(upstream.headers);
     headers.delete("set-cookie");
