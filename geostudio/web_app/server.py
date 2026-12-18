@@ -536,10 +536,11 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     async def share_config():
         from .share_client import share_base_url, ShareError
         try:
-            configured = bool(share_base_url())
+            url = share_base_url()
         except ShareError:
-            configured = False
-        return {"configured": configured,
+            url = ""
+        configured = bool(url)
+        return {"configured": configured, "baseUrl": url,
                 "message": ("GeoStudio Share jest gotowe do publikacji."
                             if configured else
                             "Cloudflare Share nie jest skonfigurowane w tej wersji programu.")}
@@ -556,7 +557,10 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     @app.post("/api/share/preview")
     async def share_preview(request: Request):
         from .share_snapshot import build_snapshot
-        data = share_options(json.loads(await receive(request, 4096)))
+        try:
+            data = share_options(json.loads(await receive(request, 4096)))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, "Nieprawidłowe ustawienia podglądu.") from exc
         ws = share_workspace(data.get("documentId"))
         try:
             content = await run_in_threadpool(
