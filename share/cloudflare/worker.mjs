@@ -246,3 +246,6 @@ export default {
   },
   async scheduled(_event,env,_ctx){await cleanup(env);}
 };
+
+// Unit-test access only; never exposed as an HTTP route.
+export const testInternals = Object.freeze({validateSnapshot});
