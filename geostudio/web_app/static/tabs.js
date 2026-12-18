@@ -766,7 +766,7 @@
     try{
       const state=await request("/api/share/config");
       shareReady=!!state.configured;
-      shareOrigin=state.baseUrl||"";
+      shareOrigin=state.baseUrl==="https://geostudio-share.nie-pyszcz.workers.dev"?"https://geostudio-share.pages.dev":(state.baseUrl||"");
       if(!shareReady)shareFeedback(state.message+" Możesz pobrać lokalny podgląd JSON.");
     }catch(e){shareReady=false;shareFeedback(e.message,true);}
     shareSources();
