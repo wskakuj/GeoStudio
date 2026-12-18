@@ -12,7 +12,7 @@ from geostudio.web_app.update_manifest import public_key
 
 
 def render_config(project_id, api_key, offline_url="", offline_public_key="", admin_url="", *,
-                  require_full=False, update_public_key="", require_updates=False):
+                  require_full=False, update_public_key="", require_updates=False, share_url=""):
     config = FirebaseConfig(project_id.strip(), api_key.strip(),
                             offline_url.strip(), offline_public_key.strip(), admin_url.strip())
     if require_full:
@@ -25,12 +25,23 @@ def render_config(project_id, api_key, offline_url="", offline_public_key="", ad
             public_key(update_public_key)
         except ValueError:
             raise AuthError("Nieprawidłowy klucz publiczny aktualizatora.") from None
+    share_url = share_url.strip()
+    if share_url:
+        from urllib.parse import urlsplit
+        target = urlsplit(share_url)
+        if (target.scheme != "https" or not target.hostname
+                or not target.hostname.endswith(".workers.dev")
+                or target.hostname == "workers.dev"
+                or target.username or target.password or target.query or target.fragment
+                or target.port not in (None, 443) or target.path not in ("", "/")):
+            raise AuthError("Nieprawidłowy adres GeoStudio Share.")
     return ("# Generated for this build only. Do not commit.\n"
             f"PROJECT_ID = {config.project_id!r}\n"
             f"WEB_API_KEY = {config.api_key!r}\n"
             f"OFFLINE_URL = {config.offline_url!r}\n"
             f"OFFLINE_PUBLIC_KEY = {config.offline_public_key!r}\n"
             f"ADMIN_URL = {config.admin_url!r}\n"
+            f"SHARE_URL = {share_url!r}\n"
             f"UPDATE_PUBLIC_KEY = {update_public_key!r}\n")
 
 
@@ -47,7 +58,8 @@ def main():
                              os.environ.get("GEOSTUDIO_ADMIN_URL", ""),
                              require_full=args.require_full,
                              update_public_key=os.environ.get("GEOSTUDIO_UPDATE_PUBLIC_KEY", ""),
-                             require_updates=args.require_updates)
+                             require_updates=args.require_updates,
+                             share_url=os.environ.get("GEOSTUDIO_SHARE_URL", ""))
     except AuthError:
         return 1
     target = Path(__file__).resolve().parents[2] / "geostudio/web_app/firebase_settings.py"
