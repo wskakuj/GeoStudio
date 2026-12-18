@@ -89,6 +89,7 @@ function inspect(index){selected=index;const target=$("details");target.replaceC
 function load(input){const clean=validate(input);data=input;features=clean;visible=new Set(features.map(f=>f.code));selected=null;$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów · bez edycji i danych ewidencyjnych.";$("status").textContent=(typeof data.name==="string"?data.name.slice(0,100):"Mapa")+" · "+features.length+" obiektów";fit();inspect(null);}
 $("open").addEventListener("click",()=>$("file").click());
 $("file").addEventListener("change",async()=>{const file=$("file").files[0];if(!file)return;try{if(file.size>50*1024*1024)throw Error("Plik przekracza 50 MB.");load(JSON.parse(await file.text()));}catch(e){alert(e.message);}finally{$("file").value="";}});
+$("clear-selection").addEventListener("click",()=>inspect(null));
 $("search").addEventListener("input",draw);$("fit").addEventListener("click",fit);
 function zoomAt(mult,x,y){const old=scale;scale=Math.min(1e8,Math.max(1e-8,scale*mult));ox=x-(x-ox)*scale/old;oy=y-(y-oy)*scale/old;draw();}
 $("zoom-in").addEventListener("click",()=>zoomAt(1.3,canvas.clientWidth/2,canvas.clientHeight/2));
