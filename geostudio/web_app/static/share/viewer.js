@@ -11,14 +11,34 @@ const accessHeaders=()=>accessCode?{"X-GeoStudio-Access-Code":accessCode}:{};
 const threadPattern=/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.([A-Za-z0-9_-]{43})$/;
 const guestSlot=()=> "geostudio-thread:"+shareId;
 const fmt=(n,d=2)=>Number(n).toLocaleString("pl-PL",{maximumFractionDigits:d});
+// Editor layer labels and colors (data.py CODES and map.js colorForLayer).
+// Shared maps have no layer metadata; derive the same forest split only from
+// the published A1/A2 fields. Without those fields, keep both codes as Użytki.
+const layerCatalog=Object.freeze({
+ "Działki":"#83a5ca",
+ "Linia obrębu":"#8ea4b7",
+ "Numery oddziałów":"#8ea4b7",
+ "Użytki":"#78ab89",
+ "Użytki Leśne":"#57b69d",
+ "Wydzielenie":"#cf947b",
+});
+const layerByCode=Object.freeze({
+ "5214":"Linia obrębu","5216":"Działki","5220":"Użytki","5230":"Użytki",
+ "5310":"Wydzielenie","6900":"Numery oddziałów",
+});
+function layerForFeature(code,fields){
+ const name=layerByCode[code];
+ if(name==="Użytki"&&["A2","A1"].some(key=>typeof fields[key]==="string"&&
+    /^Ls(?:[IVX]+[a-d]?)?$/i.test(fields[key].replace(/\s+/g,""))))return "Użytki Leśne";
+ return name;
+}
 function validate(input){
  if(!input||input.format!=="geostudio-share-v1"||!Array.isArray(input.features)||input.features.length>100000||!Array.isArray(input.bounds)||input.bounds.length!==4)throw Error("Nieprawidłowy plik GeoStudio Share.");
- const allowed=new Set(["5216","5214","5220","5230","5310","6900"]);
  const safe=[];
  for(const raw of input.features){
-  if(!allowed.has(raw.code)||!Array.isArray(raw.geometry)||raw.geometry.length>128||!raw.geometry.every(r=>Array.isArray(r)&&r.length<=100000&&r.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))throw Error("Nieprawidłowa geometria.");
-  const s=raw.style||{};
-  safe.push({code:raw.code,closed:raw.closed===true,geometry:raw.geometry,fields:raw.fields&&typeof raw.fields==="object"?raw.fields:{},registry:raw.registry&&typeof raw.registry==="object"?raw.registry:null,style:{stroke:/^#[0-9a-f]{6}$/i.test(s.stroke)?s.stroke:"#586b7f",fill:/^#[0-9a-f]{6}$/i.test(s.fill)?s.fill:null,opacity:Number.isFinite(s.opacity)?Math.max(0,Math.min(1,s.opacity)):0,strokeWidth:Number.isFinite(s.strokeWidth)?Math.max(.5,Math.min(8,s.strokeWidth)):1,dash:Array.isArray(s.dash)?s.dash.slice(0,8).filter(x=>Number.isFinite(x)&&x>0):[]},areaM2:Number.isFinite(raw.areaM2)?raw.areaM2:null});
+  if(typeof raw?.code!=="string"||!Object.hasOwn(layerByCode,raw.code)||!Array.isArray(raw.geometry)||raw.geometry.length>128||!raw.geometry.every(r=>Array.isArray(r)&&r.length<=100000&&r.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))throw Error("Nieprawidłowa geometria.");
+  const s=raw.style||{},fields=raw.fields&&typeof raw.fields==="object"?raw.fields:{};
+  safe.push({code:raw.code,closed:raw.closed===true,geometry:raw.geometry,fields,layer:layerForFeature(raw.code,fields),registry:raw.registry&&typeof raw.registry==="object"?raw.registry:null,style:{stroke:/^#[0-9a-f]{6}$/i.test(s.stroke)?s.stroke:"#586b7f",fill:/^#[0-9a-f]{6}$/i.test(s.fill)?s.fill:null,opacity:Number.isFinite(s.opacity)?Math.max(0,Math.min(1,s.opacity)):0,strokeWidth:Number.isFinite(s.strokeWidth)?Math.max(.5,Math.min(8,s.strokeWidth)):1,dash:Array.isArray(s.dash)?s.dash.slice(0,8).filter(x=>Number.isFinite(x)&&x>0):[]},areaM2:Number.isFinite(raw.areaM2)?raw.areaM2:null});
  }
  if(!input.bounds.every(Number.isFinite))throw Error("Nieprawidłowy obszar mapy.");
  return safe;
@@ -31,7 +51,7 @@ function draw(){
  if(!canvas.width)return;ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,canvas.clientWidth,canvas.clientHeight);
  const search=$("search").value.trim().toLocaleLowerCase("pl-PL");
  for(const [idx,f] of features.entries()){
-  if(!visible.has(f.code))continue;
+  if(!visible.has(f.layer))continue;
   const match=!search||Object.values(f.fields).some(v=>String(v).toLocaleLowerCase("pl-PL").includes(search));
   ctx.globalAlpha=search&&!match?.16:1;path(f);
   if(f.closed&&f.style.fill&&f.style.opacity>0){ctx.fillStyle=f.style.fill;ctx.globalAlpha=(search&&!match?.12:1)*f.style.opacity;ctx.fill("evenodd");ctx.globalAlpha=search&&!match?.16:1;}
@@ -52,7 +72,7 @@ function draw(){
  }
  ctx.globalAlpha=1;
  for(const index of selection){
-  const f=features[index];if(!f||!visible.has(f.code))continue;path(f);ctx.setLineDash([]);
+  const f=features[index];if(!f||!visible.has(f.layer))continue;path(f);ctx.setLineDash([]);
   if(f.closed){ctx.fillStyle="rgba(255,183,0,.24)";ctx.fill("evenodd");}
   ctx.strokeStyle="#e78a17";ctx.lineWidth=3;ctx.stroke();
  }
@@ -62,13 +82,32 @@ function draw(){
  }
  for(const [i,p] of pins.entries()){const [x,y]=point(p);ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.fillStyle="#2563eb";ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();ctx.fillStyle="#fff";ctx.font="bold 10px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(String(i+1),x,y);}
 }
-function renderLayers(){const list=$("layers");list.replaceChildren();const codes=[...new Set(features.map(f=>f.code))].sort();for(const code of codes){const label=document.createElement("label"),check=document.createElement("input"),name=document.createElement("span");check.type="checkbox";check.checked=true;check.addEventListener("change",()=>{if(check.checked)visible.add(code);else visible.delete(code);for(const i of selection)if(!visible.has(features[i].code))selection.delete(i);inspect([...selection].at(-1)??null,true);});name.textContent=code+" · "+features.filter(f=>f.code===code).length;label.append(check,name);list.append(label);}}
+function renderLayers(){
+ const list=$("layers");list.replaceChildren();
+ const counts=new Map();
+ for(const f of features)counts.set(f.layer,(counts.get(f.layer)||0)+1);
+ for(const [layer,color] of Object.entries(layerCatalog)){
+   if(!counts.has(layer))continue;
+   const label=document.createElement("label"),check=document.createElement("input");
+   const swatch=document.createElement("span"),name=document.createElement("span"),count=document.createElement("span");
+   check.type="checkbox";check.checked=visible.has(layer);
+   check.addEventListener("change",()=>{
+     if(check.checked)visible.add(layer);else visible.delete(layer);
+     for(const i of selection)if(!visible.has(features[i].layer))selection.delete(i);
+     inspect([...selection].at(-1)??null,true);
+   });
+   swatch.className="viewer-layer-swatch";swatch.style.backgroundColor=color;swatch.setAttribute("aria-hidden","true");
+   name.className="viewer-layer-name";name.textContent=layer;
+   count.className="viewer-layer-count";count.textContent=fmt(counts.get(layer),0);
+   label.append(check,swatch,name,count);list.append(label);
+ }
+}
 function hitTest(x,y){
  // Prefer nearby outlines, then the smallest containing polygon. This makes
  // nested parcels and land-use areas independently selectable.
  let edge=null, distance=7, inside=null, area=Infinity;
  for(let i=features.length-1;i>=0;i--){
-  const f=features[i];if(!visible.has(f.code))continue;
+  const f=features[i];if(!visible.has(f.layer))continue;
   let contains=false;
   for(const ring of f.geometry){
    for(let j=0;j<ring.length;j++){
@@ -101,7 +140,8 @@ function inspect(index,preserve=false){
    target.append(empty);draw();return;
  }
  const f=features[index],h=document.createElement("h3");
- h.textContent=({"5216":"Działka","5214":"Linia oddziałowa","5310":"Wydzielenie","6900":"Oddział"})[f.code]||"Obiekt";
+ h.textContent=f.layer==="Użytki Leśne"?"Użytek leśny":
+   ({"5216":"Działka","5214":"Linia obrębu","5220":"Użytek","5230":"Użytek","5310":"Wydzielenie","6900":"Numer oddziału"})[f.code];
  const badge=document.createElement("span");badge.className="object-code";badge.textContent=f.code;
  const heading=document.createElement("div");heading.className="object-heading";heading.append(h,badge);target.append(heading);
  const fields=document.createElement("dl");fields.className="object-fields";
@@ -156,7 +196,7 @@ function focusNote(anchor){
  scale=Math.min(1e8,Math.max(1e-8,pin?Math.max(before,Math.min(zoom,before*3)):zoom));
  ox=width/2-(left+right)/2*scale;oy=height/2-(top+bottom)/2*scale;
  focusPin=pin;selection.clear();
- for(const i of indices){selection.add(i);visible.add(features[i].code);}
+ for(const i of indices){selection.add(i);visible.add(features[i].layer);}
  renderLayers();
  inspect(indices.at(-1)??null,true);return true;
 }
@@ -273,7 +313,7 @@ $("note-form").addEventListener("submit",async event=>{
  finally{submit.disabled=false;}
 });
 function setPinMode(value){pinMode=value;$("pin-mode").setAttribute("aria-pressed",String(value));canvas.style.cursor=value?"crosshair":"grab";}
-function load(input,displayName){const clean=validate(input);data=input;features=clean;visible=new Set(features.map(f=>f.code));selected=null;selection.clear();focusPin=null;pins=[];renderPins();setPinMode(false);$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów";const title=(displayName||(typeof data.name==="string"?data.name:"Mapa")).slice(0,100);document.title=title+" · GeoStudio Viewer";$("status").textContent=title+" · "+features.length+" obiektów";fit();inspect(null);}
+function load(input,displayName){const clean=validate(input);data=input;features=clean;visible=new Set(features.map(f=>f.layer));selected=null;selection.clear();focusPin=null;pins=[];renderPins();setPinMode(false);$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów";const title=(displayName||(typeof data.name==="string"?data.name:"Mapa")).slice(0,100);document.title=title+" · GeoStudio Viewer";$("status").textContent=title+" · "+features.length+" obiektów";fit();inspect(null);}
 $("open").addEventListener("click",()=>$("file").click());
 $("file").addEventListener("change",async()=>{const file=$("file").files[0];if(!file)return;try{if(file.size>50*1024*1024)throw Error("Plik przekracza 50 MB.");load(JSON.parse(await file.text()));}catch(e){alert(e.message);}finally{$("file").value="";}});
 $("pin-mode").addEventListener("click",()=>setPinMode(!pinMode));

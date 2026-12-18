@@ -13,16 +13,72 @@ def test_share_hit_detection():
 const assert=require("node:assert/strict"),fs=require("node:fs");
 const code=fs.readFileSync(process.argv[1],"utf8");
 const part=code.slice(code.indexOf("function hitTest("),code.indexOf("function inspect("));
-const polygon=(size)=>({code:"5216",closed:true,areaM2:size*size,geometry:[[[0,0],[size,0],[size,size],[0,size]]]});
-const features=[polygon(100),polygon(40),{code:"5214",closed:false,geometry:[[[60,20],[60,80]]]}];
-const visible=new Set(["5216","5214"]);
+const polygon=(size)=>({code:"5216",layer:"Działki",closed:true,areaM2:size*size,geometry:[[[0,0],[size,0],[size,size],[0,size]]]});
+const features=[polygon(100),polygon(40),{code:"5214",layer:"Linia obrębu",closed:false,geometry:[[[60,20],[60,80]]]}];
+const visible=new Set(["Działki","Linia obrębu"]);
 const hit=new Function("features","visible","point",part+";return hitTest;")(features,visible,p=>p);
 assert.equal(hit(20,20),1);
 assert.equal(hit(80,80),0);
 assert.equal(hit(62,50),2);
 assert.equal(hit(150,150),null);
-visible.delete("5214");
+visible.delete("Linia obrębu");
 assert.equal(hit(62,50),0);
+"""
+    result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_viewer_layers_match_editor_and_filter_by_name():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js unavailable")
+    path = Path(__file__).resolve().parents[1] / "geostudio/web_app/static/share/viewer.js"
+    script = r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const code=fs.readFileSync(process.argv[1],"utf8");
+const logic=code.slice(code.indexOf("const layerCatalog="),code.indexOf("function resize("));
+const render=code.slice(code.indexOf("function renderLayers("),code.indexOf("function hitTest("));
+class Node {
+ constructor(){this.children=[];this.style={};this.handlers={};}
+ append(...nodes){this.children.push(...nodes);}
+ replaceChildren(){this.children=[];}
+ setAttribute(){}
+ addEventListener(type,fn){this.handlers[type]=fn;}
+}
+const list=new Node(), selection=new Set([0,2]), calls=[];
+const doc={createElement:()=>new Node()};
+const featuresRaw=[
+ {code:"5220",fields:{A2:" lS VI a "}},
+ {code:"5230",fields:{A1:"Ls",A2:"inne"}},
+ {code:"5230",fields:{A1:"Ps",A2:"PsIV"}},
+ {code:"5220",fields:{}},{code:"5216"},{code:"5214"},{code:"5310"},{code:"6900"}
+].map(f=>({...f,geometry:[]}));
+const ctx=new Function("$","document","selection","inspect","raw",logic+render+`
+ const features=validate({format:"geostudio-share-v1",bounds:[0,0,1,1],features:raw});
+ const visible=new Set(features.map(f=>f.layer));
+ const fmt=String;
+ return {renderLayers,visible,validate,features};
+`)(()=>list,doc,selection,(...args)=>calls.push(args),featuresRaw);
+ctx.renderLayers();
+const names=()=>list.children.map(x=>x.children.slice(2).map(y=>y.textContent));
+assert.deepEqual(names(), [
+ ["Działki","1"],["Linia obrębu","1"],["Numery oddziałów","1"],
+ ["Użytki","2"],["Użytki Leśne","2"],["Wydzielenie","1"]
+]);
+const forestCheck=list.children[4].children[0];
+assert(forestCheck.checked);
+forestCheck.checked=false;forestCheck.handlers.change();
+assert(!ctx.visible.has("Użytki Leśne"));
+assert(ctx.visible.has("Użytki"));
+assert.deepEqual([...selection],[2]);
+assert.deepEqual(calls,[[2,true]]);
+ctx.renderLayers();
+assert(!list.children[4].children[0].checked);
+assert(list.children[3].children[0].checked);
+assert(ctx.features.every((feature,i)=>feature.code===featuresRaw[i].code));
+for(const invalid of ["__proto__",5216])assert.throws(()=>ctx.validate({
+ format:"geostudio-share-v1",bounds:[0,0,1,1],features:[{code:invalid,geometry:[]}]
+}));
 """
     result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
