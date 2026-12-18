@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoStudio Viewer</title><link rel="stylesheet" href="./viewer.css">
+<script src="./viewer.js" defer></script>
+</head>
+<body>
+<header><div class="brand"><span class="logo">◈</span><div><strong>GeoStudio <em>Viewer</em></strong><small>Podgląd mapy · tylko do odczytu</small></div></div><div class="tools"><button id="open" type="button">Otwórz podgląd JSON</button><input id="file" type="file" accept=".json,application/json" hidden><button id="fit" type="button">Dopasuj</button><button id="zoom-in" type="button">+</button><button id="zoom-out" type="button">−</button></div></header>
+<main><aside class="panel"><div class="heading">Warstwy i wyszukiwanie</div><label>Szukaj A1 lub A2<input id="search" type="search" placeholder="Numer działki, wydzielenia..."></label><div id="layers" class="layers"></div><div id="summary" class="small">Otwórz plik GeoStudio Share JSON, aby zobaczyć mapę.</div></aside><div class="map"><canvas id="canvas" aria-label="Mapa tylko do odczytu"></canvas><div class="hint">Kółko: powiększanie · Przeciągnij: przesuwanie · Kliknij obiekt: szczegóły</div></div><aside class="panel inspect"><div class="heading">Inspektor</div><div id="details" class="small">Kliknij obiekt na mapie.</div><p class="notice">Ten podgląd nie ma możliwości edycji ani dostępu do plików źródłowych.</p></aside></main>
+<footer><span id="status">Brak mapy</span><span>GeoStudio Share · odczyt</span></footer>
+</body></html>
