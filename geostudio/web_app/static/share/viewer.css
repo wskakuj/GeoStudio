@@ -70,3 +70,9 @@ main{grid-template-columns:220px minmax(0,1fr) clamp(245px,27vw,350px)}
  .tools{flex-wrap:wrap}
  .hint{display:none}
 }
+
+/* Named layers use the same swatches as the editor. */
+.layers input,.viewer-layer-swatch,.viewer-layer-count{flex-shrink:0}
+.viewer-layer-swatch{width:12px;height:12px;border-radius:4px}
+.viewer-layer-name{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.viewer-layer-count{padding:1px 5px;border-radius:6px;background:#243854;color:#d7e6fa;font-size:11px;font-variant-numeric:tabular-nums}
