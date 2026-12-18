@@ -241,7 +241,7 @@
     // Cached viewport geometry is scoped to an edit revision.
     if(state.edit&&(state.edit.revision!==status.revision||
        state.edit.documentToken!==status.documentToken)){
-      clearSharedNote();
+      if(state.shareNoteHighlight)clearSharedNote();
       if(quickPopup)closeQuickPopup(true);
       if(state.digitize)cancelDigitize();
       state.viewportFeatureCache.clear();
@@ -7883,7 +7883,6 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     $("inspector-share-note-text").textContent="";
     requestDraw();
   }
-  $("inspector-share-note-close").addEventListener("click",clearSharedNote);
   function drawSharedNoteHighlight() {
     const target=state.shareNoteHighlight;
     if(!target||target.token!==state.edit?.documentToken||target.revision!==state.edit?.revision)return;
@@ -12475,6 +12474,7 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
 
   if(documentId){
+    $("inspector-share-note-close").addEventListener("click",clearSharedNote);
     window.addEventListener("keydown",event=>{
       if(event.key==="Escape"&&!event.isComposing&&state.shareNoteHighlight){
         clearSharedNote();
