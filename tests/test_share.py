@@ -317,3 +317,38 @@ eval(source.slice(source.indexOf("  function drawSharedNoteHighlight()"),source.
 assert.deepEqual(calls,[]);
 """
     subprocess.run([node, "-e", script, str(path)], check=True, timeout=15)
+
+
+def test_share_can_decode_legacy_labels_without_modifying_map_or_title():
+    # A3 (hex) means Ó in classic Mazovia, Ł in Windows-1250.
+    raw = (MapBuilder().object("5310", "synthetic", {"A1": "12a", "TX": "REPLACE",
+                             "SECRET": "Dane prywatne"},
+                             points=[(0, 0), (10, 0), (10, 10), (0, 10)]).build()
+           .replace(b"REPLACE", b"P\xa3\x9cNOC?"))
+    original = PreviewWorkspace()
+    original.load_map(raw, "PÓŁNOC.MAP")
+    before = b"".join(original._doc.lines)
+    windows = json.loads(build_snapshot(original))
+    legacy = json.loads(build_snapshot(original, attribute_encoding="mazovia"))
+    assert windows["features"][0]["fields"]["TX"].startswith("PŁ")
+    assert legacy["name"] == "PÓŁNOC"
+    assert legacy["features"][0]["fields"] == {"A1": "12a", "TX": "PÓŁNOC?"}
+    assert legacy["features"][0]["geometry"] == windows["features"][0]["geometry"]
+    assert b"".join(original._doc.lines) == before
+    assert json.loads(build_snapshot(original, include_attributes=False,
+                                     attribute_encoding="mazovia"))["features"][0]["fields"] == {}
+    with pytest.raises(ValueError, match="kodowanie"):
+        build_snapshot(original, attribute_encoding="utf-8")
+
+
+def test_share_preview_preserves_polish_filename_from_browser():
+    from urllib.parse import quote
+
+    with TestClient(create_app()) as client:
+        headers = {"X-GeoStudio-Token": client.app.state.api_token}
+        assert client.post("/api/map", content=map_bytes(),
+                           headers={**headers, "X-Map-Name": quote("PÓŁNOC – Żółć.MAP")}).status_code == 200
+        assert client.post("/api/share/preview", json={"attributeEncoding":"mazovia"},
+                           headers=headers).json()["name"] == "PÓŁNOC – Żółć"
+        assert client.post("/api/share/preview", json={"attributeEncoding":[]},
+                           headers=headers).status_code == 400

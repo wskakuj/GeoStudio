@@ -535,8 +535,10 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             raise HTTPException(404, "Zakładka mapy została zamknięta.") from exc
 
     def share_options(data):
+        from .share_snapshot import SHARE_ATTRIBUTE_ENCODINGS
         if (not isinstance(data, dict) or set(data) -
-                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days"}
+                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days", "attributeEncoding"}
+                or data.get("attributeEncoding", "cp1250") not in SHARE_ATTRIBUTE_ENCODINGS
                 or type(data.get("includeAttributes", False)) is not bool
                 or type(data.get("includeInventory", False)) is not bool
                 or type(data.get("allowNotes", False)) is not bool
@@ -592,7 +594,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 build_snapshot, ws,
                 include_attributes=data.get("includeAttributes", False),
                 include_inventory=data.get("includeInventory", False),
-                include_ownership=data.get("includeOwnership", False))
+                include_ownership=data.get("includeOwnership", False),
+                attribute_encoding=data.get("attributeEncoding", "cp1250"))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return Response(content, media_type="application/json",
@@ -613,7 +616,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 build_snapshot, ws,
                 include_attributes=data.get("includeAttributes", False),
                 include_inventory=data.get("includeInventory", False),
-                include_ownership=data.get("includeOwnership", False))
+                include_ownership=data.get("includeOwnership", False),
+                attribute_encoding=data.get("attributeEncoding", "cp1250"))
             if len(content) > 5 * 1024 * 1024:
                 raise ValueError("Publikacja przekracza 5 MB. Użyj mniejszej mapy.")
             return await run_in_threadpool(

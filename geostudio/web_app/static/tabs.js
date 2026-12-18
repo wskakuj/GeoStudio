@@ -594,6 +594,11 @@
     try{
       const data=await request("/auth/status");
       if(!data.enabled)return;
+      const nextShareAccount=data.active?data.email:null;
+      if(nextShareAccount!==syncAccess.shareAccount){
+        for(const tab of tabs.values())tab.frame.contentWindow.GeoStudioDocument?.clearSharedNote?.();
+        syncAccess.shareAccount=nextShareAccount;
+      }
       accessActive=!!data.active;
       $("auth-account").hidden=false;
       $("auth-logout").disabled=!!data.loggedOut;
@@ -684,6 +689,7 @@
     const tab=$("share-source").value;
     if(!tab)throw Error("Wybierz otwartą mapę.");
     return {documentId:tab,includeAttributes:$("share-attributes").checked,
+      attributeEncoding:$("share-attribute-encoding").value,
       includeInventory:$("share-inventory").checked,includeOwnership:$("share-ownership").checked,
       allowNotes:!$("share-notes").disabled&&$("share-notes").checked,
       protectShare:!$("share-protect").disabled&&$("share-protect").checked,days:Number($("share-days").value)};
@@ -805,11 +811,13 @@
             ?(place.anchor.items||[]).slice(0,20).map(item=>place.snapshot?.features?.[item.index]).filter(Boolean)
                 .map(({closed,geometry})=>({closed,geometry})):null;
           const marker=place.anchor?.kind==="pin"?{point:place.anchor.point}:{features:geometry};
-          if(tab?.frame.contentWindow.GeoStudioDocument?.focusSharedNote(place.editor,marker)){
+          const note={text:data.note.text,author:data.note.author,date:shareDate(data.note.createdAt),
+            status:review.dataset.reviewed==="true"?"Rozpatrzona":"Do rozpatrzenia"};
+          if(tab?.frame.contentWindow.GeoStudioDocument?.focusSharedNote(place.editor,marker,note)){
             if(inbox.open)inbox.close();
             if(shareDialog.open)shareDialog.close();
             select(place.editor.documentId);
-          }else await showPublishedMap(place.snapshot,place.anchor);
+          }else await showPublishedMap(place.snapshot,place.anchor,note);
         }catch(e){message.textContent=e.message;}
         finally{locate.disabled=false;}
       });
@@ -858,13 +866,13 @@
     }catch(e){if(target._shareThread===key)target.textContent=e.message;}
   }
 
-  async function showPublishedMap(snapshot,anchor){
+  async function showPublishedMap(snapshot,anchor,note){
     const frame=$("share-viewer-frame"), dialog=$("share-viewer-dialog");
     if(dialog.open)throw Error("Zamknij poprzedni podgląd mapy.");
     const loaded=new Promise(resolve=>frame.addEventListener("load",resolve,{once:true}));
     frame.src="/viewer.html";dialog.showModal();
     await loaded;
-    frame.contentWindow.postMessage({type:"geostudio-local-share-preview",snapshot,anchor},"*");
+    frame.contentWindow.postMessage({type:"geostudio-local-share-preview",snapshot,anchor,note},"*");
   }
 
   function showAccessCode(code){
