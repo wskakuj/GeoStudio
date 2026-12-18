@@ -536,9 +536,10 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
 
     def share_options(data):
         if (not isinstance(data, dict) or set(data) -
-                {"documentId", "includeAttributes", "includeInventory", "days"}
+                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "days"}
                 or type(data.get("includeAttributes", False)) is not bool
                 or type(data.get("includeInventory", False)) is not bool
+                or type(data.get("includeOwnership", False)) is not bool
                 or data.get("days", 30) not in (0, 1, 7, 30)
                 or type(data.get("days", 30)) is not int):
             raise HTTPException(400, "Nieprawidłowe ustawienia udostępniania.")
@@ -588,7 +589,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             content = await run_in_threadpool(
                 build_snapshot, ws,
                 include_attributes=data.get("includeAttributes", False),
-                include_inventory=data.get("includeInventory", False))
+                include_inventory=data.get("includeInventory", False),
+                include_ownership=data.get("includeOwnership", False))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return Response(content, media_type="application/json",
@@ -608,7 +610,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             content = await run_in_threadpool(
                 build_snapshot, ws,
                 include_attributes=data.get("includeAttributes", False),
-                include_inventory=data.get("includeInventory", False))
+                include_inventory=data.get("includeInventory", False),
+                include_ownership=data.get("includeOwnership", False))
             if len(content) > 5 * 1024 * 1024:
                 raise ValueError("Publikacja przekracza 5 MB. Użyj mniejszej mapy.")
             return await run_in_threadpool(
