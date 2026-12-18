@@ -47,3 +47,9 @@ CREATE TABLE IF NOT EXISTS share_note_seen (
   note_id TEXT PRIMARY KEY NOT NULL REFERENCES share_notes(id) ON DELETE CASCADE,
   guest_seq INTEGER NOT NULL CHECK(guest_seq >= 0)
 );
+
+-- S10: access codes are random, not user passwords. Only hashes persist.
+CREATE TABLE IF NOT EXISTS share_access_codes (
+  share_id TEXT PRIMARY KEY NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL
+);

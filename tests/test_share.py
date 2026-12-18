@@ -219,3 +219,40 @@ def test_s6_s7_s8_local_proxy_scopes_and_does_not_send_tab_ids(monkeypatch):
         ]
         assert all(x[2] == "owner-session" for x in calls)
         assert not any("local-tab-id" in str(x) for x in calls)
+
+
+def test_s9_s11_local_protection_action_and_archive_are_owner_only(monkeypatch):
+    from geostudio.web_app import share_client
+
+    class Gate:
+        def allows_http(self, method, path):
+            return True
+
+        def share_identity(self):
+            return "owner-session"
+
+    authorized = []
+
+    def proxy(method, path, identity, payload=None):
+        authorized.append((method, path, identity, payload))
+        return {"ok": True}
+
+    monkeypatch.setattr(share_client, "call_share", proxy)
+    app = create_app(access_gate=Gate())
+    local = "/api/share/" + "a" * 24
+    remote = local.replace("/api/share/", "/api/shares/")
+    with TestClient(app) as client:
+        auth = {"X-GeoStudio-Token": app.state.api_token}
+        assert client.get(local+"/archive").status_code == 403
+        assert client.get(local+"/archive?after=1", headers=auth).status_code == 400
+        assert client.get(local+"/archive", headers=auth).status_code == 200
+        assert client.get(local+"/archive?after=100&until=99", headers=auth).status_code == 200
+        assert client.patch(local, headers=auth, json={"action": "rotate-code"}).status_code == 200
+        assert client.patch(local, headers=auth, json={"action": "rename", "name": "Fikcyjna"}).status_code == 200
+        assert client.patch(local, headers=auth, json={"action": "rename", "name": 0}).status_code == 400
+        assert authorized == [
+            ("GET", remote+"/archive", "owner-session", None),
+            ("GET", remote+"/archive?after=100&until=99", "owner-session", None),
+            ("PATCH", remote, "owner-session", {"action": "rotate-code"}),
+            ("PATCH", remote, "owner-session", {"action": "rename", "name": "Fikcyjna"}),
+        ]

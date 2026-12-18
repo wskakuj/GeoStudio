@@ -536,10 +536,11 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
 
     def share_options(data):
         if (not isinstance(data, dict) or set(data) -
-                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "days"}
+                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days"}
                 or type(data.get("includeAttributes", False)) is not bool
                 or type(data.get("includeInventory", False)) is not bool
                 or type(data.get("allowNotes", False)) is not bool
+                or type(data.get("protectShare", False)) is not bool
                 or type(data.get("includeOwnership", False)) is not bool
                 or data.get("days", 30) not in (0, 1, 7, 30)
                 or type(data.get("days", 30)) is not int):
@@ -618,7 +619,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             return await run_in_threadpool(
                 call_share, "POST", "/api/shares", identity,
                 {"days": data.get("days", 30), "snapshot": json.loads(content),
-                 "allowNotes": data.get("allowNotes", False)})
+                 "allowNotes": data.get("allowNotes", False),
+                 "protectShare": data.get("protectShare", False)})
         except (ShareError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -651,6 +653,15 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
     @app.get("/api/share/notifications")
     async def share_notifications():
         return await share_owner_route("GET", "/api/shares/notifications")
+
+    @app.get("/api/share/{share_id}/archive")
+    async def share_archive(share_id: str, after: int = 0, until: int | None = None):
+        from .share_client import SHARE_ID
+        if not SHARE_ID.fullmatch(share_id) or not 0 <= after <= 9007199254740991 or (
+                until is not None and not 0 < until <= 9007199254740991) or (after and until is None):
+            raise HTTPException(400, "Nieprawidłowa strona eksportu.")
+        suffix = "" if until is None else f"?after={after}&until={until}"
+        return await share_owner_route("GET", "/api/shares/" + share_id + "/archive" + suffix)
 
     @app.get("/api/share/{share_id}/notes/{note_id}")
     async def share_thread(share_id: str, note_id: str):
@@ -713,7 +724,13 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
         identity = online_identity()
         try:
             data = json.loads(await receive(request, 1024))
-            if not isinstance(data, dict) or set(data) != {"action"} or data["action"] not in ("pause", "resume"):
+            if not isinstance(data, dict):
+                raise ValueError
+            action = data.get("action")
+            if action == "rename":
+                if set(data) != {"action", "name"} or not isinstance(data["name"], str):
+                    raise ValueError
+            elif set(data) != {"action"} or action not in ("pause", "resume", "rotate-code"):
                 raise ValueError
             return await run_in_threadpool(
                 call_share, "PATCH", "/api/shares/" + share_id, identity, data)

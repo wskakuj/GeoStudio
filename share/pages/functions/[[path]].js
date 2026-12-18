@@ -20,6 +20,11 @@ export async function onRequest({request}) {
       if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return new Response("Not found", {status:404});
       init.headers={...init.headers,"X-GeoStudio-Thread-Key":key};
     }
+    if (/^\/api\/public\//.test(path)) {
+      const code=request.headers.get("X-GeoStudio-Access-Code")||"";
+      if (/^[a-f0-9]{32}$/.test(code))
+        init.headers={...init.headers,"X-GeoStudio-Access-Code":code};
+    }
     const upstream = await fetch(origin + path, {...init,redirect:"manual"});
     if (upstream.status >= 300 && upstream.status < 400) return new Response("Unavailable", {status:502});
     const headers = new Headers(upstream.headers);

@@ -685,7 +685,8 @@
     if(!tab)throw Error("Wybierz otwartą mapę.");
     return {documentId:tab,includeAttributes:$("share-attributes").checked,
       includeInventory:$("share-inventory").checked,includeOwnership:$("share-ownership").checked,
-      allowNotes:!$("share-notes").disabled&&$("share-notes").checked,days:Number($("share-days").value)};
+      allowNotes:!$("share-notes").disabled&&$("share-notes").checked,
+      protectShare:!$("share-protect").disabled&&$("share-protect").checked,days:Number($("share-days").value)};
   }
   function shareFeedback(message,invalid=false){
     $("share-feedback").textContent=message;
@@ -815,10 +816,68 @@
     await loaded;
     frame.contentWindow.postMessage({type:"geostudio-local-share-preview",snapshot,anchor},"*");
   }
+
+  function showAccessCode(code){
+    if(!/^[a-f0-9]{32}$/.test(code||""))return false;
+    $("share-access-result").hidden=false;
+    $("share-access-code").value=code;
+    $("share-access-code").focus();$("share-access-code").select();
+    return true;
+  }
+  $("share-copy-access").addEventListener("click",async()=>{
+    const field=$("share-access-code");
+    try{await navigator.clipboard.writeText(field.value);shareFeedback("Kod skopiowany. Przekaż go odbiorcy osobno.");}
+    catch(_){field.focus();field.select();shareFeedback("Skopiuj zaznaczony kod skrótem Ctrl+C.");}
+  });
+  const csvCell=value=>{
+    let text=String(value??"");
+    // Prevent Excel from interpreting exported comment text as a formula.
+    if(/^[\s\u0000-\u0020\uFEFF]*[=+\-@＝＋－＠]/.test(text))text="'"+text;
+    return '"'+text.replace(/"/g,'""')+'"';
+  };
+  async function downloadShareArchive(row,format){
+    let after=0,data=null,archive=null;
+    const url="/api/share/"+encodeURIComponent(row.id)+"/archive";
+    for(let n=0;n<31;n++){
+      data=await request(url+(after?"?after="+after+"&until="+archive.asOf:""));
+      if(!archive){
+        if(!Array.isArray(data.notes)||!Number.isSafeInteger(data.asOf))
+          throw Error("Serwer zwrócił nieprawidłowe archiwum.");
+        archive={format:"geostudio-share-archive-v1",asOf:data.asOf,share:data.share,notes:data.notes,replies:[]};
+      }
+      if(data.asOf!==archive.asOf||data.share?.id!==row.id||!Array.isArray(data.replies))
+        throw Error("Publikacja zmieniła się podczas eksportu.");
+      archive.replies.push(...data.replies);
+      if(data.next===null)break;
+      if(!Number.isSafeInteger(data.next)||data.next<=after)throw Error("Nieprawidłowy fragment archiwum.");
+      after=data.next;
+    }
+    if(!archive||data?.next!==null)throw Error("Eksport nie został ukończony. Spróbuj ponownie.");
+    let output=JSON.stringify(archive,null,2),mime="application/json;charset=utf-8";
+    if(format==="csv"){
+      const rows=[["Mapa","Identyfikator uwagi","Rodzaj","Podpis","Data UTC","Treść","Miejsce"]];
+      const labels=new Map();
+      for(const note of archive.notes){
+        labels.set(note.id,note.author);
+        const place=note.anchor?.kind==="pin"?"Pinezka: "+note.anchor.point?.join(", "):
+          (note.anchor?.items||[]).map(x=>x.code+" "+(x.label||("obiekt "+(x.index+1)))).join("; ");
+        rows.push([archive.share.name,note.id,"Uwaga",note.author,new Date(note.createdAt).toISOString(),note.text,place]);
+      }
+      for(const r of archive.replies)
+        rows.push([archive.share.name,r.noteId,"Odpowiedź",r.role==="owner"?"Właściciel":labels.get(r.noteId)||"Odbiorca",
+          new Date(r.createdAt).toISOString(),r.text,""]);
+      output="\uFEFF"+rows.map(line=>line.map(csvCell).join(";")).join("\r\n");
+      mime="text/csv;charset=utf-8";
+    }
+    const blob=new Blob([output],{type:mime}),object=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=object;link.download="GeoStudio-uwagi-"+row.id+"."+format;
+    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(object),1500);
+  }
   async function shareList(){
     const list=$("share-list");
     list.replaceChildren();
     $("share-notes").disabled=true;
+    $("share-protect").disabled=true;
     if(!shareReady){
       list.textContent="Aby zarządzać publikacjami, skonfiguruj usługę Cloudflare i zaloguj się online.";
       return;
@@ -827,6 +886,8 @@
       const data=await request("/api/share");
       $("share-notes").disabled=data.notesSupported!==true;
       if($("share-notes").disabled)$("share-notes").checked=false;
+      $("share-protect").disabled=data.codesSupported!==true;
+      if($("share-protect").disabled)$("share-protect").checked=false;
       const used=data.usage?.usedBytes||0,quota=data.usage?.quotaBytes||1;
       $("share-usage").textContent=shareBytes(used)+" / "+shareBytes(quota);
       $("share-space").value=Math.min(100,100*used/quota);
@@ -835,16 +896,20 @@
       if(!Array.isArray(data.shares)||!data.shares.length){
         list.textContent="Nie masz jeszcze udostępnionych map.";return;
       }
+      const filter=$("share-filter").value;
       for(const row of data.shares){
         if(!/^[A-Za-z0-9_-]{20,64}$/.test(row.id))continue;
         const expired=row.expiresAt&&Number(row.expiresAt)<=Date.now();
+        const current=expired?"expired":row.status;
+        if(filter!=="all"&&(filter==="unread"?!(row.unread>0):filter!==current))continue;
         const item=document.createElement("article");item.className="share-row";
         const title=document.createElement("strong");
         title.textContent=String(row.name||"Mapa").slice(0,100);
         const info=document.createElement("p");info.className="share-muted";
         const status=expired?"Wygasła":row.status==="paused"?"Wstrzymana":row.status==="deleting"?"Usuwana":"Aktywna";
         info.textContent=status+" · "+shareBytes(row.bytes)+" · odsłony: "+Number(row.views||0)+
-          " · ważność: "+shareDate(row.expiresAt);
+          " · ważność: "+shareDate(row.expiresAt)+" · uwagi: "+Number(row.notes||0)+
+          " · nowe: "+Number(row.unread||0)+(row.protected?" · chronione kodem":"");
         const actions=document.createElement("div");actions.className="share-row-actions";
         const button=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;
           b.addEventListener("click",fn);actions.append(b);return b;};
@@ -886,6 +951,34 @@
           }catch(e){notes.textContent="Nie udało się pobrać uwag: "+e.message;}
           finally{control.disabled=false;control.textContent="Odśwież uwagi";}
         });
+        if(row.status!=="deleting"&&data.codesSupported){
+          button("Zmień nazwę",async()=>{
+            const name=prompt("Nazwa w panelu udostępnień:",String(row.name||""));
+            if(!name?.trim())return;
+            try{await request("/api/share/"+encodeURIComponent(row.id),{method:"PATCH",
+              headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"rename",name})});
+              await shareList();
+            }catch(e){shareFeedback(e.message,true);}
+          });
+          if(!expired&&row.status==="active")button(row.protected?"Wygeneruj nowy kod":"Włącz kod",async()=>{
+            if(!confirm("Odbiorcy po tej zmianie będą potrzebować nowego kodu. Kontynuować?"))return;
+            try{
+              const response=await request("/api/share/"+encodeURIComponent(row.id),{method:"PATCH",
+                headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"rotate-code"})});
+              if(!showAccessCode(response.accessCode))throw Error("Nie udało się odczytać kodu. Wygeneruj kolejny.");
+              await shareList();
+            }catch(e){shareFeedback(e.message,true);}
+          });
+        }
+        if(row.status!=="deleting"&&data.archivesSupported&&Number(row.notes)>0){
+          for(const format of ["json","csv"])button("Eksport "+format.toUpperCase(),async event=>{
+            const control=event.currentTarget;control.disabled=true;
+            shareFeedback("Przygotowywanie archiwum…");
+            try{await downloadShareArchive(row,format);shareFeedback("Archiwum pobrane na komputer.");}
+            catch(e){shareFeedback(e.message,true);}
+            finally{control.disabled=false;}
+          });
+        }
         button("Usuń",async()=>{
           if(!confirm("Usunąć publikację "+String(row.name||"Mapa")+"? Link przestanie działać, a kopia i jej uwagi znikną z serwera. Oryginał MAP pozostanie na komputerze."))return;
           try{await request("/api/share/"+encodeURIComponent(row.id),{method:"DELETE"});
@@ -894,11 +987,14 @@
         }).classList.add("danger");
         item.append(title,info,actions,notes);list.append(item);
       }
+      if(!list.children.length)list.textContent="Brak publikacji pasujących do filtra.";
     }catch(e){list.textContent="Nie udało się pobrać publikacji: "+e.message;}
   }
   async function openShare(){
     if(!ready)return;
     $("share-ownership").checked=false;
+    $("share-protect").checked=false;
+    $("share-access-result").hidden=true;$("share-access-code").value="";
     shareDialog.showModal();
     $("share-created").hidden=true;
     shareFeedback("");
@@ -917,6 +1013,8 @@
   $("share-close").addEventListener("click",()=>{if(!shareBusy)shareDialog.close();});
   shareDialog.addEventListener("cancel",event=>{if(shareBusy)event.preventDefault();});
   $("share-refresh").addEventListener("click",shareList);
+  $("share-filter").addEventListener("change",shareList);
+  shareDialog.addEventListener("close",()=>{$("share-access-code").value="";$("share-access-result").hidden=true;});
   $("share-viewer-close").addEventListener("click",()=>$("share-viewer-dialog").close());
   $("share-preview").addEventListener("click",async()=>{
     if(shareBusy)return;
@@ -956,7 +1054,8 @@
   $("share-publish").addEventListener("click",async()=>{
     if(shareBusy||!shareReady)return;
     const options=shareOptions();
-    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji."+(options.allowNotes?" Każdy z linkiem może wysłać Ci uwagę.":"")))return;
+    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji."+(options.protectShare?" Do otwarcia będzie potrzebny kod.":"")
+      +(options.allowNotes?(options.protectShare?" Odbiorcy z kodem mogą wysłać Ci uwagę.":" Każdy z linkiem może wysłać Ci uwagę."):"")))return;
     shareBusy=true;shareSources();shareFeedback("Publikowanie mapy…");
     try{
       const result=await request("/api/share/publish",{method:"POST",
@@ -965,7 +1064,10 @@
       if(!/^[A-Za-z0-9_-]{20,64}$/.test(result.id))throw Error("Nieprawidłowy identyfikator publikacji.");
       $("share-created-link").value=shareLink(result.id);
       $("share-created").hidden=false;
-      if(options.allowNotes&&result.allowNotes!==true)
+      if(result.accessCode)showAccessCode(result.accessCode);
+      if(options.protectShare&&!result.accessCode)
+        shareFeedback("Publikacja powstała bez potwierdzonego kodu. Włącz kod przed wysłaniem linku.",true);
+      else if(options.allowNotes&&result.allowNotes!==true)
         shareFeedback("Mapa opublikowana, ale serwer nie potwierdził przyjmowania uwag.",true);
       else shareFeedback("Mapa opublikowana. "+shareBytes(result.bytes)+" w chmurze.");
       await shareList();

@@ -84,6 +84,8 @@
         Uwzględnij kolorowanie ewidencyjne <small>Wyróżnione działki 5216; bez nazw właścicieli, udziałów i adresów.</small></label>
       <label class="share-check"><input id="share-notes" type="checkbox" disabled>
         Zezwól osobom z linkiem na wysyłanie uwag widocznych tylko dla mnie</label>
+      <label class="share-check"><input id="share-protect" type="checkbox" disabled>
+        Chroń mapę kodem dostępu <small>Po publikacji otrzymasz jednorazowy podgląd kodu; przekaż go odbiorcy osobno.</small></label>
       <label>Ważność linku<select id="share-days">
         <option value="1">24 godziny</option><option value="7">7 dni</option>
         <option value="30" selected>30 dni</option><option value="0">Bezterminowo</option>
@@ -95,6 +97,10 @@
         <button type="button" id="share-publish" class="primary">Utwórz link</button>
       </div>
       <p id="share-feedback" role="status" aria-live="polite"></p>
+      <div id="share-access-result" hidden>
+        <label>Kod dostępu (zachowaj teraz)<input id="share-access-code" readonly autocomplete="off"></label>
+        <button id="share-copy-access" type="button">Kopiuj kod</button>
+      </div>
       <div id="share-created" hidden><label>Nowy link do podglądu<input id="share-created-link" readonly></label>
         <button type="button" id="share-copy-new">Kopiuj link</button></div>
     </section>
@@ -103,6 +109,11 @@
         <button type="button" id="share-refresh">Odśwież</button></div>
       <progress id="share-space" max="100" value="0"></progress>
       <p id="share-count" class="share-muted">Lista jest powiązana z zalogowanym kontem GeoStudio.</p>
+      <label>Filtr publikacji<select id="share-filter">
+        <option value="all">Wszystkie</option><option value="active">Aktywne</option>
+        <option value="paused">Wstrzymane</option><option value="expired">Wygasłe</option>
+        <option value="unread">Z nieprzeczytanymi uwagami</option>
+      </select></label>
       <div id="share-list" class="share-list"><p class="share-muted">Wczytywanie…</p></div>
     </section>
   </div>

@@ -21,6 +21,9 @@ MAX_REPLY_BYTES = 2 * 1024 * 1024
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 SHARE_ID = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
 NOTE_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+ARCHIVE_PATH = re.compile(
+    r"/api/shares/[A-Za-z0-9_-]{20,64}/archive(?:\?after=[0-9]{1,16}&until=[0-9]{1,16})?"
+)
 THREAD_PATH = re.compile(
     r"/api/shares/[A-Za-z0-9_-]{20,64}/notes/(?P<note>" + NOTE_ID.pattern
     + r")(?P<operation>/seen|/locate)?"
@@ -63,7 +66,7 @@ def call_share(method: str, path: str, identity: str, payload=None) -> dict:
     if (method not in {"GET", "POST", "DELETE", "PATCH"}
             or not (re.fullmatch(r"/api/shares(?:/[A-Za-z0-9_-]{20,64})?", path)
                     or method == "GET" and (
-                        path == "/api/shares/notifications"
+                        path == "/api/shares/notifications" or ARCHIVE_PATH.fullmatch(path)
                         or re.fullmatch(r"/api/shares/[A-Za-z0-9_-]{20,64}/notes", path))
                     or thread_allowed)):
         raise ShareError("Nieprawidłowa operacja udostępniania.")
@@ -108,7 +111,7 @@ def call_share(method: str, path: str, identity: str, payload=None) -> dict:
             raise ShareError("Sesja Firebase wymaga odświeżenia. Sprawdź połączenie z internetem.") from None
         if error.code == 403:
             raise ShareError("Konto nie ma uprawnień do tej publikacji.") from None
-        if error.code in (400, 409, 410, 413):
+        if error.code in (400, 409, 410, 413, 429):
             raise ShareError(detail or "Nie udało się opublikować mapy.") from None
         if error.code == 404:
             raise ShareError("Nie znaleziono udostępnionej mapy.") from None
