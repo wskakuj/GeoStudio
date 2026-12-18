@@ -187,3 +187,45 @@ handlers.pointerup(e(4,10,10));assert.deepEqual(taps,[1]);
 """
     result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_viewer_parcel_numbers_stagger_inside_slanted_strips_without_overlap():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js unavailable")
+    path = Path(__file__).resolve().parents[1] / "geostudio/web_app/static/share/viewer.js"
+    script = r"""
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const code=fs.readFileSync(process.argv[1],"utf8");
+const logic=code.slice(code.indexOf("const labelMeterPerPixel="),code.indexOf("function drawCompartmentCaptions("));
+const labels=[],canvas={clientWidth:320,clientHeight:250},selection=new Set([1]);
+const ctx={save(){},restore(){},strokeText(){},measureText:()=>({width:23}),fillText:(...args)=>labels.push(args)};
+const api=new Function("ctx","canvas","selection",logic+`
+ const scale=1,ox=0,oy=0;
+ return {captionGrid,captionBox,labelPointInParcel,drawParcelNumbers,parcelCrossSection,labelPixels};
+`)(ctx,canvas,selection);
+const parcels=Array.from({length:8},(_,idx)=>{
+ const x=75+idx*8,geometry=[[[x,15],[x+7,15],[x+27,235],[x+20,235]]];
+ return {idx,geometry,box:[x,15,x+27,235],text:String(901+idx)};
+});
+const hole=[[[0,0],[20,0],[20,20],[0,20]],[[8,5],[12,5],[12,15],[8,15]]];
+assert.equal(api.labelPointInParcel(10,10,hole),false);
+assert.equal(api.parcelCrossSection(hole,true,10,10),4);
+const occupied=api.captionGrid(),size=api.labelPixels(12);
+const existing=api.captionBox(110,125,24,12);
+occupied.add(existing);
+api.drawParcelNumbers(parcels,occupied);
+assert.equal(labels[0][0],"902"); // selection gets first place
+assert.equal(labels.length,8);
+const check=api.captionGrid();
+check.add(existing);
+for(const [text,x,y] of labels){
+ const f=parcels[Number(text)-901],box=api.captionBox(x,y,23,size);
+ assert(api.labelPointInParcel(x,y,f.geometry));
+ assert(!check.intersects(box));
+ check.add(box);
+}
+assert(new Set(labels.map(x=>x[2])).size>=3);
+"""
+    result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr

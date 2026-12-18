@@ -116,7 +116,90 @@ function compartmentMetrics(){
  const size=labelPixels(24);
  return {size,font:"bold "+size+"px Times New Roman, serif",maxWidth:size*8};
 }
-function drawCompartmentCaptions(captions){
+// Labels compete in screen space, independent of geometry drawing order.
+function captionGrid(){
+ const cells=new Map(),cell=48;
+ function visit(box,fn){
+   for(let y=Math.floor(box[1]/cell);y<=Math.floor(box[3]/cell);y++)
+    for(let x=Math.floor(box[0]/cell);x<=Math.floor(box[2]/cell);x++)
+     if(fn(x+":"+y))return true;
+   return false;
+ }
+ return {
+   add(box){visit(box,key=>{if(!cells.has(key))cells.set(key,[]);cells.get(key).push(box);});},
+   intersects(box){return visit(box,key=>(cells.get(key)||[]).some(b=>
+     box[0]<b[2]&&box[2]>b[0]&&box[1]<b[3]&&box[3]>b[1]));},
+ };
+}
+function captionBox(x,y,width,size,pad=size*.22){
+ return [x-width/2-pad,y-size*.62-pad,x+width/2+pad,y+size*.62+pad];
+}
+function labelPointInParcel(x,y,rings){
+ let inside=false;
+ for(const ring of rings)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+   const [ax,ay]=ring[j],[bx,by]=ring[i];
+   if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)inside=!inside;
+ }
+ return inside;
+}
+function parcelCrossSection(rings,alongY,constant,near){
+ const axis=alongY?1:0,cross=1-axis,hits=[];
+ for(const ring of rings)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+   const a=ring[j],b=ring[i];
+   if((a[axis]>constant)===(b[axis]>constant))continue;
+   hits.push(a[cross]+(b[cross]-a[cross])*(constant-a[axis])/(b[axis]-a[axis]));
+ }
+ hits.sort((a,b)=>a-b);
+ let result=null,dist=Infinity;
+ for(let i=0;i+1<hits.length;i+=2){
+   if(hits[i]===hits[i+1])continue;
+   const mid=(hits[i]+hits[i+1])/2,d=Math.abs(mid-near);
+   if(d<dist){dist=d;result=mid;}
+ }
+ return result;
+}
+function drawParcelNumbers(parcels,occupied){
+ if(!parcels.length)return;
+ const size=labelPixels(12);
+ ctx.save();
+ ctx.font="400 "+size+"px Segoe UI, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
+ ctx.lineWidth=size*.14;ctx.strokeStyle="#fff";ctx.fillStyle="#4a5056";
+ for(const selectedPass of [true,false])for(const {idx,text,box,geometry} of parcels){
+   if(selection.has(idx)!==selectedPass)continue;
+   const [l,t,r,b]=box,w=ctx.measureText(text).width;
+   const margin=w/2+size*.22;
+   const xmin=Math.max(l,margin),xmax=Math.min(r,canvas.clientWidth-margin);
+   const ymin=Math.max(t,size),ymax=Math.min(b,canvas.clientHeight-size);
+   if(xmin>xmax||ymin>ymax)continue;
+   const x0=Math.max(xmin,Math.min(xmax,(l+r)/2)),y0=Math.max(ymin,Math.min(ymax,(t+b)/2));
+   const alongY=(b-t)>=(r-l);
+   // Stagger narrow neighboring parcels along their length. Hide any label
+   // that cannot still point to its own polygon without touching another.
+   for(const axis of [alongY,!alongY]){
+     const step=axis?size*1.72:w+size*.5;
+     let placed=false;
+     for(const offset of [0,1,-1,2,-2,3,-3,4,-4,5,-5]){
+       let x=x0+(axis?0:offset*step),y=y0+(axis?offset*step:0);
+       if(x<xmin||x>xmax||y<ymin||y>ymax)continue;
+       let candidate=captionBox(x,y,w,size);
+       if(occupied.intersects(candidate)||!labelPointInParcel((x-ox)/scale,(y-oy)/scale,geometry)){
+         // Follow slanted parcels by finding an interior interval at this offset.
+         const cross=parcelCrossSection(geometry,axis,axis?(y-oy)/scale:(x-ox)/scale,
+             axis?(x-ox)/scale:(y-oy)/scale);
+         if(cross===null)continue;
+         if(axis)x=cross*scale+ox;else y=cross*scale+oy;
+         candidate=captionBox(x,y,w,size);
+         if(x<xmin||x>xmax||y<ymin||y>ymax||occupied.intersects(candidate))continue;
+       }
+       occupied.add(candidate);
+       ctx.strokeText(text,x,y);ctx.fillText(text,x,y);placed=true;break;
+     }
+     if(placed)break;
+   }
+ }
+ ctx.restore();
+}
+function drawCompartmentCaptions(captions,occupied){
  const {size,font,maxWidth}=compartmentMetrics();
  if(!captions.length||size<4)return;
  ctx.save();
@@ -129,12 +212,13 @@ function drawCompartmentCaptions(captions){
    ctx.fillStyle=selection.has(idx)?"#a84c00":"#111111";
    ctx.strokeText(caption.text,x,y,maxWidth);
    ctx.fillText(caption.text,x,y,maxWidth);
+   occupied.add(captionBox(x,y,Math.min(maxWidth,ctx.measureText(caption.text).width),size));
  }
  ctx.restore();
 }
 function draw(){
  if(!canvas.width)return;ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,canvas.clientWidth,canvas.clientHeight);
- const search=$("search").value.trim().toLocaleLowerCase("pl-PL"),captions=[];
+ const search=$("search").value.trim().toLocaleLowerCase("pl-PL"),captions=[],parcelCaptions=[],otherCaptions=[];
  // Snapshot stroke widths are CSS pixels at the initial fit. Thin both the
  // stroke and dashes when zooming out, but cap growth on extreme zoom-in.
  const strokeZoom=Math.min(1.75,scale/fitScale);
@@ -159,15 +243,17 @@ function draw(){
     for(const [x,y] of f.geometry[0]){
       left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
     }
-    const widthPx=(right-left)*scale,heightPx=(top-bottom)*scale;
-    if(widthPx>=size*2&&heightPx>=size*1.15){
-      const [lx,ly]=point([(left+right)/2,(bottom+top)/2]);
-      const maxWidth=Math.min(widthPx*.9,size*10);
-      if(lx<-maxWidth/2||lx>canvas.clientWidth+maxWidth/2||ly<-size||ly>canvas.clientHeight+size)continue;
-      ctx.globalAlpha=1;ctx.font=(isDivision?"700 ":"600 ")+size+"px Segoe UI, sans-serif";ctx.textAlign="center";
-      ctx.textBaseline="middle";ctx.strokeStyle="#fff";ctx.lineWidth=size*.22;
-      ctx.strokeText(label,lx,ly,maxWidth);ctx.fillStyle=isDivision?"#b91c1c":"#173150";
-      ctx.fillText(label,lx,ly,maxWidth);
+    const [l,t]=point([left,bottom]),[r,b]=point([right,top]);
+    const widthPx=r-l,heightPx=b-t;
+    if(f.code==="5216"){
+      if(r>=0&&b>=0&&l<=canvas.clientWidth&&t<=canvas.clientHeight&&
+         Math.max(widthPx,heightPx)>=size*1.8&&Math.min(widthPx,heightPx)>=1){
+        parcelCaptions.push({idx,text:label,box:[l,t,r,b],geometry:f.geometry});
+      }
+    }else if(widthPx>=size*2&&heightPx>=size*1.15){
+      const x=(l+r)/2,y=(t+b)/2,maxWidth=Math.min(widthPx*.9,size*10);
+      if(x<-maxWidth/2||x>canvas.clientWidth+maxWidth/2||y<-size||y>canvas.clientHeight+size)continue;
+      otherCaptions.push({text:label,x,y,size,maxWidth,isDivision});
     }
   }
  }
@@ -177,7 +263,19 @@ function draw(){
   if(f.closed){ctx.fillStyle="rgba(255,183,0,.24)";ctx.fill("evenodd");}
   ctx.strokeStyle="#e78a17";ctx.lineWidth=Math.max(.75,3*strokeZoom);ctx.stroke();
  }
- drawCompartmentCaptions(captions);
+ const occupied=captionGrid();
+ ctx.save();ctx.textAlign="center";ctx.textBaseline="middle";ctx.strokeStyle="#fff";
+ for(const {text,x,y,size,maxWidth,isDivision} of otherCaptions){
+   ctx.font=(isDivision?"700 ":"600 ")+size+"px Segoe UI, sans-serif";ctx.lineWidth=size*.22;
+   ctx.fillStyle=isDivision?"#b91c1c":"#173150";
+   ctx.strokeText(text,x,y,maxWidth);ctx.fillText(text,x,y,maxWidth);
+   occupied.add(captionBox(x,y,Math.min(maxWidth,ctx.measureText(text).width),size));
+ }
+ ctx.restore();
+ drawCompartmentCaptions(captions,occupied);
+ if(focusPin)occupied.add(captionBox(...point(focusPin),22,20,2));
+ for(const pin of pins)occupied.add(captionBox(...point(pin),18,16,2));
+ drawParcelNumbers(parcelCaptions,occupied);
  if(focusPin){
    const [x,y]=point(focusPin);ctx.beginPath();ctx.arc(x,y,11,0,Math.PI*2);
    ctx.fillStyle="#a21caf";ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();
