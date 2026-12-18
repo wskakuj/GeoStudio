@@ -52,7 +52,8 @@ def call_share(method: str, path: str, identity: str, payload=None) -> dict:
     if not base:
         raise ShareError("GeoStudio Share nie jest skonfigurowane w tej wersji programu.")
     if (method not in {"GET", "POST", "DELETE", "PATCH"}
-            or not re.fullmatch(r"/api/shares(?:/[A-Za-z0-9_-]{20,64})?", path)):
+            or not (re.fullmatch(r"/api/shares(?:/[A-Za-z0-9_-]{20,64})?", path)
+                    or method == "GET" and re.fullmatch(r"/api/shares/[A-Za-z0-9_-]{20,64}/notes", path))):
         raise ShareError("Nieprawidłowa operacja udostępniania.")
     if not isinstance(identity, str) or not identity:
         raise ShareError("Zaloguj się do GeoStudio w trybie online.")

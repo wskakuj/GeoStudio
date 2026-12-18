@@ -192,3 +192,6 @@ button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 .share-viewer-dialog header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--edge);font-size:14px}
 .share-viewer-dialog header button{border:1px solid var(--edge);border-radius:8px;padding:7px 12px;color:var(--ink);background:var(--bg)}
 .share-viewer-dialog iframe{display:block;width:100%;height:calc(100% - 51px);border:0;background:#f8fafc}
+.share-notes-list:not([hidden]){margin-top:8px;max-height:250px;overflow:auto;overflow-wrap:anywhere}
+.share-notes-list article{margin:8px 0;padding:8px;border-top:1px solid var(--edge)}
+.share-notes-list article p{white-space:pre-wrap;overflow-wrap:anywhere}

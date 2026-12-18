@@ -8,6 +8,9 @@ const ALLOWED_CODES = new Set(["5216","5214","5220","5230","5310","6900"]);
 const ALLOWED_FIELDS = new Set(["A1","A2","A3","A4","A5","A6","TX"]);
 const HEX = /^#[a-fA-F0-9]{6}$/;
 const ID = /^[a-zA-Z0-9_-]{20,64}$/;
+const MAX_NOTES=100, MAX_NOTE_BYTES=8192, MAX_ANCHORS=20;
+const PAGES_ORIGIN="https://geostudio-share.pages.dev";
+const activeShare=(row,now=Date.now())=>row&&row.status==="active"&&(row.expires_at===null||row.expires_at>now);
 let keysCache = null, keysUntil = 0;
 
 class ApiError extends Error {
@@ -124,7 +127,7 @@ async function usage(env,uid){
 }
 async function list(env,uid){
   const {results}=await env.DB.prepare("SELECT id,name,created_at,expires_at,size_bytes,view_count,status,attributes,inventory FROM shares WHERE owner_uid=? ORDER BY created_at DESC LIMIT 200").bind(uid).all();
-  return json({shares:results.map(r=>({id:r.id,name:r.name,createdAt:r.created_at,expiresAt:r.expires_at,bytes:r.size_bytes,views:r.view_count,status:r.status,attributes:!!r.attributes,inventory:!!r.inventory})),usage:await usage(env,uid)});
+  return json({notesSupported:true,shares:results.map(r=>({id:r.id,name:r.name,createdAt:r.created_at,expiresAt:r.expires_at,bytes:r.size_bytes,views:r.view_count,status:r.status,attributes:!!r.attributes,inventory:!!r.inventory})),usage:await usage(env,uid)});
 }
 async function publish(request,env,uid){
   const declared=Number(request.headers.get("content-length")||0);
@@ -133,6 +136,7 @@ async function publish(request,env,uid){
   if(new TextEncoder().encode(raw).length>MAX_UPLOAD+2048)denied(413,"Podgląd przekracza 5 MB.");
   let input;
   try{input=JSON.parse(raw);}catch(_){denied(400,"Nieprawidłowe dane publikacji.");}
+  if(input?.allowNotes!==undefined&&typeof input.allowNotes!=="boolean")denied(400,"Nieprawidłowe ustawienie uwag.");
   if(!input||!input.snapshot||![1,7,30,0].includes(input.days))denied(400,"Wybierz ważność udostępnienia.");
   validateSnapshot(input.snapshot);
   const snapshot=JSON.stringify(input.snapshot),size=new TextEncoder().encode(snapshot).length;
@@ -148,7 +152,7 @@ async function publish(request,env,uid){
   try{
     // Atomic quota checks in the INSERT avoid concurrent uploads bypassing
     // limits even if several desktop clients publish at the same time.
-    const committed=await env.DB.prepare(
+    const insert=env.DB.prepare(
       "INSERT INTO shares (id,owner_uid,name,created_at,expires_at,size_bytes,status,attributes,inventory) "+
       "SELECT ?,?,?,?,?,?,'active',?,? WHERE "+
       "(SELECT COALESCE(SUM(size_bytes),0) FROM shares WHERE owner_uid=?) + ? <= ? AND "+
@@ -156,13 +160,18 @@ async function publish(request,env,uid){
       "(SELECT COALESCE(SUM(size_bytes),0) FROM shares) + ? <= ?")
       .bind(id,uid,input.snapshot.name,now,expiry,size,
         input.snapshot.options.attributes?1:0,input.snapshot.options.inventory?1:0,
-        uid,size,USER_BYTES,uid,now,MAX_ACTIVE,size,GLOBAL_BYTES).run();
+        uid,size,USER_BYTES,uid,now,MAX_ACTIVE,size,GLOBAL_BYTES);
+    const committed=input.allowNotes===true
+      ? (await env.DB.batch([insert,env.DB.prepare(
+          "INSERT INTO share_note_settings (share_id) SELECT id FROM shares WHERE id=? AND owner_uid=?"
+        ).bind(id,uid)]))[0]
+      : await insert.run();
     if(committed.meta?.changes!==1){
       await env.MAPS.delete(key);
       denied(409,"Brak miejsca na publikację. Usuń niepotrzebne udostępnienia.");
     }
   }catch(e){await env.MAPS.delete(key);throw e;}
-  return json({id,url:new URL("/s/"+id,request.url).href,bytes:size,expiresAt:expiry},201);
+  return json({id,allowNotes:input.allowNotes===true,url:new URL("/s/"+id,request.url).href,bytes:size,expiresAt:expiry},201);
 }
 async function change(request,env,uid,id){
   const row=await env.DB.prepare("SELECT id,status,expires_at FROM shares WHERE id=? AND owner_uid=?").bind(id,uid).first();
@@ -177,18 +186,111 @@ async function change(request,env,uid,id){
   const mode=body?.action;
   if(!["pause","resume"].includes(mode))denied(400,"Nieprawidłowa operacja.");
   if(row.status==="deleting"||mode==="resume"&&row.expires_at!==null&&row.expires_at<=Date.now())denied(409,"Link wygasł lub jest usuwany.");
-  await env.DB.prepare("UPDATE shares SET status=? WHERE id=? AND owner_uid=?").bind(mode==="pause"?"paused":"active",id,uid).run();
+  const changed=await env.DB.prepare("UPDATE shares SET status=? WHERE id=? AND owner_uid=? AND status!='deleting'").bind(mode==="pause"?"paused":"active",id,uid).run();
+  if(changed.meta?.changes!==1)denied(409,"Udostępnienie jest usuwane.");
   return json({id,status:mode==="pause"?"paused":"active"});
 }
 async function publicMap(env,id,ctx){
-  const row=await env.DB.prepare("SELECT owner_uid,expires_at,status FROM shares WHERE id=?").bind(id).first();
-  if(!row||row.status!=="active"||row.expires_at!==null&&row.expires_at<=Date.now())denied(410,"Link wygasł lub został usunięty.");
+  const row=await publicShare(env,id);
+  if(!activeShare(row))denied(410,"Link wygasł lub został usunięty.");
   const object=await env.MAPS.get("shares/"+row.owner_uid+"/"+id+".json");
   if(!object)denied(410,"Mapa jest niedostępna.");
   ctx.waitUntil(env.DB.prepare("UPDATE shares SET view_count=view_count+1 WHERE id=?").bind(id).run().catch(()=>{}));
   return new Response(object.body,{headers:{"Content-Type":"application/json; charset=utf-8",
     "Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff",
+    "X-GeoStudio-Notes":row.notes_enabled===1?"1":"0",
     "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"}});
+}
+async function publicShare(env,id){
+  return env.DB.prepare("SELECT owner_uid,expires_at,status,EXISTS(SELECT 1 FROM share_note_settings WHERE share_id=shares.id) AS notes_enabled FROM shares WHERE id=?").bind(id).first();
+}
+
+async function noteBody(request){
+  if((request.headers.get("content-type")||"").split(";")[0].trim().toLowerCase()!=="application/json")
+    denied(415,"Wymagany JSON.");
+  if(!request.body||Number(request.headers.get("content-length"))>MAX_NOTE_BYTES)
+    denied(413,"Uwagi są za długie.");
+  const reader=request.body.getReader(), chunks=[];
+  let size=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.length;
+      if(size>MAX_NOTE_BYTES){await reader.cancel();denied(413,"Uwagi są za długie.");}
+      chunks.push(value);
+    }
+  }finally{reader.releaseLock();}
+  const raw=new Uint8Array(size);
+  let offset=0;
+  for(const chunk of chunks){raw.set(chunk,offset);offset+=chunk.length;}
+  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));}
+  catch(_){denied(400,"Nieprawidłowa treść uwagi.");}
+}
+
+function normalizeNote(input){
+  if(!input||Array.isArray(input)||typeof input!=="object"||
+     Object.keys(input).some(k=>!["author","text","anchor"].includes(k)))
+    denied(400,"Nieprawidłowa uwaga.");
+  const author=typeof input.author==="string"?input.author.trim():"";
+  const text=typeof input.text==="string"?input.text.trim():"";
+  if(!author||author.length>60||/[\u0000-\u001F\u007F]/.test(author)||
+     !text||text.length>1500||/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text))
+    denied(400,"Wpisz podpis (do 60 znaków) i treść (do 1500 znaków).");
+  const a=input.anchor;
+  if(!a||Array.isArray(a)||typeof a!=="object"||Object.keys(a).length!==2)
+    denied(400,"Wybierz obiekt, grupę obiektów albo pinezkę.");
+  if(a.kind==="features"&&Array.isArray(a.indices)&&a.indices.length>0&&a.indices.length<=MAX_ANCHORS&&
+     a.indices.every(i=>Number.isSafeInteger(i)&&i>=0&&i<100000)&&new Set(a.indices).size===a.indices.length)
+    return {author,text,anchor:{kind:a.kind,indices:[...a.indices].sort((a,b)=>a-b)}};
+  if(a.kind==="pin"&&Array.isArray(a.point)&&a.point.length===2&&a.point.every(Number.isFinite))
+    return {author,text,anchor:{kind:a.kind,point:a.point}};
+  denied(400,"Nieprawidłowe wskazanie na mapie.");
+}
+
+async function addNote(request,env,id){
+  const origin=request.headers.get("Origin");
+  if(origin!==new URL(request.url).origin&&origin!==PAGES_ORIGIN)denied(403,"Nieprawidłowe źródło uwagi.");
+  const note=normalizeNote(await noteBody(request));
+  const row=await publicShare(env,id);
+  if(!activeShare(row))denied(410,"Link wygasł lub został wyłączony.");
+  if(row.notes_enabled!==1)denied(403,"Autor mapy nie włączył uwag.");
+  const count=await env.DB.prepare("SELECT COUNT(*) AS count FROM share_notes WHERE share_id=?").bind(id).first();
+  if(Number(count?.count)>=MAX_NOTES)denied(409,"Osiągnięto limit uwag dla tej mapy.");
+  const object=await env.MAPS.get("shares/"+row.owner_uid+"/"+id+".json");
+  if(!object)denied(410,"Mapa jest niedostępna.");
+  const snapshot=await object.json();
+  let anchor=note.anchor;
+  // Indices are stable within this immutable publication, never across publications.
+  if(anchor.kind==="features"){
+    if(anchor.indices.some(i=>!snapshot.features[i]))denied(400,"Obiekt nie należy do tej mapy.");
+    anchor={kind:"features",items:anchor.indices.map(index=>{
+      const f=snapshot.features[index];return {index,code:f.code,label:f.fields.A1||f.fields.A2||""};
+    })};
+  }else{
+    const [x,y]=anchor.point,[left,bottom,right,top]=snapshot.bounds;
+    if(x<left||x>right||y<bottom||y>top)denied(400,"Pinezka musi leżeć w obszarze udostępnionej mapy.");
+  }
+  const createdAt=Date.now(), noteId=crypto.randomUUID();
+  const result=await env.DB.prepare(
+    "INSERT INTO share_notes (id,share_id,author,note_text,anchor_json,created_at) "+
+    "SELECT ?,s.id,?,?,?,? FROM shares s JOIN share_note_settings cfg ON cfg.share_id=s.id "+
+    "WHERE s.id=? AND s.status='active' AND (s.expires_at IS NULL OR s.expires_at>?) "+
+    "AND (SELECT COUNT(*) FROM share_notes WHERE share_id=s.id) < ?"
+  ).bind(noteId,note.author,note.text,JSON.stringify(anchor),createdAt,id,createdAt,MAX_NOTES).run();
+  if(result.meta?.changes!==1)denied(409,"Mapa przestała przyjmować uwagi lub osiągnęła ich limit.");
+  return json({id:noteId,createdAt},201);
+}
+async function ownerNotes(env,uid,id){
+  const own=await env.DB.prepare("SELECT id FROM shares WHERE id=? AND owner_uid=? AND status!='deleting'").bind(id,uid).first();
+  if(!own)denied(404,"Nie znaleziono udostępnienia.");
+  const {results}=await env.DB.prepare(
+    "SELECT n.id,n.author,n.note_text,n.anchor_json,n.created_at FROM share_notes n "+
+    "JOIN shares s ON s.id=n.share_id WHERE s.id=? AND s.owner_uid=? AND s.status!='deleting' "+
+    "ORDER BY n.created_at DESC,n.id LIMIT ?"
+  ).bind(id,uid,MAX_NOTES).all();
+  return json({notes:results.map(n=>({id:n.id,author:n.author,text:n.note_text,
+    anchor:JSON.parse(n.anchor_json),createdAt:n.created_at}))});
 }
 const browserHeaders=new Headers({"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
  "X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff",
@@ -218,6 +320,10 @@ export default {
       if(!env.DB||!env.MAPS)denied(503,"Brak konfiguracji bazy i magazynu map.");
       const url=new URL(request.url),path=url.pathname,method=request.method;
       if(method==="GET"&&/^\/s\/[a-zA-Z0-9_-]{20,64}$/.test(path))return await htmlAsset(request,env);
+      const publicNote=/^\/api\/public\/([A-Za-z0-9_-]{20,64})\/notes$/.exec(path);
+      if(publicNote&&method==="POST")return await addNote(request,env,publicNote[1]);
+      const ownerNote=/^\/api\/shares\/([A-Za-z0-9_-]{20,64})\/notes$/.exec(path);
+      if(ownerNote&&method==="GET")return await ownerNotes(env,await authenticate(request,env),ownerNote[1]);
       if(method==="GET"&&path.startsWith("/api/public/")){
         const id=path.slice("/api/public/".length);
         if(!ID.test(id))denied(404,"Nie znaleziono mapy.");

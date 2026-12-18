@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id);
 const shareId=/^\/s\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname)?.[1];
 const canvas=$("canvas"),ctx=canvas.getContext("2d");
 let data=null,features=[],visible=new Set(),scale=1,ox=0,oy=0,drag=null,selected=null;
-const selection=new Set();let pins=[],pinMode=false;
+const selection=new Set();let pins=[],pinMode=false,notesEnabled=false;
 const fmt=(n,d=2)=>Number(n).toLocaleString("pl-PL",{maximumFractionDigits:d});
 function validate(input){
  if(!input||input.format!=="geostudio-share-v1"||!Array.isArray(input.features)||input.features.length>100000||!Array.isArray(input.bounds)||input.bounds.length!==4)throw Error("Nieprawidłowy plik GeoStudio Share.");
@@ -88,8 +88,43 @@ function inspect(index,preserve=false){if(!preserve){selection.clear();if(index!
   label.textContent=name;value.textContent=fmt(n/10000,4)+" ha";row.append(label,value);target.append(row);
  }}draw();
 }
-function updateGroup(){const total=[...selection].reduce((sum,i)=>sum+(features[i]?.areaM2??0),0);$("group-summary").textContent=selection.size+" zaznaczonych · suma powierzchni: "+fmt(total/10000,4)+" ha (może obejmować nakładanie)";}
-function renderPins(){const list=$("pins");list.replaceChildren();pins.forEach((p,i)=>{const b=document.createElement("button");b.type="button";b.textContent="Usuń pinezkę "+(i+1);b.addEventListener("click",()=>{pins.splice(i,1);renderPins();draw();});list.append(b);});}
+function updateGroup(){updateNoteAnchors(selection.size>0&&selection.size<=20?"features":undefined);const total=[...selection].reduce((sum,i)=>sum+(features[i]?.areaM2??0),0);$("group-summary").textContent=selection.size+" zaznaczonych · suma powierzchni: "+fmt(total/10000,4)+" ha (może obejmować nakładanie)";}
+function renderPins(){updateNoteAnchors();const list=$("pins");list.replaceChildren();pins.forEach((p,i)=>{const b=document.createElement("button");b.type="button";b.textContent="Usuń pinezkę "+(i+1);b.addEventListener("click",()=>{const prior=$("note-anchor").value;pins.splice(i,1);renderPins();if(prior.startsWith("pin:")){const index=Number(prior.slice(4));updateNoteAnchors(index===i?"":("pin:"+(index>i?index-1:index)));}draw();});list.append(b);});}
+function updateNoteAnchors(preferred){
+ if(!notesEnabled)return;
+ const target=$("note-anchor"),value=preferred??target.value;
+ target.replaceChildren();
+ const add=(key,label)=>{const option=document.createElement("option");option.value=key;option.textContent=label;target.append(option);};
+ add("",selection.size>20?"Zaznacz najwyżej 20 obiektów":"Wybierz miejsce na mapie");
+ if(selection.size>0&&selection.size<=20)add("features","Zaznaczenie: "+selection.size+" obiektów");
+ pins.forEach((p,i)=>add("pin:"+i,"Pinezka "+(i+1)));
+
+ if([...target.options].some(o=>o.value===value))target.value=value;
+}
+$("note-form").addEventListener("submit",async event=>{
+ event.preventDefault();
+ if(!notesEnabled||!shareId)return;
+ const selectedAnchor=$("note-anchor").value;
+ const anchor=selectedAnchor==="features"?{kind:"features",indices:[...selection]}:
+   selectedAnchor.startsWith("pin:")?{kind:"pin",point:pins[Number(selectedAnchor.slice(4))]}:null;
+ if(!anchor)return;
+ const submit=$("note-submit"),feedback=$("note-feedback"),input=$("note-text");
+ if(submit.disabled)return;
+ const text=input.value,author=$("note-author").value;
+ submit.disabled=true;
+ feedback.textContent="Wysyłanie uwagi…";
+ try{
+   const response=await fetch("/api/public/"+encodeURIComponent(shareId)+"/notes",{
+     method:"POST",credentials:"omit",cache:"no-store",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({author,text,anchor})
+   });
+   const result=await response.json().catch(()=>({}));
+   if(!response.ok)throw Error(result.detail||"Nie udało się zapisać uwagi.");
+   if(input.value===text)input.value="";
+   feedback.textContent="Uwaga została zapisana i jest dostępna dla autora mapy.";
+ }catch(e){feedback.textContent=e.message||"Nie udało się wysłać uwagi.";}
+ finally{submit.disabled=false;}
+});
 function setPinMode(value){pinMode=value;$("pin-mode").setAttribute("aria-pressed",String(value));canvas.style.cursor=value?"crosshair":"grab";}
 function load(input){const clean=validate(input);data=input;features=clean;visible=new Set(features.map(f=>f.code));selected=null;selection.clear();pins=[];renderPins();setPinMode(false);$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów · bez edycji i danych ewidencyjnych.";$("status").textContent=(typeof data.name==="string"?data.name.slice(0,100):"Mapa")+" · "+features.length+" obiektów";fit();inspect(null);}
 $("open").addEventListener("click",()=>$("file").click());
@@ -104,7 +139,7 @@ $("zoom-out").addEventListener("click",()=>zoomAt(1/1.3,canvas.clientWidth/2,can
 canvas.addEventListener("wheel",e=>{e.preventDefault();const r=canvas.getBoundingClientRect();zoomAt(e.deltaY<0?1.12:1/1.12,e.clientX-r.left,e.clientY-r.top);},{passive:false});
 canvas.addEventListener("pointerdown",e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,ox,oy,moved:false};});
 canvas.addEventListener("pointermove",e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)drag.moved=true;ox=drag.ox+e.clientX-drag.x;oy=drag.oy+e.clientY-drag.y;draw();});
-canvas.addEventListener("pointerup",e=>{if(!drag)return;const click=!drag.moved;drag=null;if(!click)return;const rect=canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;if(pinMode&&data){if(pins.length<100){pins.push([(x-ox)/scale,(y-oy)/scale]);renderPins();}setPinMode(false);draw();return;}const index=hitTest(x,y);if(e.ctrlKey||e.metaKey||$("group-mode").checked){if(index!==null){if(selection.has(index))selection.delete(index);else selection.add(index);}inspect([...selection].at(-1)??null,true);}else inspect(index);});
+canvas.addEventListener("pointerup",e=>{if(!drag)return;const click=!drag.moved;drag=null;if(!click)return;const rect=canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;if(pinMode&&data){if(pins.length<100){pins.push([(x-ox)/scale,(y-oy)/scale]);renderPins();updateNoteAnchors("pin:"+(pins.length-1));}setPinMode(false);draw();return;}const index=hitTest(x,y);if(e.ctrlKey||e.metaKey||$("group-mode").checked){if(index!==null){if(selection.has(index))selection.delete(index);else selection.add(index);}inspect([...selection].at(-1)??null,true);}else inspect(index);});
 canvas.addEventListener("pointercancel",()=>{drag=null;});
 window.addEventListener("keydown",e=>{if(e.key==="Escape"){setPinMode(false);inspect(null);}});
 
@@ -119,5 +154,7 @@ window.addEventListener("message",event=>{
   try{load(event.data.snapshot);}catch(e){$("status").textContent=e.message;}
 });
 window.addEventListener("resize",resize);resize();
-if(shareId){$("open").hidden=true;fetch("/api/public/"+encodeURIComponent(shareId),{credentials:"omit",cache:"no-store"}).then(async response=>{if(!response.ok)throw Error(response.status===410?"Link wygasł lub został usunięty.":"Mapa jest niedostępna.");return response.json();}).then(load).catch(e=>{$("status").textContent=e.message;$("summary").textContent=e.message;});}
+if(shareId){$("open").hidden=true;fetch("/api/public/"+encodeURIComponent(shareId),{credentials:"omit",cache:"no-store"}).then(async response=>{if(!response.ok)throw Error(response.status===410?"Link wygasł lub został usunięty.":"Mapa jest niedostępna.");notesEnabled=response.headers.get("X-GeoStudio-Notes")==="1";return response.json();}).then(input=>{
+ load(input);$("notes-section").hidden=!notesEnabled;
+}).catch(e=>{$("status").textContent=e.message;$("summary").textContent=e.message;});}
 })();

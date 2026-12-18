@@ -684,7 +684,7 @@
     const tab=$("share-source").value;
     if(!tab)throw Error("Wybierz otwartą mapę.");
     return {documentId:tab,includeAttributes:$("share-attributes").checked,
-      includeInventory:$("share-inventory").checked,days:Number($("share-days").value)};
+      includeInventory:$("share-inventory").checked,allowNotes:!$("share-notes").disabled&&$("share-notes").checked,days:Number($("share-days").value)};
   }
   function shareFeedback(message,invalid=false){
     $("share-feedback").textContent=message;
@@ -706,12 +706,15 @@
   async function shareList(){
     const list=$("share-list");
     list.replaceChildren();
+    $("share-notes").disabled=true;
     if(!shareReady){
       list.textContent="Aby zarządzać publikacjami, skonfiguruj usługę Cloudflare i zaloguj się online.";
       return;
     }
     try{
       const data=await request("/api/share");
+      $("share-notes").disabled=data.notesSupported!==true;
+      if($("share-notes").disabled)$("share-notes").checked=false;
       const used=data.usage?.usedBytes||0,quota=data.usage?.quotaBytes||1;
       $("share-usage").textContent=shareBytes(used)+" / "+shareBytes(quota);
       $("share-space").value=Math.min(100,100*used/quota);
@@ -746,13 +749,35 @@
             }catch(e){shareFeedback(e.message,true);}
           });
         }
+        const notes=document.createElement("section");notes.hidden=true;
+        notes.className="share-notes-list";notes.setAttribute("aria-live","polite");
+        if(row.status!=="deleting")button("Pokaż uwagi",async event=>{
+          const control=event.currentTarget;
+          control.disabled=true;notes.hidden=false;notes.textContent="Wczytywanie uwag…";
+          try{
+            const data=await request("/api/share/"+encodeURIComponent(row.id)+"/notes");
+            notes.replaceChildren();
+            if(!Array.isArray(data.notes)||!data.notes.length)notes.textContent="Brak zapisanych uwag.";
+            for(const note of data.notes||[]){
+              const entry=document.createElement("article"), heading=document.createElement("strong");
+              const body=document.createElement("p"), anchor=document.createElement("small");
+              heading.textContent=note.author+" (podpis odbiorcy) · "+shareDate(note.createdAt);
+              body.textContent=note.text;
+              anchor.textContent=note.anchor?.kind==="pin"
+                ?"Pinezka · "+note.anchor.point.map(n=>Number(n).toFixed(2)).join(", ")
+                :(note.anchor?.items||[]).map(f=>f.code+" · "+(f.label||"obiekt "+(f.index+1))).join("; ");
+              entry.append(heading,body,anchor);notes.append(entry);
+            }
+          }catch(e){notes.textContent="Nie udało się pobrać uwag: "+e.message;}
+          finally{control.disabled=false;control.textContent="Odśwież uwagi";}
+        });
         button("Usuń",async()=>{
-          if(!confirm("Usunąć publikację "+String(row.name||"Mapa")+"? Link przestanie działać, a kopia zniknie z serwera. Oryginał MAP pozostanie na komputerze."))return;
+          if(!confirm("Usunąć publikację "+String(row.name||"Mapa")+"? Link przestanie działać, a kopia i jej uwagi znikną z serwera. Oryginał MAP pozostanie na komputerze."))return;
           try{await request("/api/share/"+encodeURIComponent(row.id),{method:"DELETE"});
             shareFeedback("Publikacja usunięta. Pamięć zwolniona.");await shareList();
           }catch(e){shareFeedback(e.message,true);}
         }).classList.add("danger");
-        item.append(title,info,actions);list.append(item);
+        item.append(title,info,actions,notes);list.append(item);
       }
     }catch(e){list.textContent="Nie udało się pobrać publikacji: "+e.message;}
   }
@@ -815,7 +840,7 @@
   $("share-publish").addEventListener("click",async()=>{
     if(shareBusy||!shareReady)return;
     const options=shareOptions();
-    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+". Bez możliwości edycji."))return;
+    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+". Bez możliwości edycji."+(options.allowNotes?" Każdy z linkiem może wysłać Ci uwagę.":"")))return;
     shareBusy=true;shareSources();shareFeedback("Publikowanie mapy…");
     try{
       const result=await request("/api/share/publish",{method:"POST",
@@ -824,7 +849,9 @@
       if(!/^[A-Za-z0-9_-]{20,64}$/.test(result.id))throw Error("Nieprawidłowy identyfikator publikacji.");
       $("share-created-link").value=shareLink(result.id);
       $("share-created").hidden=false;
-      shareFeedback("Mapa opublikowana. "+shareBytes(result.bytes)+" w chmurze.");
+      if(options.allowNotes&&result.allowNotes!==true)
+        shareFeedback("Mapa opublikowana, ale serwer nie potwierdził przyjmowania uwag.",true);
+      else shareFeedback("Mapa opublikowana. "+shareBytes(result.bytes)+" w chmurze.");
       await shareList();
     }catch(e){shareFeedback(e.message,true);}
     finally{shareBusy=false;shareSources();}

@@ -2,3 +2,6 @@
 #clear-selection{margin-bottom:12px}@media(max-width:850px){.inspect{display:block;grid-column:1/-1;max-height:160px;border-top:1px solid #354354}main{grid-template-rows:minmax(0,1fr) auto}}
 
 #pin-mode[aria-pressed=true]{background:#2563eb}#pins{display:grid;gap:6px;margin-top:8px}#group-mode{justify-self:start}
+
+#notes-section:not([hidden]){display:block;margin-top:12px;border-top:1px solid #354354;padding-top:12px}
+#note-form{display:grid;gap:8px}#note-form label{display:grid;gap:4px}#note-form select,#note-form textarea{width:100%;font:inherit;color:inherit;background:#182331;border:1px solid #354354;border-radius:6px;padding:6px}#note-form textarea{resize:vertical;box-sizing:border-box}#note-feedback{margin:0;overflow-wrap:anywhere}

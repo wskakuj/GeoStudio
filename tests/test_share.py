@@ -131,3 +131,41 @@ def test_share_ui_and_worker_are_separate_from_local_editor():
     assert "localhost" not in worker.lower()  # worker must not proxy desktop endpoints
     assert 'format' in worker and "validateSnapshot" in worker
     assert "readonly" not in viewer or "edyt" in viewer
+
+
+def test_s5_local_routes_proxy_notes_only_with_online_identity(monkeypatch):
+    from geostudio.web_app import share_client
+
+    class Gate:
+        def allows_http(self, method, path):
+            return True
+
+        def share_identity(self):
+            return "mock-firebase-identity"
+
+    calls = []
+
+    def remote(method, path, identity, payload=None):
+        calls.append((method, path, identity, payload))
+        return {"notes": []} if method == "GET" else {"id": "a" * 24, "allowNotes": True}
+
+    monkeypatch.setattr(share_client, "call_share", remote)
+    app = create_app(access_gate=Gate())
+    path = "/api/share/" + "a" * 24 + "/notes"
+    with TestClient(app) as client:
+        headers = {"X-GeoStudio-Token": app.state.api_token}
+        assert client.get(path).status_code == 403
+        assert client.get("/api/share/bad/notes", headers=headers).status_code == 400
+        assert client.get(path, headers=headers).json() == {"notes": []}
+        assert calls == [("GET", "/api/shares/" + "a" * 24 + "/notes",
+                          "mock-firebase-identity", None)]
+        map_hdr = {**headers, "X-Map-Name": "private.MAP"}
+        assert client.post("/api/map", content=map_bytes(), headers=map_hdr).status_code == 200
+        assert client.post("/api/share/publish", json={"allowNotes": "yes"},
+                           headers=headers).status_code == 400
+        preview = client.post("/api/share/preview", json={"allowNotes": True}, headers=headers)
+        assert preview.status_code == 200 and "allowNotes" not in preview.json()["options"]
+        response = client.post("/api/share/publish", json={"allowNotes": True}, headers=headers)
+        assert response.status_code == 200
+        assert calls[-1][3]["allowNotes"] is True
+        assert "allowNotes" not in calls[-1][3]["snapshot"]["options"]

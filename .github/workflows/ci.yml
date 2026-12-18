@@ -23,6 +23,9 @@ jobs:
         run: |
           node --check geostudio/web_app/static/admin.js
           node --check geostudio/web_app/static/tabs.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - name: Validate GeoStudio Share Viewer and Cloudflare Worker
         run: |
           node --check geostudio/web_app/static/share/viewer.js
