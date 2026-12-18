@@ -6,7 +6,9 @@ there is deliberately no local public URL or internet-facing editor.
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
+from math import isfinite
 from hashlib import sha256
 import json
 import re
@@ -19,7 +21,7 @@ SAFE_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 def build_snapshot(workspace, *, include_attributes: bool = True,
-                   allowed_codes=None) -> bytes:
+                   include_inventory: bool = False, allowed_codes=None) -> bytes:
     """Export a defensive allowlist of public map fields.
 
     Reads from the workspace under its lock: no edit history or original
@@ -33,6 +35,15 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
             raise ValueError("Najpierw otwórz mapę.")
         if len(workspace._entries) > MAX_FEATURES:
             raise ValueError("Mapa jest zbyt duża do publikacji (limit 100 000 obiektów).")
+        from .reconciliation import map_key, inventory_match
+        # A map can contain repeated parcel numbers. Never match registry
+        # values to ambiguous identifiers or copy ownership records.
+        entries = workspace._parcel_inventory_entries if include_inventory else {}
+        parcel_keys = [map_key(item.obj) for item in workspace._entries
+                       if item.obj.code == "5216"]
+        parcel_counts = Counter(parcel_keys)
+        scopes = {key[0] for key in parcel_keys}
+        entry_scopes = {key[0] for key in entries if key[0]}
         result = []
         for entry in workspace._entries:
             obj = entry.obj
@@ -50,7 +61,18 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
                 "opacity": min(1., max(0., float(style["opacity"]))),
                 "dash": [float(x) for x in style.get("dash", [])[:8]],
             }
-            result.append({
+            registry = None
+            if include_inventory and obj.code == "5216":
+                key = map_key(obj)
+                if key[1] and parcel_counts[key] == 1:
+                    record, _ = inventory_match(key, entries, scopes, entry_scopes)
+                    if record is not None:
+                        values = (record.get("field"), record.get("ls"))
+                        if all(type(v) in (int, float) and isfinite(v) and v >= 0
+                               for v in values):
+                            registry = {"fieldM2": round(float(values[0]), 3),
+                                        "lsM2": round(float(values[1]), 3)}
+            item = {
                 "code": obj.code,
                 "closed": bool(obj.is_closed),
                 "geometry": geometry,
@@ -61,13 +83,17 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
                     for key, value in obj.fields.items()
                     if include_attributes and key in SAFE_FIELDS and value
                 },
-            })
+            }
+            if registry is not None:
+                item["registry"] = registry
+            result.append(item)
         bounds = [round(float(x), 4) for x in workspace._meta["bounds"]]
         name = str(workspace._meta["name"]).rsplit(".", 1)[0][:100]
         payload = {"format": "geostudio-share-v1", "name": name,
                    "bounds": bounds, "features": result,
                    "createdAt": datetime.now(timezone.utc).isoformat(),
-                   "options": {"attributes": bool(include_attributes)}}
+                   "options": {"attributes": bool(include_attributes),
+                               "inventory": bool(include_inventory)}}
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"),
                           allow_nan=False).encode("utf-8")
         if len(data) > MAX_SNAPSHOT_BYTES:
