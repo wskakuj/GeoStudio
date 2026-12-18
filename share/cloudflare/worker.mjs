@@ -217,20 +217,20 @@ export default {
     try{
       if(!env.DB||!env.MAPS)denied(503,"Brak konfiguracji bazy i magazynu map.");
       const url=new URL(request.url),path=url.pathname,method=request.method;
-      if(method==="GET"&&/^\/s\/[a-zA-Z0-9_-]{20,64}$/.test(path))return htmlAsset(request,env);
+      if(method==="GET"&&/^\/s\/[a-zA-Z0-9_-]{20,64}$/.test(path))return await htmlAsset(request,env);
       if(method==="GET"&&path.startsWith("/api/public/")){
         const id=path.slice("/api/public/".length);
         if(!ID.test(id))denied(404,"Nie znaleziono mapy.");
-        return publicMap(env,id,ctx);
+        return await publicMap(env,id,ctx);
       }
       if(path==="/api/shares"&&(method==="GET"||method==="POST")){
         const uid=await authenticate(request,env);
-        return method==="GET"?list(env,uid):publish(request,env,uid);
+        return await (method==="GET"?list(env,uid):publish(request,env,uid));
       }
       const match=/^\/api\/shares\/([a-zA-Z0-9_-]{20,64})$/.exec(path);
       if(match&&["DELETE","PATCH"].includes(method)){
         const uid=await authenticate(request,env);
-        return change(request,env,uid,match[1]);
+        return await change(request,env,uid,match[1]);
       }
       if(method==="GET"&&path==="/health")return json({ready:true,service:"GeoStudio Share"});
       if(method==="GET"&&["/viewer.js","/viewer.css","/s/viewer.js","/s/viewer.css"].includes(path)){
