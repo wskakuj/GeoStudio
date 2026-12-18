@@ -146,9 +146,21 @@ async function publish(request,env,uid){
   const now=Date.now(),expiry=input.days?now+input.days*86400000:null;
   await env.MAPS.put(key,snapshot,{httpMetadata:{contentType:"application/json"}});
   try{
-    await env.DB.prepare("INSERT INTO shares (id,owner_uid,name,created_at,expires_at,size_bytes,status,attributes,inventory) VALUES (?,?,?,?,?,?,'active',?,?)")
+    // Atomic quota checks in the INSERT avoid concurrent uploads bypassing
+    // limits even if several desktop clients publish at the same time.
+    const committed=await env.DB.prepare(
+      "INSERT INTO shares (id,owner_uid,name,created_at,expires_at,size_bytes,status,attributes,inventory) "+
+      "SELECT ?,?,?,?,?,?,'active',?,? WHERE "+
+      "(SELECT COALESCE(SUM(size_bytes),0) FROM shares WHERE owner_uid=?) + ? <= ? AND "+
+      "(SELECT COUNT(*) FROM shares WHERE owner_uid=? AND status='active' AND (expires_at IS NULL OR expires_at>?)) < ? AND "+
+      "(SELECT COALESCE(SUM(size_bytes),0) FROM shares) + ? <= ?")
       .bind(id,uid,input.snapshot.name,now,expiry,size,
-        input.snapshot.options.attributes?1:0,input.snapshot.options.inventory?1:0).run();
+        input.snapshot.options.attributes?1:0,input.snapshot.options.inventory?1:0,
+        uid,size,USER_BYTES,uid,now,MAX_ACTIVE,size,GLOBAL_BYTES).run();
+    if(committed.meta?.changes!==1){
+      await env.MAPS.delete(key);
+      denied(409,"Brak miejsca na publikację. Usuń niepotrzebne udostępnienia.");
+    }
   }catch(e){await env.MAPS.delete(key);throw e;}
   return json({id,url:new URL("/s/"+id,request.url).href,bytes:size,expiresAt:expiry},201);
 }
