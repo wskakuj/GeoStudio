@@ -123,6 +123,21 @@ test("S1–S12: notes, private replies, unread state, code rotation, rate limit,
   })});
   assert.equal((await guest("z".repeat(43))).status,404);
   assert.equal((await call(ownerThread,"GET",undefined,other)).status,404);
+  assert.equal((await call("/api/shares/inbox")).status,401);
+  assert.equal((await call("/api/shares/inbox?filter=bad","GET",undefined,owner)).status,400);
+  assert.equal((await (await call("/api/shares/inbox","GET",undefined,other)).json()).items.length,0);
+  assert.equal((await call(ownerThread+"/review","POST",{reviewed:true},other)).status,404);
+  assert.equal((await call(ownerThread+"/review","POST",{reviewed:"yes"},owner)).status,400);
+  const review=await call(ownerThread+"/review","POST",{reviewed:true},owner);
+  assert.equal(review.status,200);
+  assert.equal((await review.json()).reviewed,true);
+  const reviewed=await (await call("/api/shares/inbox?filter=reviewed","GET",undefined,owner)).json();
+  assert.equal(reviewed.items.length,1);
+  assert.equal(reviewed.items[0].noteId,receipt.id);
+  assert.equal(reviewed.items[0].unread,true);
+  assert.equal((await (await call(ownerThread,"GET",undefined,owner)).json()).reviewed,true);
+  assert.equal((await (await guest(receipt.guestKey)).json()).reviewed,undefined);
+
   assert.equal((await call(ownerThread+"/locate","GET",undefined,other)).status,404);
   assert.equal((await call(inbox)).status,401);
   assert.equal((await (await call(inbox,"GET",undefined,other)).json()).unread,0);
@@ -133,6 +148,15 @@ test("S1–S12: notes, private replies, unread state, code rotation, rate limit,
   assert.deepEqual(witness.anchor,notes.find(n=>n.id===receipt.id).anchor);
   assert.equal((await call(ownerThread+"/seen","POST",{guestSeq:0},owner)).status,200);
   assert.equal((await (await call(inbox,"GET",undefined,owner)).json()).unread,1);
+  const readButStillListed=await (await call("/api/shares/inbox","GET",undefined,owner)).json();
+  assert.equal(readButStillListed.items.find(n=>n.noteId===receipt.id).unread,false);
+  assert.equal(readButStillListed.items.find(n=>n.noteId===receipt.id).reviewed,true);
+  assert.equal((await call(ownerThread+"/review","POST",{reviewed:false},owner)).status,200);
+  const reopened=await (await call("/api/shares/inbox?filter=pending","GET",undefined,owner)).json();
+  assert.equal(reopened.items.length,2);
+  assert.equal(reopened.items.find(n=>n.noteId===receipt.id).unread,false);
+  assert.equal((await call(ownerThread+"/review","POST",{reviewed:true},owner)).status,200);
+
   assert.equal((await call(ownerThread,"POST",{text:"Odpowiedź właściciela"},owner)).status,201);
   assert.equal((await guest(receipt.guestKey)).status,200);
   const forGuest=await (await guest(receipt.guestKey)).json();
@@ -161,9 +185,16 @@ test("S1–S12: notes, private replies, unread state, code rotation, rate limit,
   assert.equal((await call(ownPath+"/notes","GET",undefined,owner)).status,200);
   assert.equal((await call(ownPath,"PATCH",{action:"resume"},owner)).status,200);
   const insert=db.prepare("INSERT INTO share_notes VALUES(?,?,?,?,?,?)");
-  for(let n=0;n<97;n++)insert.run(String(n),id,"a","b","{}",n);
+  for(let n=0;n<97;n++)insert.run(crypto.randomUUID(),id,"a","b","{}",n);
   const race=await Promise.all([call(publicPath+"/notes","POST",pin),call(publicPath+"/notes","POST",pin)]);
   assert.deepEqual(race.map(r=>r.status).sort(),[201,409]);
+  const listFirst=await (await call("/api/shares/inbox","GET",undefined,owner)).json();
+  assert.equal(listFirst.items.length,40);
+  assert.ok(listFirst.next);
+  const listSecond=await (await call("/api/shares/inbox?cursor="+encodeURIComponent(listFirst.next),"GET",undefined,owner)).json();
+  assert.equal(listSecond.items.length,40);
+  assert.equal(listFirst.items.filter(n=>listSecond.items.some(m=>m.noteId===n.noteId)).length,0);
+
   db.prepare("UPDATE shares SET expires_at=? WHERE id=?").run(Date.now()-1000,id);
   assert.equal((await call(publicPath+"/notes","POST",pin)).status,410);
   assert.equal((await call(ownPath,"DELETE",undefined,owner)).status,200);
@@ -172,6 +203,7 @@ test("S1–S12: notes, private replies, unread state, code rotation, rate limit,
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_guest").get().n,0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_replies").get().n,0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_seen").get().n,0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM share_note_review").get().n,0);
   assert.equal(maps.size,1);
   // S9–S12: one protected production-shaped publication and paginated export.
   const protectedShare=await call("/api/shares","POST",{snapshot,days:7,allowNotes:true,protectShare:true},owner);

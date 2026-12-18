@@ -138,20 +138,20 @@ async function guestRequest(method,payload){
 }
 async function refreshGuestThread(){
  if(!guestThread)return;
- const root=$("guest-thread"), status=$("guest-thread-feedback"), messages=$("guest-thread-messages");
- root.hidden=false;
+ const status=$("guest-thread-feedback"), messages=$("guest-thread-messages");
  const button=$("guest-thread-refresh");
  button.disabled=true;
  try{
    const data=await guestRequest("GET");
    if(!data)return;
    messages.replaceChildren();
-   const add=(author,text)=>{
+   const add=(author,text,role)=>{
      const entry=document.createElement("article"), title=document.createElement("strong"), body=document.createElement("p");
+     entry.className=role==="owner"?"thread-message thread-owner":"thread-message";
      title.textContent=author;body.textContent=text;entry.append(title,body);messages.append(entry);
    };
    add(data.note.author,data.note.text);
-   for(const r of data.replies||[])add(r.role==="owner"?"Właściciel mapy":"Ty",r.text);
+   for(const r of data.replies||[])add(r.role==="owner"?"Właściciel mapy":"Ty",r.text,r.role);
    guestAnchor=data.note.anchor;
    $("guest-thread-locate").disabled=false;
    $("guest-reply-form").hidden=!data.canReply;
@@ -159,21 +159,35 @@ async function refreshGuestThread(){
  }catch(e){status.textContent=e.message;$("guest-reply-form").hidden=true;}
  finally{button.disabled=false;}
 }
-function setGuestThread(pair){
+function setGuestThread(pair,open=false){
  const match=threadPattern.exec(pair);
  if(!shareId||!match)return;
  guestThread=match.slice(1);
  const url=new URL(location.href);
  url.hash="watek="+match[0];
  $("guest-thread-link").value=url.href;
+ $("guest-thread-open").hidden=false;
+ if(open&&!$("guest-thread").open)$("guest-thread").showModal();
  try{
    sessionStorage.setItem(guestSlot(),match[0]);
    if(location.hash.startsWith("#watek="))history.replaceState(null,"",location.pathname+location.search);
  }catch(_){}
  void refreshGuestThread();
 }
+$("guest-thread-open").addEventListener("click",()=>{
+ if(!guestThread)return;
+ $("guest-thread").showModal();void refreshGuestThread();
+});
+$("guest-thread-close").addEventListener("click",()=>$("guest-thread").close());
 $("guest-thread-refresh").addEventListener("click",()=>refreshGuestThread());
-$("guest-thread-locate").addEventListener("click",()=>{if(guestAnchor)focusNote(guestAnchor);});
+$("guest-thread-copy").addEventListener("click",async()=>{
+ const link=$("guest-thread-link"),feedback=$("guest-thread-feedback");
+ try{await navigator.clipboard.writeText(link.value);feedback.textContent="Prywatny link skopiowany.";}
+ catch(_){link.focus();link.select();feedback.textContent="Skopiuj zaznaczony link.";}
+});
+$("guest-thread-locate").addEventListener("click",()=>{
+ if(guestAnchor){$("guest-thread").close();requestAnimationFrame(()=>focusNote(guestAnchor));}
+});
 $("guest-reply-form").addEventListener("submit",async e=>{
  e.preventDefault();
  const input=$("guest-reply-text"),button=$("guest-reply-submit"),text=input.value.trim(),status=$("guest-thread-feedback");
@@ -216,7 +230,10 @@ $("note-form").addEventListener("submit",async event=>{
    if(!response.ok)throw Error(result.detail||"Nie udało się zapisać uwagi.");
    if(input.value===text)input.value="";
    feedback.textContent="Uwaga została zapisana i jest dostępna dla autora mapy.";
-   if(result.guestKey)setGuestThread(result.id+"."+result.guestKey);
+   if(result.guestKey){
+     setGuestThread(result.id+"."+result.guestKey);
+     feedback.textContent+=" Odpowiedzi znajdziesz u góry w „Prywatnym wątku”.";
+   }
  }catch(e){feedback.textContent=e.message||"Nie udało się wysłać uwagi.";}
  finally{submit.disabled=false;}
 });
@@ -253,7 +270,7 @@ window.addEventListener("message",event=>{
   }catch(e){$("status").textContent=e.message;}
 });
 window.addEventListener("hashchange",()=>{
- if(shareId&&notesEnabled&&location.hash.startsWith("#watek="))setGuestThread(location.hash.slice(7));
+ if(shareId&&notesEnabled&&location.hash.startsWith("#watek="))setGuestThread(location.hash.slice(7),true);
 });
 window.addEventListener("resize",resize);resize();
 async function loadSharedMap(enteringCode=false){
@@ -276,7 +293,7 @@ async function loadSharedMap(enteringCode=false){
    if(notesEnabled){
      let pair=location.hash.startsWith("#watek=")?location.hash.slice(7):"";
      if(!pair)try{pair=sessionStorage.getItem(guestSlot())||"";}catch(_){}
-     if(pair)setGuestThread(pair);
+     if(pair)setGuestThread(pair,location.hash.startsWith("#watek="));
    }
  }catch(e){$("status").textContent=e.message;$("summary").textContent=e.message;feedback.textContent=e.message;}
  finally{button.disabled=false;}

@@ -7874,6 +7874,39 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     });
     ctx.restore();
   }
+  function drawSharedNoteHighlight() {
+    const target=state.shareNoteHighlight;
+    if(!target||target.token!==state.edit?.documentToken||target.revision!==state.edit?.revision)return;
+    const ring=(point,radius)=>{
+      const p=worldToScreen(point[0],point[1]);
+      ctx.moveTo(p.x+radius,p.y);ctx.arc(p.x,p.y,radius,0,Math.PI*2);
+    };
+    const outline=()=>{
+      ctx.lineWidth=7;ctx.strokeStyle="#fff";ctx.stroke();
+      ctx.lineWidth=4;ctx.strokeStyle="#b31cb2";ctx.stroke();
+    };
+    ctx.save();ctx.setLineDash([]);ctx.lineJoin="round";ctx.lineCap="round";
+    if(target.marker?.point?.length===2){
+      ctx.beginPath();ring(target.marker.point,11);ctx.fillStyle="#a21caf";ctx.fill();
+      ctx.lineWidth=3;ctx.strokeStyle="#fff";ctx.stroke();
+    }
+    for(const f of target.marker?.features||[]){
+      ctx.beginPath();
+      for(const part of f.geometry){
+        if(!part.length)continue;
+        if(part.length===1){ring(part[0],9);continue;}
+        for(let i=0;i<part.length;i++){
+          const p=worldToScreen(part[i][0],part[i][1]);
+          if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y);
+        }
+        if(f.closed)ctx.closePath();
+      }
+      if(f.closed){ctx.fillStyle="rgba(179,28,178,.23)";ctx.fill("evenodd");}
+      outline();
+    }
+    ctx.restore();
+  }
+
   function draw() {
     state.scheduled=false;
     if(activeTrace&&!state.exporting){
@@ -7913,7 +7946,7 @@ saved.visualPath+"\nZachowaj obok MAP.":""));
     for(const feature of features) renderStroke(feature);
     drawReconciliation(features);
     drawLegalOwnership(features);
-    renderHighlights(features);drawTopologyHighlight(features);
+    renderHighlights(features);drawTopologyHighlight(features);drawSharedNoteHighlight();
     drawMoveGhost(features);drawMoveMagnet();
     // No bitmap snapshot or resampling is made during a wheel frame.
     // The map remains rendered in native screen-space vector precision.
@@ -12432,10 +12465,15 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   });
 
   if(documentId){
+    window.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&!event.isComposing&&state.shareNoteHighlight){
+        state.shareNoteHighlight=null;requestDraw();
+      }
+    },{capture:true});
     window.GeoStudioDocument={
       status:editorStatus,openPicker:chooseMapHere,saveCopy:downloadMapCopy,
       setShortcuts:applyShortcutBindings,
-      focusSharedNote:target=>{
+      focusSharedNote:(target,marker)=>{
         if(!state.meta||!state.edit||state.edit.documentToken!==target?.documentToken||
            state.edit.revision!==target.revision||!Array.isArray(target.extent)||
            target.extent.length!==4||!target.extent.every(Number.isFinite))return false;
@@ -12448,8 +12486,9 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
         if(!Number.isFinite(scale)||scale<=0)return false;
         state.center={x:(l+r)/2,y:(t+b)/2};
         state.scale=Math.max(.000001,Math.min(3500,scale));
+        state.shareNoteHighlight={token:target.documentToken,revision:target.revision,marker};
         requestDraw();scheduleViewport(true);
-        inform("Wyśrodkowano miejsce uwagi z opublikowanej mapy.");
+        inform("Podświetlono miejsce uwagi. Esc usuwa podświetlenie.");
         return true;
       },
       restoreRecovery:async(record)=>{

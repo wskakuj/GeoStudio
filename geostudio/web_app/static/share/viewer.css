@@ -14,3 +14,17 @@
 
 #map-access-form:not([hidden]){display:grid;position:absolute;z-index:3;top:16px;left:16px;right:16px;max-width:420px;gap:8px;padding:14px;border:1px solid #354354;border-radius:8px;background:#182331}
 #map-access-form label{display:grid;gap:4px}#map-access-form button{justify-self:start}
+
+#guest-thread{box-sizing:border-box;width:min(600px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;border:1px solid #486174;border-radius:14px;padding:18px;background:#172534;color:#eef6ff}
+#guest-thread::backdrop{background:#101927c2}
+#guest-thread .thread-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:0 0 12px;border:0;background:transparent}
+#guest-thread h2{margin:2px 0 0;font-size:1.35rem}
+.thread-tools{display:flex;gap:8px;flex-wrap:wrap}
+.thread-link-box{margin:10px 0 0;border:1px solid #354354;border-radius:8px;padding:7px 10px}
+.thread-link-box summary{cursor:pointer}
+.thread-link-box input{width:100%;box-sizing:border-box}
+#guest-thread-messages{display:grid;gap:8px;max-height:min(37dvh,350px);overflow:auto;padding:8px 0}
+#guest-thread-messages .thread-message{margin-right:12%;padding:8px 10px;border:0;border-radius:10px;background:#243648}
+#guest-thread-messages .thread-owner{margin-left:12%;margin-right:0;background:#234b5c}
+#guest-thread-messages .thread-message p{margin:4px 0 0}
+#guest-reply-form:not([hidden]){display:grid;gap:8px}#guest-reply-form button{justify-self:end}

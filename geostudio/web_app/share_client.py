@@ -24,9 +24,13 @@ NOTE_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 ARCHIVE_PATH = re.compile(
     r"/api/shares/[A-Za-z0-9_-]{20,64}/archive(?:\?after=[0-9]{1,16}&until=[0-9]{1,16})?"
 )
+INBOX_PATH = re.compile(
+    r"/api/shares/inbox\?filter=(?:all|pending|reviewed|unread)(?:&cursor=[0-9]{1,15}%3A"
+    + NOTE_ID.pattern + r")?"
+)
 THREAD_PATH = re.compile(
     r"/api/shares/[A-Za-z0-9_-]{20,64}/notes/(?P<note>" + NOTE_ID.pattern
-    + r")(?P<operation>/seen|/locate)?"
+    + r")(?P<operation>/seen|/locate|/review)?"
 )
 
 
@@ -61,12 +65,13 @@ def call_share(method: str, path: str, identity: str, payload=None) -> dict:
         raise ShareError("GeoStudio Share nie jest skonfigurowane w tej wersji programu.")
     thread = THREAD_PATH.fullmatch(path)
     thread_allowed = bool(thread and method in {
-        None: {"GET", "POST"}, "/seen": {"POST"}, "/locate": {"GET"},
+        None: {"GET", "POST"}, "/seen": {"POST"}, "/locate": {"GET"}, "/review": {"POST"},
     }[thread["operation"]])
     if (method not in {"GET", "POST", "DELETE", "PATCH"}
             or not (re.fullmatch(r"/api/shares(?:/[A-Za-z0-9_-]{20,64})?", path)
                     or method == "GET" and (
                         path == "/api/shares/notifications" or ARCHIVE_PATH.fullmatch(path)
+                        or INBOX_PATH.fullmatch(path)
                         or re.fullmatch(r"/api/shares/[A-Za-z0-9_-]{20,64}/notes", path))
                     or thread_allowed)):
         raise ShareError("Nieprawidłowa operacja udostępniania.")

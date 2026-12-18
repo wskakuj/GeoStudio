@@ -53,3 +53,10 @@ Pierwszy etap obejmuje migawki, **nie** synchronizację w czasie rzeczywistym. B
 - Limit na publikację: 100 uwag, 10 nowych uwag na 10 minut i 40 odpowiedzi na 10 minut, przy maksymalnie 30 odpowiedziach w jednym wątku. Przy rosnącym ruchu zweryfikuj zużycie usługi u dostawcy.
 - Właściciel może pobrać archiwum uwag i odpowiedzi jako JSON lub CSV z panelu. CSV neutralizuje treści przypominające formuły arkusza. Archiwum nie zawiera kodu mapy, prywatnych kluczy wątków, danych logowania ani surowego pliku MAP. Pobierz je przed skasowaniem publikacji.
 - Przed Workerem zastosuj również dodawaną tabelę `share_access_codes`. Po wdrożeniu Pages sprawdź świeżą publikację: bez kodu mapa jest niedostępna, prawidłowy kod otwiera mapę, zmiana kodu blokuje stary, a zwykły link nie udostępnia prywatnego wątku. Po zalogowaniu zweryfikuj dzwonek, odpowiedź, lokalizację, oba eksporty i wstrzymanie. Użyj fikcyjnej mapy i osobnego okna bez sesji właściciela.
+
+## Rozpatrywanie uwag
+
+- Dzwonek otwiera stałą listę wszystkich uwag. Filtry rozdzielają nieprzeczytane, rozpatrzone i oczekujące. Odczytanie wątku nie zmienia statusu rozpatrzenia; właściciel może go przełączać w obie strony. Status nie jest ujawniany odbiorcy.
+- „Pokaż miejsce uwagi” podświetla wskazany obiekt, grupę lub pinezkę bez edycji mapy. W otwartej zgodnej mapie nakładkę usuwa Esc. W razie zmian geometrii program pokazuje miejsce w migawce publikacji.
+- W przeglądarce przycisk „Prywatny wątek” jest na górnym pasku i otwiera osobne okno. Przycisk pojawia się po dodaniu uwagi lub po wejściu przez istniejący prywatny link.
+- Przed wdrożeniem Workera zastosuj i sprawdź nową addytywną tabelę D1 `share_note_review`. Istniejące uwagi zaczynają ze statusem „Do rozpatrzenia”, bez zmiany ich historii odczytu ani odpowiedzi.

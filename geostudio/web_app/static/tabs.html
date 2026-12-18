@@ -55,12 +55,19 @@
   </div></footer>
 </dialog>
 <dialog id="share-inbox" class="share-card" aria-labelledby="share-inbox-title">
-  <header class="share-heading"><div><small>GEOSTUDIO · SHARE</small><h2 id="share-inbox-title">Powiadomienia o uwagach</h2></div>
+  <header class="share-heading"><div><small>GEOSTUDIO · SHARE</small><h2 id="share-inbox-title">Uwagi do udostępnionych map</h2></div>
     <div><button id="share-inbox-refresh" type="button">Odśwież</button>
     <button id="share-inbox-close" type="button">Zamknij ×</button></div>
   </header>
-  <div id="share-inbox-list" class="share-list" aria-live="polite"></div>
-  <section id="share-inbox-thread" class="share-notes-list" hidden></section>
+  <label class="share-inbox-filter">Pokaż<select id="share-inbox-filter">
+    <option value="all">Wszystkie uwagi</option><option value="pending">Do rozpatrzenia</option>
+    <option value="reviewed">Rozpatrzone</option><option value="unread">Nieprzeczytane</option>
+  </select></label>
+  <div class="share-inbox-grid">
+    <div><div id="share-inbox-list" class="share-list" aria-live="polite"></div>
+      <button id="share-inbox-more" type="button" hidden>Wczytaj więcej</button></div>
+    <section id="share-inbox-thread" class="share-notes-list" hidden></section>
+  </div>
 </dialog>
 <dialog id="share-viewer-dialog" class="share-viewer-dialog" aria-label="Podgląd mapy i miejsca uwagi">
   <header><strong>Podgląd odbiorcy · GeoStudio Share</strong>

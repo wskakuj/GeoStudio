@@ -709,7 +709,7 @@
   const inboxBadge=$("share-inbox-badge");
   const replyOptions=value=>({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value)});
   const shareThreadPath=(shareId,noteId)=>"/api/share/"+encodeURIComponent(shareId)+"/notes/"+encodeURIComponent(noteId);
-  let inboxBusy=false, inboxEpoch=0;
+  let inboxBusy=false, inboxEpoch=0, listEpoch=0, inboxCursor=null, loadingMore=false;
   async function refreshInbox(showErrors=false){
     if(inboxBusy||!ready||!accessActive)return;
     const list=$("share-inbox-list");
@@ -720,32 +720,57 @@
       if(epoch!==inboxEpoch)return;
       const count=Number(data.unread)||0;
       inboxBadge.textContent=count>0?" ("+count+")":"";
-      if(!inbox.open)return;
-      list.replaceChildren();
-      if(!data.items?.length){list.textContent="Brak nieprzeczytanych uwag. Wcześniejsze uwagi są w Moich udostępnieniach.";return;}
-      if(count>data.items.length){
-        const info=document.createElement("p");
-        info.textContent="Pokazano "+data.items.length+" najnowszych z "+count+" powiadomień.";list.append(info);
-      }
-      for(const row of data.items){
-        const button=document.createElement("button");
-        button.type="button";
-        button.textContent=(row.kind==="reply"?"Nowa odpowiedź":"Nowa uwaga")+" · "+row.mapName+" · "+shareDate(row.createdAt);
+    }catch(_){
+      if(epoch===inboxEpoch)inboxBadge.textContent="";
+    }finally{inboxBusy=false;}
+  }
+  async function loadInbox(append=false){
+    if(!inbox.open||!accessActive||append&&(!inboxCursor||loadingMore))return;
+    const list=$("share-inbox-list"),more=$("share-inbox-more");
+    const epoch=append?listEpoch:++listEpoch;
+    const params=new URLSearchParams({filter:$("share-inbox-filter").value});
+    if(append){params.set("cursor",inboxCursor);loadingMore=true;}
+    else {
+      inboxCursor=null;more.hidden=true;
+      list.textContent="Wczytywanie uwag…";
+    }
+    more.disabled=true;
+    try{
+      const data=await request("/api/share/inbox?"+params.toString());
+      if(listEpoch!==epoch||!inbox.open)return;
+      if(!append)list.replaceChildren();
+      if(!append&&!data.items?.length)list.textContent="Brak uwag pasujących do filtra.";
+      for(const row of data.items||[]){
+        const button=document.createElement("button"),title=document.createElement("strong");
+        const meta=document.createElement("small"),preview=document.createElement("span");
+        button.type="button";button.className="share-inbox-row";
+        title.textContent=row.mapName;
+        meta.textContent=(row.reviewed?"Rozpatrzona":"Do rozpatrzenia")+
+          (row.unread?" · Nieprzeczytana":"")+" · "+row.author+" · "+shareDate(row.createdAt);
+        preview.textContent=row.preview;
+        button.append(title,meta,preview);
         button.addEventListener("click",()=>showShareThread($("share-inbox-thread"),row.shareId,row.noteId));
         list.append(button);
       }
+      inboxCursor=data.next||null;more.hidden=!inboxCursor;
     }catch(e){
-      if(epoch===inboxEpoch){inboxBadge.textContent="";if(showErrors&&inbox.open)list.textContent=e.message;}
-    }finally{inboxBusy=false;}
+      if(listEpoch===epoch&&inbox.open)list.textContent=e.message;
+    }finally{
+      if(append)loadingMore=false;
+      if(listEpoch===epoch)more.disabled=false;
+    }
   }
   $("share-inbox-open").addEventListener("click",()=>{
     if(!accessActive)return;
-    $("share-inbox-thread").hidden=true;
-    $("share-inbox-list").textContent="Wczytywanie…";
-    inbox.showModal();void refreshInbox(true);
+    const target=$("share-inbox-thread");
+    target.hidden=true;target._shareThread=null;
+    inbox.showModal();void loadInbox();void refreshInbox();
   });
+  inbox.addEventListener("close",()=>{listEpoch++;$("share-inbox-thread")._shareThread=null;});
   $("share-inbox-close").addEventListener("click",()=>inbox.close());
-  $("share-inbox-refresh").addEventListener("click",()=>refreshInbox(true));
+  $("share-inbox-refresh").addEventListener("click",()=>{void loadInbox();void refreshInbox();});
+  $("share-inbox-filter").addEventListener("change",()=>loadInbox());
+  $("share-inbox-more").addEventListener("click",()=>loadInbox(true));
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void refreshInbox();});
 
   async function showShareThread(target,shareId,noteId){
@@ -776,7 +801,11 @@
           const place=await request(path+"/locate?documents="+encodeURIComponent(ids.join(",")));
           if(target._shareThread!==key)return;
           const tab=tabs.get(place.editor?.documentId);
-          if(tab?.frame.contentWindow.GeoStudioDocument?.focusSharedNote(place.editor)){
+          const geometry=place.anchor?.kind==="features"
+            ?(place.anchor.items||[]).slice(0,20).map(item=>place.snapshot?.features?.[item.index]).filter(Boolean)
+                .map(({closed,geometry})=>({closed,geometry})):null;
+          const marker=place.anchor?.kind==="pin"?{point:place.anchor.point}:{features:geometry};
+          if(tab?.frame.contentWindow.GeoStudioDocument?.focusSharedNote(place.editor,marker)){
             if(inbox.open)inbox.close();
             if(shareDialog.open)shareDialog.close();
             select(place.editor.documentId);
@@ -784,7 +813,27 @@
         }catch(e){message.textContent=e.message;}
         finally{locate.disabled=false;}
       });
-      target.append(locate);
+      const review=document.createElement("button"), reviewState=document.createElement("span");
+      review.type="button";reviewState.className="share-review-state";
+      const setReview=reviewed=>{
+        reviewState.textContent=reviewed?"Rozpatrzona":"Do rozpatrzenia";
+        review.textContent=reviewed?"Oznacz do rozpatrzenia":"Oznacz jako rozpatrzoną";
+        review.dataset.reviewed=String(reviewed);
+      };
+      setReview(data.reviewed===true);
+      review.addEventListener("click",async()=>{
+        if(review.disabled)return;
+        review.disabled=true;
+        try{
+          const result=await request(path+"/review",replyOptions({reviewed:review.dataset.reviewed!=="true"}));
+          if(target._shareThread!==key)return;
+          setReview(result.reviewed===true);message.textContent="";
+          if(inbox.open)void loadInbox();
+        }catch(e){if(target._shareThread===key)message.textContent=e.message;}
+        finally{review.disabled=false;}
+      });
+      const toolbar=document.createElement("div");toolbar.className="share-row-actions";
+      toolbar.append(locate,review,reviewState);target.append(toolbar);
       if(data.canReply){
         const label=document.createElement("label"), input=document.createElement("textarea"), send=document.createElement("button");
         label.textContent="Odpowiedź dla odbiorcy";input.maxLength=1500;input.rows=3;
@@ -804,6 +853,7 @@
       try{
         await request(path+"/seen",replyOptions({guestSeq:data.guestSeq}));
         void refreshInbox();
+        if(inbox.open)void loadInbox();
       }catch(e){if(target._shareThread===key)message.textContent=e.message;}
     }catch(e){if(target._shareThread===key)target.textContent=e.message;}
   }
