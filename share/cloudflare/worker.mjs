@@ -70,6 +70,11 @@ async function authenticate(request,env){
   return claims.sub;
 }
 function validateSnapshot(payload){
+  // Never store or serve unrecognized keys (especially accidental PII).
+  const isExact=(o,keys)=>Object.keys(o).every(k=>keys.has(k));
+  if(!payload||typeof payload!=="object"||!isExact(payload,new Set(["format","name","bounds","features","createdAt","options"])))denied(400,"Dodatkowe pola publikacji są zabronione.");
+  if(!payload.options||typeof payload.options!=="object"||!isExact(payload.options,new Set(["attributes","inventory"])))denied(400,"Nieznane opcje publikacji.");
+  if(payload.createdAt!==undefined&&(typeof payload.createdAt!=="string"||payload.createdAt.length>50))denied(400,"Nieprawidłowa data publikacji.");
   if(!payload||payload.format!=="geostudio-share-v1"||
      typeof payload.name!=="string"||payload.name.length>100||
      !Array.isArray(payload.bounds)||payload.bounds.length!==4||
@@ -78,6 +83,7 @@ function validateSnapshot(payload){
   if(!payload.options||typeof payload.options.attributes!=="boolean")denied(400,"Brak ustawień podglądu.");
   let totalPoints=0;
   for(const f of payload.features){
+    if(!f||typeof f!=="object"||!isExact(f,new Set(["code","closed","geometry","style","areaM2","fields","registry"])))denied(400,"Nieznane pole obiektu.");
     if(!f||!ALLOWED_CODES.has(f.code)||typeof f.closed!=="boolean"||
        !Array.isArray(f.geometry)||f.geometry.length>128||
        !f.style||typeof f.style!=="object"||!f.fields||typeof f.fields!=="object")denied(400,"Nieprawidłowy obiekt podglądu.");
@@ -89,6 +95,7 @@ function validateSnapshot(payload){
           !pair.every(n=>Number.isFinite(n)))denied(400,"Nieprawidłowe współrzędne.");
     }
     const s=f.style;
+    if(!isExact(s,new Set(["stroke","strokeWidth","fill","opacity","dash"])))denied(400,"Nieznany parametr stylu.");
     if(!HEX.test(s.stroke)||!(s.fill===null||HEX.test(s.fill))||
        !Number.isFinite(s.strokeWidth)||s.strokeWidth<.5||s.strokeWidth>8||
        !Number.isFinite(s.opacity)||s.opacity<0||s.opacity>1||
