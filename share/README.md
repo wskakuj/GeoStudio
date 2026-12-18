@@ -10,7 +10,7 @@ GeoStudio Share to osobny, prywatny magazyn podglądów map i przeglądarka WWW 
 - Prywatny Cloudflare R2 (bez publicznego bucketu), D1 z listą udostępnień, weryfikacja podpisu ID tokenu Firebase i uprawnień użytkownika w Firestore na każdym żądaniu właściciela.
 - Każde konto widzi tylko swoje linki; kopiowanie, wstrzymywanie, wznawianie i **usuwanie z odzyskaniem przestrzeni**. Limity początkowe 500 MB / 20 aktywnych linków na konto, 8 GB globalnie, 5 MB na jedną publikację.
 - Wygasłe linki zwracają HTTP 410, a zadanie dzienne usuwa ich dane z R2. Usunięcie publikacji nie usuwa oryginalnego MAP z dysku.
-- Bez serwera chmurowego można wyeksportować podgląd JSON i otworzyć go w niezależnej przeglądarce `share/public/viewer.html` (lokalny plik, bez linku publicznego).
+- Bez serwera chmurowego można wyeksportować podgląd JSON i otworzyć go w niezależnej przeglądarce `geostudio/web_app/static/share/viewer.html` (lokalny plik, bez linku publicznego).
 
 ## Wdrożenie usługi — wymagane po stronie właściciela Cloudflare
 
