@@ -98,24 +98,31 @@ const picking=code.slice(code.indexOf("function hitTest("),code.indexOf("functio
 const events=[];
 const ctx=new Proxy({}, {get(o,key) {return o[key]??((...args)=>{
  events.push([key,...args]);if(key==="measureText")return {width:24};
-});}});
+});},set(o,key,value){o[key]=value;events.push(["set",key,value]);return true;}});
 const visible=new Set(["Numery oddziałów","Linia obrębu"]),selection=new Set([0]);
 const search={value:""};
 const app=new Function("ctx","visible","selection","$",logic+drawing+picking+`
- const point=p=>p, canvas={width:200,clientWidth:200,clientHeight:100};
+ let scale=1;const fitScale=1,point=p=>p.map(x=>x*scale),canvas={width:200,clientWidth:200,clientHeight:100};
  const focusPin=null,pins=[];
  const raw=[
   {code:"6900",fields:{TX:" 17a "},geometry:[[[10,20],[70,20]]],layer:"Numery oddziałów"},
   {code:"6900",fields:{},geometry:[[[15,60],[75,60]]],layer:"Numery oddziałów"},
   {code:"5214",fields:{},geometry:[[[30,80],[90,80]]],layer:"Linia obrębu"}
  ];
- const features=raw.map(f=>({...f,closed:false,areaM2:null,style:{stroke:"#000000",strokeWidth:1,dash:[]},
+ const features=raw.map(f=>({...f,closed:false,areaM2:null,style:{stroke:"#000000",strokeWidth:2,dash:[8,4]},
    caption:compartmentCaption(f.code,f.fields,f.geometry)}));
- return {draw,hitTest,features};
+ return {draw,hitTest,features,setScale:s=>{scale=s;}};
 `)(ctx,visible,selection,()=>search);
 app.draw();
 assert.deepEqual(app.features[0].caption,{text:"17a",anchor:[40,20]});
-assert.deepEqual(events.filter(x=>x[0]==="fillText"),[["fillText","17a",40,20,140]]);
+assert.deepEqual(events.filter(x=>x[0]==="fillText").map(x=>x.slice(0,4)),[["fillText","17a",40,20]]);
+const picture=()=>{
+ const font=events.find(e=>e[0]==="set"&&e[1]==="font")[2];
+ return {height:Number(font.match(/([\d.]+)px/)[1]),
+   width:events.find(e=>e[0]==="set"&&e[1]==="lineWidth")[2],
+   dash:events.find(e=>e[0]==="setLineDash"&&e[1].length)[1]};
+};
+const atFit=picture();
 assert.deepEqual(events.filter(x=>x[0]==="moveTo"),[["moveTo",15,60],["moveTo",30,80]]);
 assert.equal(app.hitTest(41,24),0);
 assert.equal(app.hitTest(12,20),null); // transparent old baseline is not clickable
@@ -123,6 +130,16 @@ assert.equal(app.hitTest(50,60),1);
 search.value="brak";
 assert.equal(app.hitTest(41,24),null);
 search.value="";
+events.length=0;app.setScale(.5);app.draw();
+const far=picture();
+assert.equal(far.height,atFit.height/2);
+assert.equal(far.width,atFit.width/2);
+assert.deepEqual(far.dash,[4,2]);
+assert.equal(app.hitTest(20,10),0);
+events.length=0;app.setScale(.125);app.draw();
+assert.equal(events.some(x=>x[0]==="fillText"),false);
+assert.notEqual(app.hitTest(5,2.5),0);
+app.setScale(1);
 visible.delete("Numery oddziałów");events.length=0;app.draw();
 assert.equal(events.some(x=>x[0]==="fillText"),false);
 assert.equal(app.hitTest(41,24),null);
