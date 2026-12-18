@@ -684,7 +684,7 @@
     const tab=$("share-source").value;
     if(!tab)throw Error("Wybierz otwartą mapę.");
     return {documentId:tab,includeAttributes:$("share-attributes").checked,
-      includeInventory:$("share-inventory").checked,days:Number($("share-days").value)};
+      includeInventory:$("share-inventory").checked,includeOwnership:$("share-ownership").checked,days:Number($("share-days").value)};
   }
   function shareFeedback(message,invalid=false){
     $("share-feedback").textContent=message;
@@ -815,7 +815,7 @@
   $("share-publish").addEventListener("click",async()=>{
     if(shareBusy||!shareReady)return;
     const options=shareOptions();
-    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+". Bez możliwości edycji."))return;
+    if(!confirm("Opublikować podgląd mapy? Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji."))return;
     shareBusy=true;shareSources();shareFeedback("Publikowanie mapy…");
     try{
       const result=await request("/api/share/publish",{method:"POST",
