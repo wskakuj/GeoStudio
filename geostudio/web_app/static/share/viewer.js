@@ -4,6 +4,7 @@ const $=id=>document.getElementById(id);
 const shareId=/^\/s\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname)?.[1];
 const canvas=$("canvas"),ctx=canvas.getContext("2d");
 let data=null,features=[],visible=new Set(),scale=1,ox=0,oy=0,drag=null,selected=null;
+const selection=new Set();let pins=[],pinMode=false;
 const fmt=(n,d=2)=>Number(n).toLocaleString("pl-PL",{maximumFractionDigits:d});
 function validate(input){
  if(!input||input.format!=="geostudio-share-v1"||!Array.isArray(input.features)||input.features.length>100000||!Array.isArray(input.bounds)||input.bounds.length!==4)throw Error("Nieprawidłowy plik GeoStudio Share.");
@@ -45,13 +46,14 @@ function draw(){
   }
  }
  ctx.globalAlpha=1;
- if(selected!==null&&features[selected]&&visible.has(features[selected].code)){
-  const f=features[selected];path(f);ctx.setLineDash([]);
+ for(const index of selection){
+  const f=features[index];if(!f||!visible.has(f.code))continue;path(f);ctx.setLineDash([]);
   if(f.closed){ctx.fillStyle="rgba(255,183,0,.24)";ctx.fill("evenodd");}
   ctx.strokeStyle="#e78a17";ctx.lineWidth=3;ctx.stroke();
  }
+ for(const [i,p] of pins.entries()){const [x,y]=point(p);ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.fillStyle="#2563eb";ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();ctx.fillStyle="#fff";ctx.font="bold 10px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(String(i+1),x,y);}
 }
-function renderLayers(){const list=$("layers");list.replaceChildren();const codes=[...new Set(features.map(f=>f.code))].sort();for(const code of codes){const label=document.createElement("label"),check=document.createElement("input"),name=document.createElement("span");check.type="checkbox";check.checked=true;check.addEventListener("change",()=>{if(check.checked)visible.add(code);else visible.delete(code);if(selected!==null&&!visible.has(features[selected].code))inspect(null);else draw();});name.textContent=code+" · "+features.filter(f=>f.code===code).length;label.append(check,name);list.append(label);}}
+function renderLayers(){const list=$("layers");list.replaceChildren();const codes=[...new Set(features.map(f=>f.code))].sort();for(const code of codes){const label=document.createElement("label"),check=document.createElement("input"),name=document.createElement("span");check.type="checkbox";check.checked=true;check.addEventListener("change",()=>{if(check.checked)visible.add(code);else visible.delete(code);for(const i of selection)if(!visible.has(features[i].code))selection.delete(i);inspect([...selection].at(-1)??null,true);});name.textContent=code+" · "+features.filter(f=>f.code===code).length;label.append(check,name);list.append(label);}}
 function hitTest(x,y){
  // Prefer nearby outlines, then the smallest containing polygon. This makes
  // nested parcels and land-use areas independently selectable.
@@ -75,7 +77,7 @@ function hitTest(x,y){
  }
  return edge??inside;
 }
-function inspect(index){selected=index;const target=$("details");target.replaceChildren();if(index===null){target.textContent="Kliknij obiekt na mapie.";draw();return;}
+function inspect(index,preserve=false){if(!preserve){selection.clear();if(index!==null)selection.add(index);}selected=index;updateGroup();const target=$("details");target.replaceChildren();if(index===null){target.textContent="Kliknij obiekt na mapie.";draw();return;}
  const f=features[index],h=document.createElement("h2");h.textContent="Obiekt "+f.code;target.append(h);
  for(const [key,value] of Object.entries(f.fields)){if(!["A1","A2","A3","A4","A5","A6","TX"].includes(key)||typeof value!=="string")continue;const row=document.createElement("div");row.className="detail";const k=document.createElement("span"),v=document.createElement("b");k.textContent=key;v.textContent=value;row.append(k,v);target.append(row);}
  if(f.areaM2!==null){const p=document.createElement("p");p.textContent="Powierzchnia: "+fmt(f.areaM2/10000,4)+" ha";target.append(p);}
@@ -86,9 +88,14 @@ function inspect(index){selected=index;const target=$("details");target.replaceC
   label.textContent=name;value.textContent=fmt(n/10000,4)+" ha";row.append(label,value);target.append(row);
  }}draw();
 }
-function load(input){const clean=validate(input);data=input;features=clean;visible=new Set(features.map(f=>f.code));selected=null;$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów · bez edycji i danych ewidencyjnych.";$("status").textContent=(typeof data.name==="string"?data.name.slice(0,100):"Mapa")+" · "+features.length+" obiektów";fit();inspect(null);}
+function updateGroup(){const total=[...selection].reduce((sum,i)=>sum+(features[i]?.areaM2??0),0);$("group-summary").textContent=selection.size+" zaznaczonych · suma powierzchni: "+fmt(total/10000,4)+" ha (może obejmować nakładanie)";}
+function renderPins(){const list=$("pins");list.replaceChildren();pins.forEach((p,i)=>{const b=document.createElement("button");b.type="button";b.textContent="Usuń pinezkę "+(i+1);b.addEventListener("click",()=>{pins.splice(i,1);renderPins();draw();});list.append(b);});}
+function setPinMode(value){pinMode=value;$("pin-mode").setAttribute("aria-pressed",String(value));canvas.style.cursor=value?"crosshair":"grab";}
+function load(input){const clean=validate(input);data=input;features=clean;visible=new Set(features.map(f=>f.code));selected=null;selection.clear();pins=[];renderPins();setPinMode(false);$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów · bez edycji i danych ewidencyjnych.";$("status").textContent=(typeof data.name==="string"?data.name.slice(0,100):"Mapa")+" · "+features.length+" obiektów";fit();inspect(null);}
 $("open").addEventListener("click",()=>$("file").click());
 $("file").addEventListener("change",async()=>{const file=$("file").files[0];if(!file)return;try{if(file.size>50*1024*1024)throw Error("Plik przekracza 50 MB.");load(JSON.parse(await file.text()));}catch(e){alert(e.message);}finally{$("file").value="";}});
+$("pin-mode").addEventListener("click",()=>setPinMode(!pinMode));
+$("clear-pins").addEventListener("click",()=>{pins=[];renderPins();draw();});
 $("clear-selection").addEventListener("click",()=>inspect(null));
 $("search").addEventListener("input",draw);$("fit").addEventListener("click",fit);
 function zoomAt(mult,x,y){const old=scale;scale=Math.min(1e8,Math.max(1e-8,scale*mult));ox=x-(x-ox)*scale/old;oy=y-(y-oy)*scale/old;draw();}
@@ -97,9 +104,9 @@ $("zoom-out").addEventListener("click",()=>zoomAt(1/1.3,canvas.clientWidth/2,can
 canvas.addEventListener("wheel",e=>{e.preventDefault();const r=canvas.getBoundingClientRect();zoomAt(e.deltaY<0?1.12:1/1.12,e.clientX-r.left,e.clientY-r.top);},{passive:false});
 canvas.addEventListener("pointerdown",e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,ox,oy,moved:false};});
 canvas.addEventListener("pointermove",e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)drag.moved=true;ox=drag.ox+e.clientX-drag.x;oy=drag.oy+e.clientY-drag.y;draw();});
-canvas.addEventListener("pointerup",e=>{if(!drag)return;const click=!drag.moved;drag=null;if(!click)return;const rect=canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;inspect(hitTest(x,y));});
+canvas.addEventListener("pointerup",e=>{if(!drag)return;const click=!drag.moved;drag=null;if(!click)return;const rect=canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;if(pinMode&&data){if(pins.length<100){pins.push([(x-ox)/scale,(y-oy)/scale]);renderPins();}setPinMode(false);draw();return;}const index=hitTest(x,y);if(e.ctrlKey||e.metaKey||$("group-mode").checked){if(index!==null){if(selection.has(index))selection.delete(index);else selection.add(index);}inspect([...selection].at(-1)??null,true);}else inspect(index);});
 canvas.addEventListener("pointercancel",()=>{drag=null;});
-window.addEventListener("keydown",e=>{if(e.key==="Escape")inspect(null);});
+window.addEventListener("keydown",e=>{if(e.key==="Escape"){setPinMode(false);inspect(null);}});
 
 window.addEventListener("message",event=>{
   // The local preview frame has an opaque sandbox origin. Only the GeoStudio
