@@ -133,3 +133,5 @@ main{grid-template-columns:220px minmax(0,1fr) clamp(245px,27vw,350px)}
 #orthophoto-status{position:absolute;left:8px;top:8px;max-width:70%;padding:4px 8px;
   pointer-events:none;background:#13253bee;border:1px solid #6584a8;color:#f5fbff;border-radius:6px;font-size:12px}
 #orthophoto-status[hidden]{display:none}
+
+.object-heading h3{min-width:0;overflow-wrap:anywhere}

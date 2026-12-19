@@ -13,16 +13,26 @@ def test_share_hit_detection():
 const assert=require("node:assert/strict"),fs=require("node:fs");
 const code=fs.readFileSync(process.argv[1],"utf8");
 const part=code.slice(code.indexOf("function hitTest("),code.indexOf("function inspect("));
-const polygon=(size)=>({code:"5216",layer:"Działki",closed:true,areaM2:size*size,geometry:[[[0,0],[size,0],[size,size],[0,size]]]});
-const features=[polygon(100),polygon(40),{code:"5214",layer:"Linia obrębu",closed:false,geometry:[[[60,20],[60,80]]]}];
-const visible=new Set(["Działki","Linia obrębu"]);
+const polygon=(size,code,layer)=>({code,layer,closed:true,areaM2:size*size,geometry:[[[0,0],[size,0],[size,size],[0,size]]]});
+const features=[
+ polygon(100,"5216","Działki"),polygon(40,"5310","Wydzielenie"),
+ {code:"5214",layer:"Linia obrębu",closed:false,geometry:[[[60,20],[60,180]]]},
+ polygon(12,"5230","Użytki Leśne"),polygon(18,"5220","Użytki"),
+ {code:"6900",layer:"Numery oddziałów",closed:false,caption:{text:"8",anchor:[140,150]},geometry:[[[140,150]]]},
+ {...polygon(180,"5310","Wydzielenie"),closed:false}
+];
+const visible=new Set(features.map(f=>f.layer));
 const hit=new Function("features","visible","point",part+";return hitTest;")(features,visible,p=>p);
-assert.equal(hit(20,20),1);
+assert.equal(hit(12,12),1); // Smaller 5310, not overlying land use.
 assert.equal(hit(80,80),0);
-assert.equal(hit(62,50),2);
-assert.equal(hit(150,150),null);
-visible.delete("Linia obrębu");
-assert.equal(hit(62,50),0);
+assert.equal(hit(62,50),0); // 5214 line does not intercept the parcel.
+assert.equal(hit(60,150),null);
+assert.equal(hit(140,150),null);
+assert.equal(hit(175,175),null); // Open 5310 is not a polygon.
+visible.delete("Wydzielenie");
+assert.equal(hit(12,12),0);
+visible.delete("Działki");
+assert.equal(hit(12,12),null);
 """
     result = subprocess.run([node, "-e", script, str(path)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -124,9 +134,9 @@ const picture=()=>{
 };
 const atFit=picture();
 assert.deepEqual(events.filter(x=>x[0]==="moveTo"),[["moveTo",15,60],["moveTo",30,80]]);
-assert.equal(app.hitTest(41,24),0);
+assert.equal(app.hitTest(41,24),null);
 assert.equal(app.hitTest(12,20),null); // transparent old baseline is not clickable
-assert.equal(app.hitTest(50,60),1);
+assert.equal(app.hitTest(50,60),null);
 search.value="brak";
 assert.equal(app.hitTest(41,24),null);
 search.value="";
@@ -135,7 +145,7 @@ const far=picture();
 assert.equal(far.height,atFit.height/2);
 assert.equal(far.width,atFit.width/2);
 assert.deepEqual(far.dash,[4,2]);
-assert.equal(app.hitTest(20,10),0);
+assert.equal(app.hitTest(20,10),null);
 events.length=0;app.setScale(.125);app.draw();
 assert.equal(events.some(x=>x[0]==="fillText"),false);
 assert.notEqual(app.hitTest(5,2.5),0);
