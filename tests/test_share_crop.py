@@ -121,3 +121,63 @@ def test_preview_matches_publication_and_rejects_stale_crop(monkeypatch):
                 assert client.post("/api/share/"+route,
                                    json=dict(options, crop=stale), headers=headers).status_code == 400
         assert len(uploads) == 1
+
+
+def test_thin_clipped_corner_keeps_exact_frame_and_original_map(monkeypatch):
+    # Normal-sized, valid source triangle whose intersection is thinner
+    # than the usual 0.0001 m serialization grid in the Y direction.
+    east, north = 520000, 580000
+    source = (MapBuilder()
+              .object("5216", "THIN", {"A2": "101", "OWNER": "PRIVATE"},
+                      [(north, east), (north - .05, east + 1.001),
+                       (north - .1, east)])
+              .object("5310", "OUTSIDE", {"A1": "NO-CROP"},
+                      [(north, east), (north, east-2), (north-1, east-2),
+                       (north-1, east)])
+              .build())
+    ws = PreviewWorkspace()
+    ws.load_map(source, "corner.MAP")
+    before = tuple(ws._doc.lines)
+    bounds = [east+1.0009, -north-.2, east+2, -north+.1]
+    class Gate:
+        def allows_http(self, method, path): return True
+        def share_identity(self): return "owner-session"
+
+    uploads = []
+
+    def upload(method, path, identity, data):
+        uploads.append(data["snapshot"])
+        return {"id": "a" * 24}
+
+    monkeypatch.setattr(share_client, "call_share", upload)
+    app = create_app(ws, access_gate=Gate())
+    with TestClient(app) as client:
+        headers = {"X-GeoStudio-Token": app.state.api_token}
+        options = {"crop": selected(ws, bounds), "includeInventory": True, "includeAttributes": True}
+        preview = client.post("/api/share/preview", json=options, headers=headers)
+        assert preview.status_code == 200, preview.text
+        assert not uploads
+        publish = client.post("/api/share/publish", json=options, headers=headers)
+        assert publish.status_code == 200, publish.text
+        result = preview.json()
+        assert len(uploads) == 1
+        assert uploads[0] == result | {"createdAt": uploads[0]["createdAt"]}
+    assert result["bounds"] == bounds
+    assert len(result["features"]) == 1
+    feature = result["features"][0]
+    assert feature["fields"] == {"A2": "101"}
+    assert "registry" not in feature
+    (ring,) = feature["geometry"]
+    assert Polygon(ring).is_valid and Polygon(ring).area > 0
+    assert len({y for x, y in ring}) >= 3
+    assert all(bounds[0] <= x <= bounds[2] and bounds[1] <= y <= bounds[3] for x, y in ring)
+    assert tuple(ws._doc.lines) == before
+
+
+def test_invalid_source_stays_blocked_instead_of_silently_disappearing():
+    source = MapBuilder().object("5310", "BOW",
+                                points=[(0, 0), (1, 2), (1, 0), (0, 2)]).build()
+    ws = PreviewWorkspace()
+    ws.load_map(source, "invalid.MAP")
+    with pytest.raises(ValueError, match="Nie można bezpiecznie przyciąć obiektu"):
+        build_snapshot(ws, crop=selected(ws, [1, -2, 3, 1]))

@@ -90,30 +90,41 @@ def _components(shape, kind):
 def _cropped_geometry(obj, parts, frame, bounds):
     """Clip in (east, south) coordinates; keep dimension and even/odd holes."""
     from shapely import affinity
-    from shapely.geometry import LineString, Point, Polygon
+    from shapely.geometry import LineString, MultiPolygon, Point, Polygon
     from shapely.errors import GEOSException
     from .geometry_6a import geometry_of
 
-    def coords(ring):
-        return [[min(bounds[2], max(bounds[0], round(x, 4))),
-                 min(bounds[3], max(bounds[1], round(y, 4)))] for x, y in ring]
+    def coords(ring, *, rounded=True):
+        return [[min(bounds[2], max(bounds[0], round(x, 4) if rounded else x)),
+                 min(bounds[3], max(bounds[1], round(y, 4) if rounded else y))]
+                for x, y in ring]
 
     try:
         if obj.is_closed:
             # geometry_of reconstructs holes and islands from native P records.
             shape = geometry_of(obj)
             clipped = affinity.affine_transform(shape, (0, 1, -1, 0, 0, 0)).intersection(frame)
-            rings = []
-            area = 0.
-            for poly in _components(clipped, "Polygon"):
-                exterior = coords(poly.exterior.coords)
-                holes = [coords(ring.coords) for ring in poly.interiors]
-                result = Polygon(exterior, holes)
-                if not result.is_valid or result.area <= 0:
-                    raise ValueError("Kontur zanika po zaokrągleniu.")
-                rings.extend([exterior, *holes])
-                area += result.area
-            return rings, round(area, 3)
+            polygons = list(_components(clipped, "Polygon"))
+            if not polygons:
+                return [], 0.
+            # Keep the existing representation unless its rounding collapses
+            # a sliver, moves a hole onto its shell, or joins distinct parts.
+            # In those cases serialize the already-clipped coordinates at full
+            # precision. Never repair the source or move/expand the frame.
+            for rounded in (True, False):
+                rings = []
+                published = []
+                for poly in polygons:
+                    exterior = coords(poly.exterior.coords, rounded=rounded)
+                    holes = [coords(ring.coords, rounded=rounded) for ring in poly.interiors]
+                    rings.extend([exterior, *holes])
+                    published.append(Polygon(exterior, holes))
+                if any(not poly.is_valid or poly.area <= 0 for poly in published):
+                    continue
+                result = published[0] if len(published) == 1 else MultiPolygon(published)
+                if result.is_valid and frame.covers(result):
+                    return rings, round(result.area, 3)
+            raise ValueError("Przycięty kontur nie zachowuje poprawnej geometrii.")
         output = []
         for part in parts:
             if len(part) == 1:
