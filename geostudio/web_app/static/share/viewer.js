@@ -407,35 +407,22 @@ function renderLayers(){
  }
 }
 function hitTest(x,y){
- // Prefer nearby outlines, then the smallest containing polygon. This makes
- // nested parcels and land-use areas independently selectable.
+ // Only parcels and forest divisions can be picked from the map. A visible
+ // layer above them is not necessarily interactive. Old notes still retain
+ // their original object indexes and can be reopened through their anchor.
  let edge=null, distance=7, inside=null, area=Infinity;
- let compartment;
  for(let i=features.length-1;i>=0;i--){
-  const f=features[i];if(!visible.has(f.layer))continue;
-  if(f.caption){
-    const search=$("search").value.trim().toLocaleLowerCase("pl-PL");
-    if(search&&!Object.values(f.fields).some(v=>String(v).toLocaleLowerCase("pl-PL").includes(search)))continue;
-    const {size,font,maxWidth}=compartment??=compartmentMetrics();
-    if(size<4)continue; // No hit target for a caption not drawn at this zoom.
-    const [lx,ly]=point(f.caption.anchor);
-    if(Math.abs(y-ly)>size*.65+3||Math.abs(x-lx)>maxWidth/2+3)continue;
-    ctx.save();ctx.font=font;
-    const half=Math.min(maxWidth,ctx.measureText(f.caption.text).width)/2+3;
-    ctx.restore();
-    if(Math.abs(x-lx)<=half)return i;
-    continue;
-  }
+  const f=features[i];
+  if(!f.closed||(f.code!=="5216"&&f.code!=="5310")||!visible.has(f.layer))continue;
   let contains=false;
   for(const ring of f.geometry){
    for(let j=0;j<ring.length;j++){
-    if(!f.closed&&j===0)continue;
     const [ax,ay]=point(ring[(j+ring.length-1)%ring.length]),[bx,by]=point(ring[j]);
     const dx=bx-ax,dy=by-ay,len=dx*dx+dy*dy;
     const t=len?Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/len)):0;
     const d=Math.hypot(x-ax-t*dx,y-ay-t*dy);
     if(d<distance){distance=d;edge=i;}
-    if(f.closed&&(ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)contains=!contains;
+    if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)contains=!contains;
    }
   }
   if(contains&&(f.areaM2??Infinity)<area){area=f.areaM2??Infinity;inside=i;}
@@ -454,11 +441,12 @@ function inspect(index,preserve=false){
  selected=index;$("mobile-inspect").classList.toggle("has-selection",index!==null);updateGroup();const target=$("details");target.replaceChildren();
  if(index===null){
    const empty=document.createElement("p");empty.className="empty-detail";
-   empty.textContent=focusPin?"Wskazano miejsce uwagi.":"Kliknij obiekt na mapie, aby zobaczyć jego dane.";
+   empty.textContent=focusPin?"Wskazano miejsce uwagi.":"Wybierz działkę lub wydzielenie na mapie, aby zobaczyć szczegóły.";
    target.append(empty);draw();return;
  }
  const f=features[index],h=document.createElement("h3");
- h.textContent=f.layer==="Użytki Leśne"?"Użytek leśny":
+ const parcelNumber=f.code==="5216"&&typeof f.fields.A2==="string"?f.fields.A2.trim():"";
+ h.textContent=parcelNumber?"Działka "+parcelNumber:f.layer==="Użytki Leśne"?"Użytek leśny":
    ({"5216":"Działka","5214":"Linia obrębu","5220":"Użytek","5230":"Użytek","5310":"Wydzielenie","6900":"Numer oddziału"})[f.code];
  const badge=document.createElement("span");badge.className="object-code";badge.textContent=f.code;
  const heading=document.createElement("div");heading.className="object-heading";heading.append(h,badge);target.append(heading);
@@ -469,6 +457,7 @@ function inspect(index,preserve=false){
  };
  if(f.areaM2!==null)row("Powierzchnia na mapie",fmt(f.areaM2/10000,4)+" ha");
  for(const [key,value] of Object.entries(f.fields)){
+   if(f.code==="5216"&&key==="A2")continue; // Shown in the heading.
    if(["A1","A2","A3","A4","A5","A6","TX"].includes(key)&&typeof value==="string"&&value.trim())row(key==="TX"?"Opis":key,value);
  }
  if(fields.childElementCount)target.append(fields);
