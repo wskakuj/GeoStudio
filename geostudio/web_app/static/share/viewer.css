@@ -122,3 +122,14 @@ main{grid-template-columns:220px minmax(0,1fr) clamp(245px,27vw,350px)}
  #guest-thread{margin:auto;padding:12px;max-height:calc(100dvh - 24px)}
  #map-access-form:not([hidden]){top:12px;left:12px;right:12px}
 }
+
+
+/* Public orthophoto: the map remains usable if the optional provider fails. */
+#orthophoto-panel{margin:14px 0;padding-top:10px;border-top:1px solid #3b5064}
+#orthophoto-title{font-size:.92em;margin:0 0 7px}
+#orthophoto-panel label{display:flex;align-items:center;gap:8px;margin:0;min-height:36px;color:#edf5ff}
+#orthophoto-panel:has(input:disabled) label{color:#bac9d8}
+#orthophoto-panel p{margin:3px 0 0}
+#orthophoto-status{position:absolute;left:8px;top:8px;max-width:70%;padding:4px 8px;
+  pointer-events:none;background:#13253bee;border:1px solid #6584a8;color:#f5fbff;border-radius:6px;font-size:12px}
+#orthophoto-status[hidden]{display:none}

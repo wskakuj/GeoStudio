@@ -103,7 +103,7 @@ const visible=new Set(["Numery oddziałów","Linia obrębu"]),selection=new Set(
 const search={value:""};
 const app=new Function("ctx","visible","selection","$",logic+drawing+picking+`
  let scale=1;const fitScale=1,point=p=>p.map(x=>x*scale),canvas={width:200,clientWidth:200,clientHeight:100};
- const focusPin=null,pins=[];
+ const focusPin=null,pins=[],drawOrthophoto=()=>false;
  const raw=[
   {code:"6900",fields:{TX:" 17a "},geometry:[[[10,20],[70,20]]],layer:"Numery oddziałów"},
   {code:"6900",fields:{},geometry:[[[15,60],[75,60]]],layer:"Numery oddziałów"},

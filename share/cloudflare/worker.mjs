@@ -74,10 +74,11 @@ async function authenticate(request,env){
   if(doc?.fields?.active?.booleanValue!==true)denied(403,"Konto jest nieaktywne.");
   return claims.sub;
 }
+const ORTHO_EPSG=new Set([2180,2176,2177,2178,2179]);
 function validateSnapshot(payload){
   // Never store or serve unrecognized keys (especially accidental PII).
   const isExact=(o,keys)=>Object.keys(o).every(k=>keys.has(k));
-  if(!payload||typeof payload!=="object"||!isExact(payload,new Set(["format","name","bounds","features","createdAt","options"])))denied(400,"Dodatkowe pola publikacji są zabronione.");
+  if(!payload||typeof payload!=="object"||!isExact(payload,new Set(["format","name","bounds","features","createdAt","options","orthoEpsg"])))denied(400,"Dodatkowe pola publikacji są zabronione.");
   if(!payload.options||typeof payload.options!=="object"||!isExact(payload.options,new Set(["attributes","inventory"])))denied(400,"Nieznane opcje publikacji.");
   if(payload.createdAt!==undefined&&(typeof payload.createdAt!=="string"||payload.createdAt.length>50))denied(400,"Nieprawidłowa data publikacji.");
   if(!payload||payload.format!=="geostudio-share-v1"||
@@ -85,6 +86,10 @@ function validateSnapshot(payload){
      !Array.isArray(payload.bounds)||payload.bounds.length!==4||
      !payload.bounds.every(x=>Number.isFinite(x))||
      !Array.isArray(payload.features)||payload.features.length>100000)denied(400,"Nieprawidłowy podgląd mapy.");
+  if(Object.hasOwn(payload,"orthoEpsg")&&(
+    !ORTHO_EPSG.has(payload.orthoEpsg)||!payload.bounds.every(x=>Math.abs(x)<=1e8)||
+    payload.bounds[0]>=payload.bounds[2]||payload.bounds[1]>=payload.bounds[3]))
+    denied(400,"Ortofotomapa wymaga poprawnego zakresu i obsługiwanego układu EPSG.");
   if(!payload.options||typeof payload.options.attributes!=="boolean")denied(400,"Brak ustawień podglądu.");
   let totalPoints=0;
   for(const f of payload.features){
@@ -509,7 +514,7 @@ async function archiveShare(env,uid,id,url){
   return json({share:{id:row.id,name:row.name,status:row.status,createdAt:row.created_at,expiresAt:row.expires_at},
     asOf:until,notes,replies,next:results.length>ARCHIVE_PAGE?replies.at(-1).sequence:null});
 }
-const browserHeaders=new Headers({"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+const browserHeaders=new Headers({"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
  "X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff",
  "Referrer-Policy":"no-referrer","Cache-Control":"no-store"});
 async function htmlAsset(request,env){

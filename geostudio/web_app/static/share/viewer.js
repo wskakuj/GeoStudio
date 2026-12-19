@@ -106,6 +106,109 @@ mobileSheet.addEventListener("click",e=>{
 });
 mobileLayout.addEventListener("change",()=>{if(!mobileLayout.matches)closeMobilePanel();});
 function fit(){if(!data)return;const [w,s,e,n]=data.bounds,width=canvas.clientWidth,height=canvas.clientHeight;if(!width||!height)return;scale=Math.min((width-80)/Math.max(e-w,.001),(height-80)/Math.max(n-s,.001));scale=Math.max(.0000001,scale);fitScale=scale;ox=width/2-(w+e)/2*scale;oy=height/2-(s+n)/2*scale;draw();}
+// Allow only the official GUGiK standard orthophoto (no configurable proxy).
+const ORTHO_ENDPOINT="https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution";
+const ORTHO_EPSG=new Set([2180,2176,2177,2178,2179]);
+const ortho={enabled:false,timer:null,pending:null,key:null,frame:null};
+function orthoRequest(bounds,epsg,{width,height,scale,ox,oy}){
+ if(!ORTHO_EPSG.has(epsg)||!Array.isArray(bounds)||bounds.length!==4||
+    !bounds.every(value=>Number.isFinite(value)&&Math.abs(value)<=1e8)||
+    ![width,height,scale,ox,oy].every(Number.isFinite)||width<=0||height<=0||scale<=0)return null;
+ // GEO-MAP/Viewer coordinates are easting and *negative* northing.
+ // WMS 1.1.1 BBOX is west, south, east, north, including for PL-2000.
+ const pad=(v,lower)=>Math[lower?"ceil":"floor"](v*10000)/10000;
+ const l=pad(Math.max(bounds[0],-ox/scale),true),t=pad(Math.max(bounds[1],-oy/scale),true);
+ const r=pad(Math.min(bounds[2],(width-ox)/scale),false),b=pad(Math.min(bounds[3],(height-oy)/scale),false);
+ const dx=r-l,dy=b-t;
+ if(dx<.10||dy<.10||dx>250000||dy>250000)return null;
+ const pixelsWide=dx*scale,pixelsTall=dy*scale;
+ if(Math.min(pixelsWide,pixelsTall)<2)return null;
+ const density=Math.min(1,1280/Math.max(pixelsWide,pixelsTall));
+ const w=Math.max(64,Math.round(pixelsWide*density)),h=Math.max(64,Math.round(pixelsTall*density));
+ const url=new URL(ORTHO_ENDPOINT);
+ url.search=new URLSearchParams({SERVICE:"WMS",VERSION:"1.1.1",REQUEST:"GetMap",
+   LAYERS:"Raster",STYLES:"",SRS:"EPSG:"+epsg,BBOX:[l,-b,r,-t].join(","),
+   WIDTH:String(w),HEIGHT:String(h),FORMAT:"image/jpeg",TRANSPARENT:"FALSE"});
+ return {href:url.href,bounds:[l,t,r,b]};
+}
+function clearOrthoPending(){
+ if(!ortho.pending)return;
+ const {image,deadline}=ortho.pending;
+ clearTimeout(deadline);
+ image.onload=null;image.onerror=null;image.removeAttribute("src");
+ ortho.pending=null;
+}
+function resetOrthophoto(){
+ clearTimeout(ortho.timer);clearOrthoPending();
+ Object.assign(ortho,{enabled:false,timer:null,key:null,frame:null});
+ const flag=$("orthophoto-enabled");
+ flag.checked=false;flag.disabled=!ORTHO_EPSG.has(data?.orthoEpsg);
+ $("orthophoto-panel").hidden=!data;
+ $("orthophoto-status").hidden=true;
+ $("orthophoto-info").textContent=flag.disabled
+   ?"Ortofotomapa jest niedostępna. To udostępnienie nie zawiera potwierdzonego układu współrzędnych dla podkładu."
+   :"Po włączeniu przeglądarka wysyła do GUGiK współrzędne widocznego fragmentu tej mapy. Nie wysyła linku, kodu dostępu, geometrii ani uwag.";
+}
+function reportOrthophoto(message){
+ const status=$("orthophoto-status");
+ if(status.textContent!==message)status.textContent=message;
+}
+function loadOrthoFrame(request){
+ if(!ortho.enabled||ortho.key!==request.href)return;
+ clearOrthoPending();
+ const image=new Image();
+ // This is a credential-free, referrer-free image request. No Share fields
+ // are sent; only the bounds of the visible intersection with the snapshot.
+ image.crossOrigin="anonymous";image.referrerPolicy="no-referrer";
+ function finish(success) {
+   if(!ortho.enabled||ortho.pending?.image!==image)return;
+   clearTimeout(ortho.pending.deadline);
+   ortho.pending=null;image.onload=null;image.onerror=null;
+   if(!success)image.removeAttribute("src");
+   if(ortho.key!==request.href)return;
+   if(success)ortho.frame={image,bounds:request.bounds};
+   reportOrthophoto(success?"Ortofotomapa: Geoportal · GUGiK":
+     ortho.frame?"Brak nowego zdjęcia · Geoportal GUGiK":"Ortofotomapa niedostępna · Geoportal");
+   draw();
+ }
+ const deadline=setTimeout(()=>finish(false),12000);
+ ortho.pending={image,deadline};
+ image.onload=()=>finish(true);image.onerror=()=>finish(false);
+ image.src=request.href;
+}
+function drawOrthophoto(){
+ if(!ortho.enabled)return false;
+ const request=orthoRequest(data?.bounds,data?.orthoEpsg,{width:canvas.clientWidth,height:canvas.clientHeight,scale,ox,oy});
+ const key=request?.href??null;
+ if(key!==ortho.key){
+   ortho.key=key;clearTimeout(ortho.timer);
+   clearOrthoPending();
+   // Retry a failed viewport only after the visitor changes the view or
+   // re-enables; do not loop when an unavailable WMS redraws the vectors.
+   if(request){
+     reportOrthophoto("Pobieranie ortofotomapy · Geoportal");
+     ortho.timer=setTimeout(()=>loadOrthoFrame(request),250);
+   }else{
+     reportOrthophoto("Przybliż lub wróć nad obszar udostępnionej mapy");
+   }
+ }
+ if(!request||!ortho.frame)return false;
+ const {image,bounds:[l,t,r,b]}=ortho.frame;
+ const [x,y]=point([l,t]),[x2,y2]=point([r,b]);
+ if(x2<=0||y2<=0||x>=canvas.clientWidth||y>=canvas.clientHeight)return false;
+ ctx.drawImage(image,x,y,x2-x,y2-y);
+ return true;
+}
+$("orthophoto-enabled").addEventListener("change",event=>{
+ const checked=event.currentTarget.checked;
+ resetOrthophoto();
+ if(checked&&ORTHO_EPSG.has(data?.orthoEpsg)){
+   ortho.enabled=true;event.currentTarget.checked=true;
+   $("orthophoto-status").hidden=false;
+   reportOrthophoto("Przybliż lub wróć nad obszar udostępnionej mapy");
+ }
+ draw();
+});
 function path(feature){ctx.beginPath();for(const ring of feature.geometry){ring.forEach((p,i)=>{const [x,y]=point(p);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});if(feature.closed)ctx.closePath();}}
 // Same world-height calibration and default sizes as the GeoStudio editor.
 const labelMeterPerPixel=2500*.0254/96;
@@ -218,6 +321,7 @@ function drawCompartmentCaptions(captions,occupied){
 }
 function draw(){
  if(!canvas.width)return;ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,canvas.clientWidth,canvas.clientHeight);
+ const underlay=drawOrthophoto();
  const search=$("search").value.trim().toLocaleLowerCase("pl-PL"),captions=[],parcelCaptions=[],otherCaptions=[];
  // Snapshot stroke widths are CSS pixels at the initial fit. Thin both the
  // stroke and dashes when zooming out, but cap growth on extreme zoom-in.
@@ -229,7 +333,7 @@ function draw(){
   const match=!search||Object.values(f.fields).some(v=>String(v).toLocaleLowerCase("pl-PL").includes(search));
   if(f.caption){if(match)captions.push([idx,f.caption]);continue;}
   ctx.globalAlpha=search&&!match?.16:1;path(f);
-  if(f.closed&&f.style.fill&&f.style.opacity>0){ctx.fillStyle=f.style.fill;ctx.globalAlpha=(search&&!match?.12:1)*f.style.opacity;ctx.fill("evenodd");ctx.globalAlpha=search&&!match?.16:1;}
+  if(f.closed&&f.style.fill&&f.style.opacity>0){ctx.fillStyle=f.style.fill;ctx.globalAlpha=(search&&!match?.12:1)*(underlay?Math.min(.4,f.style.opacity):f.style.opacity);ctx.fill("evenodd");ctx.globalAlpha=search&&!match?.16:1;}
   const width=f.style.strokeWidth*strokeZoom;
   if(width>=.12){
    ctx.strokeStyle=f.style.stroke;ctx.lineWidth=width;
@@ -527,7 +631,7 @@ $("note-form").addEventListener("submit",async event=>{
  finally{submit.disabled=false;}
 });
 function setPinMode(value){pinMode=value;$("pin-mode").setAttribute("aria-pressed",String(value));canvas.style.cursor=value?"crosshair":"grab";$("mobile-pin-hint").hidden=!value;}
-function load(input,displayName){const clean=validate(input);data=input;features=clean;visible=new Set(features.map(f=>f.layer));selected=null;selection.clear();focusPin=null;pins=[];renderPins();setPinMode(false);$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów";const title=(displayName||(typeof data.name==="string"?data.name:"Mapa")).slice(0,100);document.title=title+" · GeoStudio Viewer";$("status").textContent=title+" · "+features.length+" obiektów";fit();inspect(null);}
+function load(input,displayName){const clean=validate(input);data=input;resetOrthophoto();features=clean;visible=new Set(features.map(f=>f.layer));selected=null;selection.clear();focusPin=null;pins=[];renderPins();setPinMode(false);$("search").value="";renderLayers();$("summary").textContent=features.length+" obiektów";const title=(displayName||(typeof data.name==="string"?data.name:"Mapa")).slice(0,100);document.title=title+" · GeoStudio Viewer";$("status").textContent=title+" · "+features.length+" obiektów";fit();inspect(null);}
 $("open").addEventListener("click",()=>$("file").click());
 $("file").addEventListener("change",async()=>{const file=$("file").files[0];if(!file)return;try{if(file.size>50*1024*1024)throw Error("Plik przekracza 50 MB.");load(JSON.parse(await file.text()));}catch(e){alert(e.message);}finally{$("file").value="";}});
 $("pin-mode").addEventListener("click",()=>{setPinMode(!pinMode);if(pinMode&&mobileLayout.matches)closeMobilePanel();});

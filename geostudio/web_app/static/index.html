@@ -1689,7 +1689,7 @@
       <button type="button" id="crs-close" class="select-close" aria-label="Zamknij układy">×</button>
     </div>
     <div class="select-content">
-      <p class="select-explain">Ustaw znany układ MAP albo odczytaj go z odpowiadającego mapie pliku PRJ. GeoStudio nie zgaduje EPSG na podstawie współrzędnych.</p>
+      <p class="select-explain">Wybierz i potwierdź znany układ MAP lub odczytaj go z odpowiadającego mapie pliku PRJ. Propozycja na podstawie współrzędnych nie jest potwierdzeniem.</p>
       <label for="crs-epsg">Układ MAP</label>
       <select id="crs-epsg"><option value="" selected>Wybierz układ MAP…</option>
 <option value="2180">EPSG:2180 — PL-1992</option>
@@ -1697,6 +1697,7 @@
 <option value="2177">EPSG:2177 — PL-2000 strefa 6</option>
 <option value="2178">EPSG:2178 — PL-2000 strefa 7</option>
 <option value="2179">EPSG:2179 — PL-2000 strefa 8</option></select>
+      <button type="button" id="crs-confirm" class="button ghost">Potwierdź wybrany układ mapy</button>
       <label for="underlay-prj-file">Plik PRJ (opcjonalny)</label>
       <input type="file" id="underlay-prj-file" accept=".prj">
       <div class="underlay-divider"></div>
