@@ -75,70 +75,92 @@
   <iframe id="share-viewer-frame" title="Podgląd mapy tylko do odczytu" sandbox="allow-scripts"></iframe>
 </dialog>
 <dialog id="share-dialog" class="share-card" aria-labelledby="share-title">
-  <header class="share-heading"><div><small>GEOSTUDIO · SHARE</small><h2 id="share-title">Udostępnianie map</h2>
-    <p>Bez edycji · migawka mapy · zarządzanie miejscem w chmurze</p></div>
-    <button type="button" id="share-close">Zamknij ×</button>
+  <header class="share-heading">
+    <div class="share-hero"><span class="share-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2"/></svg></span>
+      <div><small>GEOSTUDIO SHARE</small><h2 id="share-title">Udostępnianie map</h2>
+      <p>Utwórz link do mapy tylko do odczytu. Oryginał pozostaje na komputerze.</p></div>
+    </div>
+    <button type="button" id="share-close" aria-label="Zamknij udostępnianie">Zamknij <span aria-hidden="true">×</span></button>
   </header>
   <div class="share-grid">
-    <section class="share-setup">
-      <h3>Nowe udostępnienie</h3>
-      <label>Otwarta mapa<select id="share-source"></select></label>
-      <label>Zakres udostępnienia<select id="share-scope">
-        <option value="all">Cała mapa</option>
-        <option value="crop">Zaznaczony wycinek</option>
-      </select></label>
-      <div id="share-crop-controls" hidden>
-        <button id="share-choose-crop" type="button">Zaznacz prostokąt na mapie</button>
-        <p id="share-crop-status" class="share-muted" role="status"></p>
-        <p class="share-muted">Geometria zostanie przycięta do prostokąta. Dane ewidencyjne całej działki nie są dołączane do działek przeciętych ramką.</p>
-      </div>
-      <label class="share-check"><input id="share-attributes" type="checkbox" checked>
-        Pokaż atrybuty A1–A6 i TX <small>Mogą zawierać dowolne wpisane teksty. Sprawdź podgląd przed publikacją.</small></label>
-      <label>Kodowanie napisów w podglądzie<select id="share-attribute-encoding">
-        <option value="cp1250">Windows-1250 (domyślne)</option>
-        <option value="mazovia">Mazovia (starsze mapy DOS)</option>
-        <option value="cp852">CP852 (DOS)</option>
-        <option value="utf-8">UTF-8</option>
-      </select><small>Jeśli polskie znaki są błędne, zmień kodowanie i sprawdź podgląd. Plik MAP zostaje bez zmian.</small></label>
-      <label class="share-check"><input id="share-inventory" type="checkbox">
-        Dodaj powierzchnię ewidencyjną i Ls <small>Wyłącznie liczby; bez właścicieli, udziałów i adresów.</small></label>
-      <label class="share-check"><input id="share-ownership" type="checkbox">
-        Uwzględnij kolorowanie ewidencyjne <small>Wyróżnione działki 5216; bez nazw właścicieli, udziałów i adresów.</small></label>
-      <label class="share-check"><input id="share-notes" type="checkbox" disabled>
-        Zezwól osobom z linkiem na wysyłanie uwag widocznych tylko dla mnie</label>
-      <label class="share-check"><input id="share-protect" type="checkbox" disabled>
-        Chroń mapę kodem dostępu <small>Po publikacji otrzymasz jednorazowy podgląd kodu; przekaż go odbiorcy osobno.</small></label>
-      <label>Ważność linku<select id="share-days">
-        <option value="1">24 godziny</option><option value="7">7 dni</option>
-        <option value="30" selected>30 dni</option><option value="0">Bezterminowo</option>
-      </select></label>
-      <p class="share-muted">Każdy z linkiem może obejrzeć opublikowane informacje. Nie publikuj danych wymagających poufności. Oryginał MAP pozostaje na komputerze.</p>
-      <div class="share-actions">
-        <button type="button" id="share-preview">Sprawdź podgląd</button>
-        <button type="button" id="share-export">Pobierz JSON</button>
-        <button type="button" id="share-publish" class="primary">Utwórz link</button>
-      </div>
-      <p id="share-feedback" role="status" aria-live="polite"></p>
-      <div id="share-access-result" hidden>
-        <label>Kod dostępu (zachowaj teraz)<input id="share-access-code" readonly autocomplete="off"></label>
-        <button id="share-copy-access" type="button">Kopiuj kod</button>
-      </div>
-      <div id="share-created" hidden><label>Nowy link do podglądu<input id="share-created-link" readonly></label>
-        <button type="button" id="share-copy-new">Kopiuj link</button></div>
+    <section class="share-setup" aria-labelledby="share-setup-title">
+      <h3 id="share-setup-title">Nowe udostępnienie</h3>
+      <section class="share-section" aria-labelledby="share-map-heading">
+        <h4 id="share-map-heading"><span aria-hidden="true">01</span> Mapa i zakres</h4>
+        <div class="share-fields-pair">
+          <label>Otwarta mapa<select id="share-source"></select></label>
+          <label>Zakres udostępnienia<select id="share-scope">
+            <option value="all">Cała mapa</option>
+            <option value="crop">Zaznaczony wycinek</option>
+          </select></label>
+        </div>
+        <div id="share-crop-controls" hidden>
+          <p id="share-crop-status" role="status"></p>
+          <button id="share-choose-crop" type="button">Zaznacz prostokąt na mapie</button>
+          <p class="share-muted">Do podglądu trafi tylko geometria w ramce. Dla przeciętych działek nie dołączamy danych ewidencyjnych całej działki.</p>
+        </div>
+      </section>
+      <section class="share-section" aria-labelledby="share-content-heading">
+        <h4 id="share-content-heading"><span aria-hidden="true">02</span> Co zobaczy odbiorca</h4>
+        <label class="share-check"><input id="share-attributes" type="checkbox" checked>
+          <span>Atrybuty A1–A6 i TX <small>Mogą zawierać dowolne wpisane teksty. Sprawdź podgląd przed publikacją.</small></span></label>
+        <label class="share-encoding-field">Kodowanie napisów<select id="share-attribute-encoding">
+          <option value="mazovia" selected>Mazovia (domyślne)</option>
+          <option value="cp1250">Windows-1250</option>
+          <option value="cp852">CP852 (DOS)</option>
+          <option value="utf-8">UTF-8</option>
+        </select><small>Jeśli polskie znaki są błędne, wybierz inne kodowanie i sprawdź podgląd.</small></label>
+        <label class="share-check"><input id="share-inventory" type="checkbox">
+          <span>Powierzchnia ewidencyjna i Ls <small>Wyłącznie liczby, bez właścicieli, udziałów i adresów.</small></span></label>
+        <label class="share-check"><input id="share-ownership" type="checkbox">
+          <span>Kolorowanie ewidencyjne <small>Wyróżnione działki 5216, bez danych osobowych.</small></span></label>
+      </section>
+      <section class="share-section" aria-labelledby="share-access-heading">
+        <h4 id="share-access-heading"><span aria-hidden="true">03</span> Dostęp i uwagi</h4>
+        <label class="share-check"><input id="share-notes" type="checkbox" disabled>
+          <span>Zezwól na prywatne uwagi <small>Prywatny wątek z autorem uwagi. Inni odbiorcy go nie widzą.</small></span></label>
+        <label class="share-check"><input id="share-protect" type="checkbox" disabled>
+          <span>Chroń mapę kodem dostępu <small>Kod pojawi się po publikacji. Przekaż go odbiorcy osobno.</small></span></label>
+        <label class="share-days-field">Ważność linku<select id="share-days">
+          <option value="1">24 godziny</option><option value="7">7 dni</option>
+          <option value="30" selected>30 dni</option><option value="0">Bezterminowo</option>
+        </select></label>
+      </section>
     </section>
-    <section class="share-managed">
-      <div class="share-list-heading"><div><h3>Moje udostępnienia</h3><span id="share-usage">—</span></div>
+    <section class="share-managed" aria-labelledby="share-managed-title">
+      <div class="share-list-heading"><div><h3 id="share-managed-title">Moje udostępnienia</h3><p class="share-muted">Zarządzaj linkami, nazwami i uwagami.</p></div>
         <button type="button" id="share-refresh">Odśwież</button></div>
-      <progress id="share-space" max="100" value="0"></progress>
-      <p id="share-count" class="share-muted">Lista jest powiązana z zalogowanym kontem GeoStudio.</p>
-      <label>Filtr publikacji<select id="share-filter">
-        <option value="all">Wszystkie</option><option value="active">Aktywne</option>
-        <option value="paused">Wstrzymane</option><option value="expired">Wygasłe</option>
-        <option value="unread">Z nieprzeczytanymi uwagami</option>
+      <div class="share-quota">
+        <div><strong>Miejsce w chmurze</strong><span id="share-usage">—</span></div>
+        <progress id="share-space" max="100" value="0" aria-label="Wykorzystane miejsce"></progress>
+        <p id="share-count" class="share-muted">Lista jest powiązana z zalogowanym kontem GeoStudio.</p>
+      </div>
+      <label class="share-filter">Pokaż<select id="share-filter">
+        <option value="all">Wszystkie</option><option value="active">Aktywne</option><option value="paused">Wstrzymane</option>
+        <option value="expired">Wygasłe</option><option value="unread">Z nieprzeczytanymi uwagami</option>
       </select></label>
-      <div id="share-list" class="share-list"><p class="share-muted">Wczytywanie…</p></div>
+      <div id="share-list" class="share-list" aria-live="polite"><p class="share-muted">Wczytywanie…</p></div>
     </section>
   </div>
+  <div class="share-output">
+    <div id="share-access-result" hidden>
+      <label>Kod dostępu (zachowaj teraz)<input id="share-access-code" readonly autocomplete="off"></label>
+      <button id="share-copy-access" type="button">Kopiuj kod</button>
+    </div>
+    <div id="share-created" hidden><label>Nowy link do podglądu<input id="share-created-link" readonly></label>
+      <button type="button" id="share-copy-new">Kopiuj link</button></div>
+  </div>
+  <footer class="share-footer">
+    <div class="share-footer-copy">
+      <p class="share-muted">Sprawdź podgląd przed publikacją. Bez kodu mapę zobaczy każda osoba z linkiem.</p>
+      <p id="share-feedback" role="status" aria-live="polite"></p>
+    </div>
+    <div class="share-actions">
+      <button type="button" id="share-export">Pobierz JSON</button>
+      <button type="button" id="share-preview">Sprawdź podgląd</button>
+      <button type="button" id="share-publish" class="primary">Utwórz link</button>
+    </div>
+  </footer>
 </dialog>
 <dialog id="compare-dialog" class="compare-card" aria-labelledby="compare-title">
   <header class="compare-heading"><div><small>GEOSTUDIO · KONTROLA JAKOŚCI</small>

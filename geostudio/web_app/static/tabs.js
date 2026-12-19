@@ -1002,13 +1002,63 @@
     link.href=object;link.download="GeoStudio-uwagi-"+row.id+"."+format;
     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(object),1500);
   }
-  async function shareList(){
+  function shareListMessage(list,title,detail){
+    const card=document.createElement("div");card.className="share-empty";
+    const mark=document.createElement("span");mark.className="share-empty-mark";
+    mark.textContent="◇";mark.setAttribute("aria-hidden","true");
+    const heading=document.createElement("strong");heading.textContent=title;
+    const hint=document.createElement("p");hint.className="share-muted";hint.textContent=detail;
+    card.append(mark,heading,hint);list.replaceChildren(card);
+  }
+  function shareRenameForm(row,trigger){
+    const form=document.createElement("form");form.className="share-rename";form.hidden=true;
+    const label=document.createElement("label");label.textContent="Nazwa udostępnienia";
+    const input=document.createElement("input");input.type="text";input.maxLength=100;input.required=true;
+    const current=String(row.name||"Mapa").slice(0,100);
+    label.append(input);
+    const actions=document.createElement("div");actions.className="share-rename-actions";
+    const save=document.createElement("button");save.type="submit";save.className="primary";save.textContent="Zapisz nazwę";
+    const cancel=document.createElement("button");cancel.type="button";cancel.textContent="Anuluj";
+    const feedback=document.createElement("p");feedback.className="share-muted";feedback.setAttribute("role","status");
+    actions.append(save,cancel);form.append(label,actions,feedback);
+    trigger.setAttribute("aria-expanded","false");
+    form.id="share-rename-"+row.id;trigger.setAttribute("aria-controls",form.id);
+    function close(){
+      form.hidden=true;trigger.setAttribute("aria-expanded","false");trigger.focus({preventScroll:true});
+    }
+    trigger.addEventListener("click",()=>{
+      if(!form.hidden){if(!save.disabled)close();return;}
+      form.hidden=false;trigger.setAttribute("aria-expanded","true");
+      input.value=current;feedback.textContent="";input.focus();input.select();
+    });
+    cancel.addEventListener("click",close);
+    form.addEventListener("keydown",event=>{
+      if(event.key==="Escape"){event.preventDefault();event.stopPropagation();if(!save.disabled)close();}
+    });
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      if(save.disabled)return;
+      const name=input.value.trim();
+      if(!name){feedback.textContent="Wpisz nazwę udostępnienia.";input.focus();return;}
+      if(name===current){close();return;}
+      save.disabled=true;cancel.disabled=true;input.readOnly=true;
+      try{
+        await request("/api/share/"+encodeURIComponent(row.id),{method:"PATCH",
+          headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"rename",name})});
+        shareFeedback("Zmieniono nazwę. Link do mapy pozostaje ten sam.");
+        await shareList(row.id);
+      }catch(e){feedback.textContent=e.message;input.focus();}
+      finally{save.disabled=false;cancel.disabled=false;input.readOnly=false;}
+    });
+    return form;
+  }
+  async function shareList(focusId){
     const list=$("share-list");
-    list.replaceChildren();
+    shareListMessage(list,"Wczytywanie udostępnień…","");
     $("share-notes").disabled=true;
     $("share-protect").disabled=true;
     if(!shareReady){
-      list.textContent="Aby zarządzać publikacjami, skonfiguruj usługę Cloudflare i zaloguj się online.";
+      shareListMessage(list,"Brak połączenia z GeoStudio Share","Zaloguj się online i sprawdź konfigurację udostępniania.");
       return;
     }
     try{
@@ -1023,8 +1073,9 @@
       $("share-count").textContent=(data.usage?.activeCount||0)+" / "+(data.usage?.maxActive||20)+
         " aktywnych linków. Usunięcie publikacji zwalnia zajęte miejsce.";
       if(!Array.isArray(data.shares)||!data.shares.length){
-        list.textContent="Nie masz jeszcze udostępnionych map.";return;
+        shareListMessage(list,"Nie masz jeszcze udostępnionych map","Nowe linki pojawią się w tym miejscu po publikacji.");return;
       }
+      list.replaceChildren();
       const filter=$("share-filter").value;
       for(const row of data.shares){
         if(!/^[A-Za-z0-9_-]{20,64}$/.test(row.id))continue;
@@ -1036,12 +1087,15 @@
         title.textContent=String(row.name||"Mapa").slice(0,100);
         const info=document.createElement("p");info.className="share-muted";
         const status=expired?"Wygasła":row.status==="paused"?"Wstrzymana":row.status==="deleting"?"Usuwana":"Aktywna";
-        info.textContent=status+" · "+shareBytes(row.bytes)+" · odsłony: "+Number(row.views||0)+
+        const top=document.createElement("div");top.className="share-row-title";
+        const badge=document.createElement("span");badge.className="share-publication-status";
+        badge.dataset.status=current;badge.textContent=status;top.append(title,badge);
+        info.textContent=shareBytes(row.bytes)+" · odsłony: "+Number(row.views||0)+
           " · ważność: "+shareDate(row.expiresAt)+" · uwagi: "+Number(row.notes||0)+
           " · nowe: "+Number(row.unread||0)+(row.protected?" · chronione kodem":"");
         const actions=document.createElement("div");actions.className="share-row-actions";
         const button=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;
-          b.addEventListener("click",fn);actions.append(b);return b;};
+          if(fn)b.addEventListener("click",fn);actions.append(b);return b;};
         if(!expired&&row.status!=="deleting"){
           button("Kopiuj link",async()=>{
             try{await navigator.clipboard.writeText(shareLink(row.id));shareFeedback("Link skopiowany.");}
@@ -1081,14 +1135,11 @@
           finally{control.disabled=false;control.textContent="Odśwież uwagi";}
         });
         if(row.status!=="deleting"&&data.codesSupported){
-          button("Zmień nazwę",async()=>{
-            const name=prompt("Nazwa w panelu udostępnień:",String(row.name||""));
-            if(!name?.trim())return;
-            try{await request("/api/share/"+encodeURIComponent(row.id),{method:"PATCH",
-              headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"rename",name})});
-              await shareList();
-            }catch(e){shareFeedback(e.message,true);}
-          });
+          const rename=button("Zmień nazwę");
+          rename.className="share-rename-trigger";
+          const form=shareRenameForm(row,rename);
+          item.append(top,info,actions,form,notes);
+          if(focusId===row.id)queueMicrotask(()=>rename.focus({preventScroll:true}));
           if(!expired&&row.status==="active")button(row.protected?"Wygeneruj nowy kod":"Włącz kod",async()=>{
             if(!confirm("Odbiorcy po tej zmianie będą potrzebować nowego kodu. Kontynuować?"))return;
             try{
@@ -1114,10 +1165,10 @@
             shareFeedback("Publikacja usunięta. Pamięć zwolniona.");await shareList();
           }catch(e){shareFeedback(e.message,true);}
         }).classList.add("danger");
-        item.append(title,info,actions,notes);list.append(item);
+        if(!item.firstChild)item.append(top,info,actions,notes);list.append(item);
       }
-      if(!list.children.length)list.textContent="Brak publikacji pasujących do filtra.";
-    }catch(e){list.textContent="Nie udało się pobrać publikacji: "+e.message;}
+      if(!list.children.length)shareListMessage(list,"Brak wyników","Zmień filtr, żeby zobaczyć inne udostępnienia.");
+    }catch(e){shareListMessage(list,"Nie udało się pobrać publikacji",e.message);}
   }
   async function openShare(){
     if(!ready)return;
