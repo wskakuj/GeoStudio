@@ -14,6 +14,8 @@ from hashlib import sha256
 import json
 import re
 
+from geostudio.coordinates import MODERN_EPSG
+
 MAX_FEATURES = 100_000
 MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024
 SAFE_CODES = frozenset({"5216", "5214", "5220", "5230", "5310", "6900"})
@@ -132,12 +134,14 @@ def _cropped_geometry(obj, parts, frame, bounds):
 
 def build_snapshot(workspace, *, include_attributes: bool = True,
                    include_inventory: bool = False, include_ownership: bool = False, allowed_codes=None,
-                   attribute_encoding: str = "cp1250", crop=None) -> bytes:
+                   attribute_encoding: str = "cp1250", crop=None, ortho_epsg=None) -> bytes:
     """Export a defensive allowlist of public map fields.
 
     Reads from the workspace under its lock: no edit history or original
     MAP, owner names, addresses, inventory, identifiers or editable endpoints.
     """
+    if ortho_epsg is not None and (type(ortho_epsg) is not int or ortho_epsg not in MODERN_EPSG):
+        raise ValueError("Ortofotomapa wymaga potwierdzonego układu EPSG:2180 lub 2176–2179.")
     if attribute_encoding not in SHARE_ATTRIBUTE_ENCODINGS:
         raise ValueError("Nieobsługiwane kodowanie atrybutów.")
     codes = set(SAFE_CODES if allowed_codes is None else allowed_codes)
@@ -246,6 +250,12 @@ def build_snapshot(workspace, *, include_attributes: bool = True,
                    "createdAt": datetime.now(timezone.utc).isoformat(),
                    "options": {"attributes": bool(include_attributes),
                                "inventory": bool(include_inventory)}}
+        if ortho_epsg is not None:
+            # Only an explicit publishing option, never infer from the coordinates.
+            if not (bounds[0] < bounds[2] and bounds[1] < bounds[3]
+                    and all(-1e8 <= value <= 1e8 for value in bounds)):
+                raise ValueError("Obszar udostępnienia nie nadaje się do wyświetlenia ortofotomapy.")
+            payload["orthoEpsg"] = ortho_epsg
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"),
                           allow_nan=False).encode("utf-8")
         if len(data) > MAX_SNAPSHOT_BYTES:

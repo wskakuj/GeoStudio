@@ -82,6 +82,20 @@ test("worker serves only viewer assets, with restrictive browser CSP",async()=>{
   }};
   const response=await worker.fetch(new Request(origin+"/s/"+id),env({ASSETS:assets}),ctx);
   assert.equal(response.status,200);
-  assert.match(response.headers.get("content-security-policy"),/connect-src 'self'/);
+  const schemes=response.headers.get("content-security-policy").split(";").map(s=>s.trim());
+  assert.ok(schemes.includes("connect-src 'self'"));
+  assert.ok(schemes.includes("img-src 'self' data: https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution"));
   assert.match(response.headers.get("x-frame-options"),/DENY/);
+});
+
+test("orthophoto accepts only optional supported numeric CRS; legacy remains unchanged",()=>{
+  assert.doesNotThrow(()=>testInternals.validateSnapshot(snapshot()));
+  for(const epsg of [2180,2176,2177,2178,2179])
+    assert.doesNotThrow(()=>testInternals.validateSnapshot({...snapshot(),orthoEpsg:epsg}));
+  for(const epsg of [null,"2180",false,4326,0,2180.5])
+    assert.throws(()=>testInternals.validateSnapshot({...snapshot(),orthoEpsg:epsg}),e=>e.status===400);
+  for(const bounds of [[0,0,0,1],[10,10,1,1],[0,0,1e9,1]])
+    assert.throws(()=>testInternals.validateSnapshot({...snapshot(),orthoEpsg:2180,bounds}),e=>e.status===400);
+  assert.throws(()=>testInternals.validateSnapshot({...snapshot(),orthoEpsg:2180,
+    wmsUrl:"https://random.example/WMS"}),e=>e.status===400);
 });

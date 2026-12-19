@@ -465,7 +465,9 @@
   }
   function editorStatus(){
     return {name:state.meta?.name||"Nowa mapa",loaded:!!state.meta,
-      dirty:!!state.edit?.dirty,theme:state.appTheme,
+      dirty:!!state.edit?.dirty,theme:state.appTheme,mapEPSG:state.mapEPSG,
+      // mapEPSG is the confirmed choice (or a verified PRJ), not the
+      // suggestion shown in the coordinate-system selector.
       // Draft geometry / attributes may not yet be a dirty server revision.
       // The updater must not close a tab containing unfinished manual work.
       unfinished:!!(state.drawPoints.length||state.digitize||state.vertexDrag||state.moveGhost||
@@ -12073,6 +12075,12 @@ inform("Klikaj mapę, aby wstawiać kolejne oznaczenia. Naciśnij Esc lub wybier
   link("raster-close-bottom",()=>$("raster-dialog").close());
   link("crs-close",()=>$("crs-dialog").close());
   link("crs-close-bottom",()=>$("crs-dialog").close());
+  link("crs-confirm",()=>{
+    const chosen=$("crs-epsg").value,result=$("underlay-crs-result");
+    if(!chosen){result.textContent="Najpierw wybierz rzeczywisty układ mapy.";return;}
+    setMapEPSG(chosen);
+    result.textContent="Potwierdzono układ tej mapy: EPSG:"+state.mapEPSG+".";
+  });
   link("underlay-layers",loadUnderlayLayers);
   link("underlay-crs-convert",convertUnderlayCenter);
   link("crs-transform-map",transformActiveMap);

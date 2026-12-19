@@ -687,12 +687,32 @@
   const shareBytes=n=>(Number(n||0)/1024/1024).toLocaleString("pl-PL",{maximumFractionDigits:2})+" MB";
   const shareDate=n=>n?new Date(n).toLocaleString("pl-PL"):"Bezterminowo";
   const shareLink=id=>shareOrigin+"/s/"+encodeURIComponent(id);
+  const supportedShareCRS=new Set([2180,2176,2177,2178,2179]);
+  let shareOrthoScope="";
+  function shareEpsg(id){
+    const tab=tabs.get(id);
+    const value=Number(tab?getStatus(tab).mapEPSG:null);
+    return supportedShareCRS.has(value)?value:null;
+  }
+  function syncShareOrtho(id){
+    const control=$("share-orthophoto"),epsg=shareEpsg(id);
+    const scope=id+":"+(epsg??"");
+    if(shareOrthoScope!==scope||!epsg)control.checked=false;
+    shareOrthoScope=scope;
+    control.disabled=!epsg||shareBusy;
+    $("share-orthophoto-help").textContent=epsg
+      ?"EPSG:"+epsg+". Odbiorca może ręcznie włączyć zdjęcia GUGiK. Dopiero wtedy jego przeglądarka wysyła do Geoportalu współrzędne widocznego fragmentu mapy."
+      :"Najpierw potwierdź układ tej mapy w Podkłady → Układy EPSG. Dla tej opcji obsługiwane są układy PL-1992 i PL-2000.";
+  }
   function shareOptions(){
     const tab=$("share-source").value;
     if(!tab)throw Error("Wybierz otwartą mapę.");
     const useCrop=$("share-scope").value==="crop";
     if(useCrop&&shareCrop?.id!==tab)throw Error("Najpierw zaznacz prostokąt na mapie.");
-    return {documentId:tab,...(useCrop?{crop:shareCrop.value}:{}),includeAttributes:$("share-attributes").checked,
+    const epsg=shareEpsg(tab);
+    const orthoEpsg=$("share-orthophoto").checked&&shareOrthoScope===tab+":"+epsg?epsg:null;
+    return {documentId:tab,...(useCrop?{crop:shareCrop.value}:{}),...(orthoEpsg?{orthoEpsg}:{}),
+      includeAttributes:$("share-attributes").checked,
       attributeEncoding:$("share-attribute-encoding").value,
       includeInventory:$("share-inventory").checked,includeOwnership:$("share-ownership").checked,
       allowNotes:!$("share-notes").disabled&&$("share-notes").checked,
@@ -711,6 +731,7 @@
       option.textContent=getStatus(tab).name||"Mapa";select.append(option);
     }
     if([...select.options].some(o=>o.value===chosen))select.value=chosen;
+    syncShareOrtho(select.value);
     const cropMode=$("share-scope").value==="crop";
     const crop=shareCrop?.id===select.value?shareCrop.value:null;
     const unavailable=!select.value||shareBusy||(cropMode&&!crop);
@@ -1174,6 +1195,7 @@
     if(!ready)return;
     $("share-ownership").checked=false;
     $("share-protect").checked=false;
+    $("share-orthophoto").checked=false;
     $("share-access-result").hidden=true;$("share-access-code").value="";
     shareDialog.showModal();
     $("share-created").hidden=true;
@@ -1247,7 +1269,8 @@
   $("share-publish").addEventListener("click",async()=>{
     if(shareBusy||!shareReady)return;
     let options;try{options=shareOptions();}catch(e){shareFeedback(e.message,true);return;}
-    if(!confirm((options.crop?"Opublikować tylko zaznaczony wycinek mapy? ":"Opublikować podgląd całej mapy? ")+"Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji."+(options.protectShare?" Do otwarcia będzie potrzebny kod.":"")
+    if(!confirm((options.crop?"Opublikować tylko zaznaczony wycinek mapy? ":"Opublikować podgląd całej mapy? ")+"Każdy, kto otrzyma link, będzie mógł zobaczyć "+(options.includeAttributes?"atrybuty A1–A6/TX":"geometrię")+(options.includeInventory?" oraz powierzchnie ewidencyjne i Ls":"")+(options.includeOwnership?" oraz kolorowanie ewidencyjne":"")+". Bez możliwości edycji." +(options.protectShare?" Do otwarcia będzie potrzebny kod.":"")
+      +(options.orthoEpsg?" Odbiorca będzie mógł włączyć ortofotomapę Geoportalu.":"")
       +(options.allowNotes?(options.protectShare?" Odbiorcy z kodem mogą wysłać Ci uwagę.":" Każdy z linkiem może wysłać Ci uwagę."):"")))return;
     shareBusy=true;shareSources();shareFeedback("Publikowanie mapy…");
     try{

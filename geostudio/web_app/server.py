@@ -153,7 +153,8 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self'; style-src 'self'; "
-                "img-src 'self' data:; connect-src 'self'; "
+                "img-src 'self' data: https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution; "
+                "connect-src 'self'; "
                 "object-src 'none'; frame-ancestors 'self'; base-uri 'none'"
             )
         elif request.url.path == "/next":
@@ -535,11 +536,14 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
             raise HTTPException(404, "Zakładka mapy została zamknięta.") from exc
 
     def share_options(data):
+        from geostudio.coordinates import MODERN_EPSG
         from .share_snapshot import SHARE_ATTRIBUTE_ENCODINGS
         if (not isinstance(data, dict) or set(data) -
-                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days", "attributeEncoding", "crop"}
+                {"documentId", "includeAttributes", "includeInventory", "includeOwnership", "allowNotes", "protectShare", "days", "attributeEncoding", "crop", "orthoEpsg"}
                 or data.get("attributeEncoding", "cp1250") not in SHARE_ATTRIBUTE_ENCODINGS
                 or ("crop" in data and not isinstance(data["crop"], dict))
+                or ("orthoEpsg" in data and (type(data["orthoEpsg"]) is not int
+                                                   or data["orthoEpsg"] not in MODERN_EPSG))
                 or type(data.get("includeAttributes", False)) is not bool
                 or type(data.get("includeInventory", False)) is not bool
                 or type(data.get("allowNotes", False)) is not bool
@@ -597,7 +601,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 include_inventory=data.get("includeInventory", False),
                 include_ownership=data.get("includeOwnership", False),
                 attribute_encoding=data.get("attributeEncoding", "cp1250"),
-                crop=data.get("crop"))
+                crop=data.get("crop"), ortho_epsg=data.get("orthoEpsg"))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return Response(content, media_type="application/json",
@@ -620,7 +624,7 @@ def create_app(workspace: PreviewWorkspace | None = None, *,
                 include_inventory=data.get("includeInventory", False),
                 include_ownership=data.get("includeOwnership", False),
                 attribute_encoding=data.get("attributeEncoding", "cp1250"),
-                crop=data.get("crop"))
+                crop=data.get("crop"), ortho_epsg=data.get("orthoEpsg"))
             if len(content) > 5 * 1024 * 1024:
                 raise ValueError("Publikacja przekracza 5 MB. Wybierz mniejszy wycinek mapy.")
             return await run_in_threadpool(

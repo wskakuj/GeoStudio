@@ -60,3 +60,20 @@ Pierwszy etap obejmuje migawki, **nie** synchronizację w czasie rzeczywistym. B
 - „Pokaż miejsce uwagi” podświetla wskazany obiekt, grupę lub pinezkę bez edycji mapy. W otwartej zgodnej mapie nakładkę usuwa Esc. W razie zmian geometrii program pokazuje miejsce w migawce publikacji.
 - W przeglądarce przycisk „Prywatny wątek” jest na górnym pasku i otwiera osobne okno. Przycisk pojawia się po dodaniu uwagi lub po wejściu przez istniejący prywatny link.
 - Przed wdrożeniem Workera zastosuj i sprawdź nową addytywną tabelę D1 `share_note_review`. Istniejące uwagi zaczynają ze statusem „Do rozpatrzenia”, bez zmiany ich historii odczytu ani odpowiedzi.
+
+
+## Ortofotomapa w Viewerze
+
+- Autor może pozwolić odbiorcy włączyć standardową ortofotomapę Geoportalu
+  (GUGiK), jeśli ma potwierdzony układ mapy EPSG:2180 lub 2176–2179.
+  Do nowej migawki trafia jedynie numer EPSG, nie plik zdjęcia ani adres WMS.
+  Starsze linki i nowe udostępnienia bez tej opcji pozostają wyłącznie wektorowe.
+- Podkład jest domyślnie wyłączony. Dopiero po zaznaczeniu warstwy przeglądarka
+  wysyła do GUGiK współrzędne widocznej części opublikowanego obszaru. Bez
+  danych logowania, kodu dostępu, prywatnego linku, geometrii i uwag. Nie
+  udostępnia prywatnych podkładów i nie pozwala dodać własnego adresu WMS.
+  Brak odpowiedzi Geoportalu nie blokuje mapy i narzędzi Viewera.
+- Kolejność wdrożenia: najpierw Worker i jego zasoby, później wydanie Windows
+  umożliwiające dodanie układu do nowej migawki. Nie potrzeba migracji D1,
+  ponownego wdrożenia funkcji Pages, zmiany istniejących migawek ani zapisu
+  zdjęć w R2. Usługa: [GUGiK — przeglądanie WMS i WMTS](https://www.geoportal.gov.pl/pl/usluga/uslugi-przegladania-wms-i-wmts/).
